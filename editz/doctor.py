@@ -1,8 +1,10 @@
+import importlib.util
 import re
 import shutil
 import subprocess
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 
 from editz.config import SdkConfig
 from editz.runtime import build_run_cmd
@@ -89,4 +91,17 @@ def run_checks(
         detail = f"v{versions[shim]}" if ok else "missing: rebuild with `editz build-image`"
         checks.append(Check(f"shim {shim}", ok, detail))
 
+    return checks
+
+
+def analysis_checks(weights: Path, find_spec: Callable[[str], object | None] = importlib.util.find_spec) -> list[Check]:
+    """Host-side analysis dependencies: librosa (required) and the optional `vision` extra."""
+    has_librosa = find_spec("librosa") is not None
+    checks = [Check("librosa", has_librosa, "" if has_librosa else "missing: run `uv sync`")]
+    if find_spec("ultralytics") is None:
+        checks.append(Check("vision extra", True, "not installed (optional, for `editz track`: uv sync --extra vision)"))
+        return checks
+    checks.append(Check("vision extra", True, "ultralytics installed"))
+    detail = str(weights) if weights.exists() else f"{weights} not downloaded yet (fetched on the first `editz track`)"
+    checks.append(Check("YOLO weights", True, detail))
     return checks
