@@ -1,0 +1,23 @@
+editz/raster.py
+  s_e84bd860941f2b::t_7eb09ffe1a1dfe 1-124
+tests/images.py
+  s_e84bd860941f2b::t_471666a9de096b 1-57
+tests/test_raster.py
+  s_e84bd860941f2b::t_4f82547fe1d060 1-64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "103167f3f21da2ca1ae8021b0cf3a38c418a03bc",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "unknown"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
