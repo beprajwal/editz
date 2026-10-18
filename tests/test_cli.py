@@ -92,8 +92,51 @@ def test_build_image_uses_repo_container_dir(monkeypatch, tmp_path: Path):
     calls = _capture_calls(monkeypatch)
     result = runner.invoke(app, ["build-image"])
     assert result.exit_code == 0, result.output
-    assert calls[0][:2] == ["container", "build"]
-    assert calls[0][-1] == str(repo / "container")
+    assert calls[0] == ["container", "builder", "start", "--cpus", "8", "--memory", "16g"]
+    assert calls[1][:2] == ["container", "build"]
+    assert calls[1][-1] == str(repo / "container")
+    assert calls[2:] == [
+        ["container", "builder", "stop"],
+        ["container", "builder", "delete", "--force"],
+        ["container", "image", "prune"],
+    ]
+
+
+def test_build_image_keep_builder_skips_cleanup(monkeypatch, tmp_path: Path):
+    monkeypatch.chdir(tmp_path)
+    _fake_repo(monkeypatch, tmp_path, with_file=True)
+    calls = _capture_calls(monkeypatch)
+    result = runner.invoke(app, ["build-image", "--keep-builder"])
+    assert result.exit_code == 0, result.output
+    assert [c[:2] for c in calls] == [["container", "builder"], ["container", "build"]]
+
+
+def test_build_image_failure_keeps_builder_and_propagates(monkeypatch, tmp_path: Path):
+    monkeypatch.chdir(tmp_path)
+    _fake_repo(monkeypatch, tmp_path, with_file=True)
+    calls: list[list[str]] = []
+
+    def fake_run(cmd):
+        calls.append(list(cmd))
+        return 1 if cmd[1] == "build" else 0
+
+    monkeypatch.setattr(cli, "run_passthrough", fake_run)
+    result = runner.invoke(app, ["build-image"])
+    assert result.exit_code == 1
+    assert len(calls) == 2  # start + build, no cleanup
+
+
+def test_build_image_builder_start_failure_is_a_warning(monkeypatch, tmp_path: Path):
+    monkeypatch.chdir(tmp_path)
+    _fake_repo(monkeypatch, tmp_path, with_file=True)
+
+    def fake_run(cmd):
+        return 1 if cmd[1] == "builder" and cmd[2] == "start" else 0
+
+    monkeypatch.setattr(cli, "run_passthrough", fake_run)
+    result = runner.invoke(app, ["build-image", "--keep-builder"])
+    assert result.exit_code == 0
+    assert "could not start the builder" in result.output
 
 
 def test_build_image_requires_checkout(monkeypatch, tmp_path: Path):

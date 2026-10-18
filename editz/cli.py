@@ -11,7 +11,7 @@ from editz.config import Config, SdkConfig, find_config_path, load_config, proje
 from editz.doctor import run_checks
 from editz.proc import run_passthrough
 from editz.project import AddReport, Project, ProjectError, add_sources, create_project, load_project
-from editz.runtime import build_build_cmd, build_run_cmd, parse_mount
+from editz.runtime import build_build_cmd, build_builder_start_cmd, build_cleanup_cmds, build_run_cmd, parse_mount
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
@@ -82,7 +82,11 @@ def _print_report(project: Project, report: AddReport) -> None:
 
 
 @app.command("build-image")
-def build_image() -> None:
+def build_image(
+    keep_builder: Annotated[
+        bool, typer.Option("--keep-builder", help="Keep the builder and its cache after a successful build.")
+    ] = False,
+) -> None:
     """Build the amd64 SDK image from container/Containerfile."""
     cfg, _ = _load_config()
     container_dir = config_mod.REPO_ROOT / "container"
@@ -90,9 +94,20 @@ def build_image() -> None:
     if not containerfile.exists():
         typer.echo(f"editz must run from a git checkout: {containerfile} not found", err=True)
         raise typer.Exit(1)
+    start = build_builder_start_cmd(cfg.sdk)
+    if start:
+        typer.echo(" ".join(start))
+        if run_passthrough(start) != 0:
+            typer.echo("warning: could not start the builder with the configured resources; continuing", err=True)
     cmd = build_build_cmd(cfg.sdk, container_dir)
     typer.echo(" ".join(cmd))
-    raise typer.Exit(run_passthrough(cmd))
+    code = run_passthrough(cmd)
+    if code != 0 or keep_builder:
+        raise typer.Exit(code)
+    for cleanup in build_cleanup_cmds(cfg.sdk):
+        typer.echo(" ".join(cleanup))
+        run_passthrough(cleanup)  # best effort: a failed cleanup must not fail a good build
+    raise typer.Exit(0)
 
 
 @app.command(context_settings={"allow_interspersed_args": False})
