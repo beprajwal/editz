@@ -1,0 +1,325 @@
+"""The edit, as data: plan.json (ReelPlan) and camera.json (CameraFile) for one reel.
+
+These are the schemas Plan 3's agents emit, so they are strict and versioned:
+- every model forbids unknown keys and runs in pydantic's strict mode (no "1" for 1);
+- files are always parsed as JSON text (model_validate_json), so arrays become tuples where a field is a tuple;
+- `version` is a literal, bumped on any breaking change; `editz schema plan|camera` prints the JSON Schema.
+
+Times: clip in/out, speed segments and camera keyframes are SOURCE seconds (Plan 2b's contract); text cues and
+ducking are REEL seconds (0 = first frame of the reel). Camera angles must be in "stitched" space: measured on
+the final stitched range (`editz track --stitched`), never on a proxy (proxy angles are scouting hints only).
+"""
+from pathlib import Path
+from typing import Annotated, Literal
+
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
+
+from editz.fsutil import write_json
+
+STRICT = ConfigDict(extra="forbid", strict=True)
+
+ClipId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,31}$")]
+SourceId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")]
+StitchKey = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{16}$")]
+StyleName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,31}$")]
+PlatformName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,31}$")]
+LookName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")]
+Seconds = Annotated[float, Field(ge=0)]
+Unit = Annotated[float, Field(ge=0, le=1)]
+Role = Literal["hook", "caption", "cta"]
+Align = Literal["left", "center", "right"]
+Mode = Literal["auto", "top", "middle", "bottom"]
+Ease = Literal["smooth", "ease", "linear", "hold"]
+Blend = Literal["auto", "none", "blend", "mci"]
+
+
+class EditError(Exception):
+    pass
+
+
+# ---- camera.json ------------------------------------------------------------------------------------------
+
+
+class Keyframe(BaseModel):
+    """Where the virtual camera looks at source time t. `ease` shapes the move from here to the next keyframe."""
+
+    model_config = STRICT
+
+    t: Seconds
+    yaw: Annotated[float, Field(ge=-180, le=180)]  # degrees, +right (ffmpeg v360 / editz.views)
+    pitch: Annotated[float, Field(ge=-90, le=90)]  # degrees, +up
+    fov: Annotated[float, Field(ge=20, le=120)] = 70.0  # HORIZONTAL field of view of the 9:16 frame, degrees
+    roll: Annotated[float, Field(ge=-45, le=45)] = 0.0  # degrees, v360's sign: + turns the picture anticlockwise
+    ease: Ease = "smooth"
+
+
+class CameraPath(BaseModel):
+    model_config = STRICT
+
+    space: Literal["stitched"]
+    source: SourceId
+    measured_on: StitchKey | None = None  # the stitched entry the angles were measured on (e.g. a low-res preview)
+    stabilization: dict[str, str | bool | int | float | None] | None = None  # from `editz track --stitched`
+    keyframes: Annotated[list[Keyframe], Field(min_length=1)]
+    smoothing_s: Annotated[float, Field(ge=0, le=5)] = 0.25  # zero-phase smoothing time constant (0 = off)
+    track: str | None = None  # tracks/<source>/stitched-....json: subjects caption placement keeps clear of
+    subjects: list[int] | None = None  # track ids to keep clear of (default: every track in the file)
+
+    @field_validator("space", mode="before")
+    @classmethod
+    def _stitched_only(cls, value):
+        if value == "proxy":
+            raise ValueError("camera paths must be measured on stitched frames: proxy-space angles are scouting "
+                             "hints only (track the stitched range with `editz track --stitched <key>`)")
+        return value
+
+    @field_validator("track")
+    @classmethod
+    def _track_path(cls, value: str | None) -> str | None:
+        if value is None:
+            return value
+        parts = Path(value).parts
+        if len(parts) != 3 or parts[0] != "tracks" or ".." in parts or not value.endswith(".json"):
+            raise ValueError("track must be a project-relative tracks/<source>/<file>.json path")
+        return value
+
+    @model_validator(mode="after")
+    def _ascending(self) -> "CameraPath":
+        times = [k.t for k in self.keyframes]
+        if any(b <= a for a, b in zip(times, times[1:])):
+            raise ValueError("keyframe times must be strictly increasing")
+        return self
+
+
+class CameraFile(BaseModel):
+    model_config = STRICT
+
+    version: Literal[1] = 1
+    reel: Annotated[int, Field(ge=1)] = 1
+    clips: dict[ClipId, CameraPath]
+
+
+# ---- plan.json --------------------------------------------------------------------------------------------
+
+
+class SpeedSegment(BaseModel):
+    """Play source seconds [from_s, to_s) at `speed` (0.5 = half speed). Outside segments the clip plays at 1x."""
+
+    model_config = STRICT
+
+    from_s: Seconds
+    to_s: Seconds
+    speed: Annotated[float, Field(ge=0.1, le=4.0)]
+    blend: Blend = "auto"  # frame-rate change: auto = [compose] slow_blend below 1x, base_blend otherwise
+
+    @model_validator(mode="after")
+    def _order(self) -> "SpeedSegment":
+        if self.to_s <= self.from_s:
+            raise ValueError("speed segment to_s must be greater than from_s")
+        return self
+
+
+class ClipPlan(BaseModel):
+    model_config = STRICT
+
+    id: ClipId
+    source: SourceId
+    stitched: StitchKey | None = None  # stitched/<key>/ holding the frames (default: the one entry covering them)
+    in_s: Seconds | None = None
+    out_s: Seconds | None = None
+    frames: tuple[Annotated[int, Field(ge=0)], Annotated[int, Field(ge=0)]] | None = None  # or [start, end) frames
+    speed: list[SpeedSegment] = []
+    intent: Annotated[str, Field(max_length=300)] = ""
+
+    @model_validator(mode="after")
+    def _range(self) -> "ClipPlan":
+        if self.frames is not None:
+            if self.in_s is not None or self.out_s is not None:
+                raise ValueError("give in_s/out_s or frames, not both")
+            if self.frames[1] <= self.frames[0]:
+                raise ValueError("frames must be a non-empty [start, end) range")
+        else:
+            if self.in_s is None or self.out_s is None:
+                raise ValueError("give in_s and out_s, or frames")
+            if self.out_s <= self.in_s:
+                raise ValueError("out_s must be greater than in_s")
+            for seg in self.speed:
+                if seg.from_s < self.in_s - 1e-9 or seg.to_s > self.out_s + 1e-9:
+                    raise ValueError(f"speed segment {seg.from_s:g}-{seg.to_s:g}s is not inside the clip "
+                                     f"({self.in_s:g}-{self.out_s:g}s)")
+        for a, b in zip(self.speed, self.speed[1:]):
+            if b.from_s < a.to_s:
+                raise ValueError("speed segments must be in order and must not overlap")
+        return self
+
+
+class Point(BaseModel):
+    """A position as fractions of the frame (0,0 top left): the centre of the text block."""
+
+    model_config = STRICT
+
+    x: Unit
+    y: Unit
+
+
+class CueStyle(BaseModel):
+    model_config = STRICT
+
+    font: Literal["display", "body"]  # which font of the reel's pair
+    preset: Literal["auto", "outline", "shadow", "box"] = "auto"  # auto: outline, or a box when contrast is low
+    size: Annotated[int, Field(ge=8, le=400)] | None = None  # px at the output height (default: Plan 2c's per role)
+    weight: Annotated[int, Field(ge=100, le=900)] | None = None
+    animation: Literal["none", "pop", "slide", "fade", "typewriter"] = "none"
+
+
+DEFAULT_STYLES: dict[str, CueStyle] = {
+    "hook": CueStyle(font="display", animation="pop"),
+    "caption": CueStyle(font="body", animation="fade"),
+    "cta": CueStyle(font="display", animation="slide"),
+}
+
+
+class Placed(BaseModel):
+    """Where `auto` placement put a cue, written back into plan.json so a re-run is repeatable."""
+
+    model_config = STRICT
+
+    x: Unit
+    y: Unit
+    align: Align
+    cost: float
+    basis: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{16}$")]  # fingerprint of what the choice saw
+
+
+class TextCue(BaseModel):
+    model_config = STRICT
+
+    role: Role
+    text: Annotated[str, Field(min_length=1, max_length=300)]
+    start_s: Seconds  # reel seconds
+    end_s: Seconds
+    style: StyleName | None = None  # a key of ReelPlan.styles or a default style (hook, caption, cta)
+    position: Mode | Point | None = None  # None: the reel's placement, else [placement] mode
+    align: Align | None = None
+    max_width: Annotated[float, Field(ge=0.3, le=1.0)] | None = None
+    placed: Placed | None = None
+
+    @model_validator(mode="after")
+    def _check(self) -> "TextCue":
+        if not self.text.strip():
+            raise ValueError("cue text is empty")
+        if self.end_s <= self.start_s:
+            raise ValueError("cue end_s must be greater than start_s")
+        return self
+
+
+class Duck(BaseModel):
+    """Lower the music between two reel times (0.2 s ramps)."""
+
+    model_config = STRICT
+
+    start_s: Seconds
+    end_s: Seconds
+    gain_db: Annotated[float, Field(ge=-40, le=0)] = -12.0
+
+    @model_validator(mode="after")
+    def _order(self) -> "Duck":
+        if self.end_s <= self.start_s:
+            raise ValueError("duck end_s must be greater than start_s")
+        return self
+
+
+class MusicCue(BaseModel):
+    model_config = STRICT
+
+    track: Annotated[str, Field(min_length=1, max_length=500)]  # music.json id, path under music/, or a file
+    start_s: Seconds = 0.0  # offset into the track that plays at reel time 0
+    fade_in_s: Annotated[float, Field(ge=0, le=10)] = 0.0
+    fade_out_s: Annotated[float, Field(ge=0, le=10)] = 1.0
+    duck: list[Duck] = []
+    reason: Annotated[str, Field(max_length=300)] = ""
+
+
+class FontPair(BaseModel):
+    model_config = STRICT
+
+    display: Annotated[str, Field(min_length=1, max_length=100)]  # hook / CTA family (fonts.json family or id)
+    body: Annotated[str, Field(min_length=1, max_length=100)]  # caption family
+    reason: Annotated[str, Field(max_length=300)] = ""
+
+
+class ReelPlan(BaseModel):
+    model_config = STRICT
+
+    version: Literal[1] = 1
+    reel: Annotated[int, Field(ge=1)] = 1
+    fps: Literal["source", 24, 25, 30, 50, 60] = "source"  # draft frame rate: "source" keeps the footage rate (25 for X5)
+    clips: Annotated[list[ClipPlan], Field(min_length=1)]
+    cues: list[TextCue] = []
+    music: MusicCue
+    look: LookName | None = None  # a luts/ library look (Plan 2c); None = ungraded
+    fonts: FontPair | None = None
+    styles: dict[StyleName, CueStyle] = {}
+    placement: Mode | None = None  # reel default for cues without a position
+    platforms: list[PlatformName] = []  # export targets (empty: [platforms] defaults)
+    platform: PlatformName | None = None  # optimise for one platform (its safe zone and cap)
+    notes: Annotated[str, Field(max_length=2000)] = ""
+
+    @model_validator(mode="after")
+    def _check(self) -> "ReelPlan":
+        ids = [c.id for c in self.clips]
+        dupes = sorted({i for i in ids if ids.count(i) > 1})
+        if dupes:
+            raise ValueError(f"duplicate clip id(s): {', '.join(dupes)}")
+        for cue in self.cues:
+            name = cue.style or cue.role
+            if name not in self.styles and name not in DEFAULT_STYLES:
+                raise ValueError(f"cue {cue.text!r} uses unknown style {name!r}")
+        if self.cues and self.fonts is None:
+            raise ValueError("the plan has text cues but no fonts (set fonts.display and fonts.body)")
+        if self.platforms and self.platform:
+            raise ValueError("give platforms or platform, not both")
+        return self
+
+    def style_for(self, cue: TextCue) -> CueStyle:
+        name = cue.style or cue.role
+        return self.styles.get(name) or DEFAULT_STYLES[name]
+
+
+# ---- files and schemas ------------------------------------------------------------------------------------
+
+SCHEMAS: dict[str, type[BaseModel]] = {"plan": ReelPlan, "camera": CameraFile}
+
+
+def schema(name: str) -> dict:
+    """The JSON Schema (draft 2020-12) of `plan` or `camera`."""
+    model = SCHEMAS.get(name)
+    if model is None:
+        raise EditError(f"unknown schema {name!r}; choose from {', '.join(sorted(SCHEMAS))}")
+    return {"$schema": "https://json-schema.org/draft/2020-12/schema", **model.model_json_schema()}
+
+
+def load_model(path: Path, model: type[BaseModel], what: str):
+    try:
+        data = path.read_bytes()
+    except OSError as e:
+        raise EditError(f"cannot read {what} {path}: {e.strerror or e}") from e
+    try:
+        return model.model_validate_json(data)
+    except ValidationError as e:
+        err = e.errors()[0]
+        loc = ".".join(str(x) for x in err["loc"]) or "(file)"
+        raise EditError(f"invalid {what} {path}: {loc}: {err['msg']}") from e
+
+
+def load_plan(path: Path) -> ReelPlan:
+    return load_model(path, ReelPlan, "plan")
+
+
+def load_camera(path: Path) -> CameraFile:
+    return load_model(path, CameraFile, "camera file")
+
+
+def save_model(path: Path, model: BaseModel) -> None:
+    """Atomic write (temp file + rename, Plan 2a's write_json)."""
+    write_json(path, model.model_dump(mode="json"))
