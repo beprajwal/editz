@@ -49,6 +49,7 @@ The design is in [`docs/superpowers/specs/2026-10-18-editz-design.md`](docs/supe
 - Apple silicon Mac on macOS 26+, with Rosetta (`softwareupdate --install-rosetta --agree-to-license`)
 - [apple/container](https://github.com/apple/container/releases) 1.5.0 (`container system start`), or Docker/Colima as a fallback
 - [uv](https://docs.astral.sh/uv/), Python 3.12 (uv installs it), ffmpeg
+- For text (`text-preview`, later `compose`): an ffmpeg with libass. Homebrew's `ffmpeg` has none; `brew install ffmpeg-full` adds a keg-only build that editz finds by itself (or set `[text] ffmpeg`)
 - The Insta360 Linux SDK zip (`Linux_CameraSDK-2.1.8_MediaSDK-3.1.5.zip`), from Insta360's developer program
 - About 50 GB of free disk for the first image build. The image is ~12 GB unpacked, and the builder cache needs room while it builds.
 
@@ -89,6 +90,18 @@ uv sync --extra vision                  # optional: YOLO + ByteTrack (AGPL-3.0)
 uv run editz track trip <source-id>     # subject tracks; add --stitched <key> for final-frame space
 ```
 
+Looks, fonts and text:
+
+```bash
+uv run editz bake-lut look.json                      # colour params -> luts/<name>.cube + .json (+ thumbnail)
+uv run editz looks                                   # the LUT library; `editz looks thumb <name>` re-renders one
+uv run editz grade-preview still.jpg --look warm-film --out p.png        # agent tool (prints JSON)
+uv run editz grade clip.mp4 --look warm-film --out graded.mp4             # LUT + grain + vignette
+uv run editz fonts sync                              # curated Google Fonts set -> fonts/ (pinned, sha256-checked)
+uv run editz fonts add MyFont.ttf --tags bold,playful --role display
+uv run editz text-preview still.jpg --font "Anton,Inter" --hook "Into the clouds" --caption "Day 3" --show-safe-zone --out t.png
+```
+
 Measure stitch speed on your machine:
 
 ```bash
@@ -113,6 +126,7 @@ gl = "xvfb"             # or "egl"
 
 ```bash
 uv run pytest           # unit tests; no container or footage needed
+EDITZ_NETWORK_TESTS=1 uv run pytest -m network   # real `fonts sync` from GitHub (~1 min)
 ```
 
 - `editz/` is the CLI (typer + pydantic). It contains pure argv builders, injectable runners, and Ctrl-C handling that stops containers cleanly.
@@ -130,7 +144,7 @@ Brand assets live in `docs/assets/`: `logo.svg`, `banner.svg` (README header), `
 | 1 | Container foundation, `build-image` / `sdk` / `doctor`, stitch spike | ✅ done — GO, ~0.9 fps DYNAMICSTITCH+FlowState at 3840×1920 (10-frame sample) |
 | 2a | Projects, C++ SDK shims, `probe` / `telemetry` / `stitch-frames` / `import-stitched` | ✅ done (real X5 video verified) |
 | 2b | `proxy`, `candidates`, `beats`, `music`, `track` | ✅ done (real X5 proxy + tracking verified) |
-| 2c | Looks and `.cube` LUT library, font library, text previews | 🚧 next |
+| 2c | Looks and `.cube` LUT library, font library, text previews | ✅ done |
 | 2d | `reframe`, `compose` (dynamic captions, beat sync), `export` | planned |
 | 3 | Agent orchestrator, five subagents, checkpoints, `--reels` / `--auto` | planned |
 
