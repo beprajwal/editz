@@ -228,7 +228,8 @@ def load_project(root: Path, name_or_path: str) -> Project:
         pdir = project_dir(root, name_or_path)
     manifest_path = pdir / "project.json"
     if not manifest_path.is_file():
-        raise ProjectError(f"no project at {pdir} (create it with `editz new {name_or_path} <src>...`)")
+        hint = "" if "/" in name_or_path else f" (create it with `editz new {name_or_path} <src>...`)"
+        raise ProjectError(f"no project at {pdir}{hint}")
     return Project(pdir, Manifest.model_validate(read_json(manifest_path)))
 
 
