@@ -8,6 +8,7 @@ from pydantic import ValidationError
 
 from editz import __version__
 from editz import config as config_mod
+from editz.candidates import CandidatesError, candidates_path, current_candidates, run_candidates
 from editz.config import Config, SdkConfig, find_config_path, load_config, projects_root
 from editz.doctor import run_checks
 from editz.ff import FFmpegError
@@ -374,3 +375,26 @@ def preview_view(
     except (ValueError, PreviewError, ProxyError, FFmpegError, ProjectError) as e:
         raise _fail(str(e)) from e
     typer.echo(str(path))
+
+
+@app.command()
+def candidates(project_name: ProjectArg, force: ForceOpt = False) -> None:
+    """Rank 2-8 s windows across all sources -> candidates.json + keyframes/ (needs `editz proxy`)."""
+    cfg, project = _project(project_name)
+    try:
+        with stage(project.root, "candidates") as run:
+            result = None if force else current_candidates(project, cfg)
+            if result is not None:
+                run.skip("candidates.json is up to date (use --force to redo)")
+            else:
+                result = run_candidates(project, cfg)
+    except (CandidatesError, ProjectError, ProxyError, FFmpegError) as e:
+        raise _fail(str(e)) from e
+    for s in result.sources:
+        typer.echo(f"{s.id}: {s.content_type} ({s.reason}); {s.windows} window(s)")
+        for note in s.notes:
+            typer.echo(f"  ! {s.id}: {note}", err=True)
+    for c in result.candidates[:10]:
+        golden = "  golden hour" if c.golden_hour else ""
+        typer.echo(f"#{c.rank} {c.id}  {c.in_s:g}-{c.out_s:g} s  score {c.score:.3f}  yaw {c.active_yaw:g}{golden}")
+    typer.echo(f"{len(result.candidates)} candidate(s) -> {candidates_path(project)}")
