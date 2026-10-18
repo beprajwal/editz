@@ -1,0 +1,31 @@
+.gitignore
+  s_e84bd860941f2b::t_bf7b0c39e08355 12
+editz/cli.py
+  s_e84bd860941f2b::t_a776682f70919e 29,31,485-514
+editz/vision.py
+  s_e84bd860941f2b::t_b5b0b9cea2fa0a 1-71
+pyproject.toml
+  s_e84bd860941f2b::t_ce198781f069e4 17-22,35
+tests/test_cli_track.py
+  s_e84bd860941f2b::t_226c97675e7bc3 1-64
+tests/test_vision.py
+  s_e84bd860941f2b::t_9a9c06f3788e44 1-46
+uv.lock
+  s_e84bd860941f2b::t_1c755f0b095f4d 4-8,28-40,284-451,473-478,486,492,494,499-610,629-640,653-797,879-1052,1062-1070,1157-1165,1274-1453,1463-1538,1557-1584,1599-1626,1816-1824,1841-1898,2049-2057,2067-2075,2118-2129,2139-2220,2257-2305
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e1e6afc4f33ee828bf48e425e91390ee9aa8b55c",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
