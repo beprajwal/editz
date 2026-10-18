@@ -78,6 +78,17 @@ uv run editz telemetry trip                          # gyro / exposure / GPS →
 uv run editz stitch-frames trip --job job.json       # full-quality stitch of selected frames → stitched/<key>/
 ```
 
+Analyse footage and music:
+
+```bash
+uv run editz proxy trip                 # low-res equirect proxies (LRV or ffmpeg on the .insv)
+uv run editz candidates trip            # scored 2–8 s moments + keyframes from telemetry, scenes, look
+uv run editz music scan                 # catalog music/ (BPM, beats, energy, tags)
+uv run editz beats <track>              # beat grid for one track
+uv sync --extra vision                  # optional: YOLO + ByteTrack (AGPL-3.0)
+uv run editz track trip <source-id>     # subject tracks; add --stitched <key> for final-frame space
+```
+
 Measure stitch speed on your machine:
 
 ```bash
@@ -118,8 +129,8 @@ Brand assets live in `docs/assets/`: `logo.svg`, `banner.svg` (README header), `
 | --- | --- | --- |
 | 1 | Container foundation, `build-image` / `sdk` / `doctor`, stitch spike | ✅ done — GO, ~0.9 fps DYNAMICSTITCH+FlowState at 3840×1920 (10-frame sample) |
 | 2a | Projects, C++ SDK shims, `probe` / `telemetry` / `stitch-frames` / `import-stitched` | ✅ done (real X5 video verified) |
-| 2b | `proxy`, `candidates`, `beats`, `music`, `track` | 🚧 next |
-| 2c | Looks and `.cube` LUT library, font library, text previews | planned |
+| 2b | `proxy`, `candidates`, `beats`, `music`, `track` | ✅ done (real X5 proxy + tracking verified) |
+| 2c | Looks and `.cube` LUT library, font library, text previews | 🚧 next |
 | 2d | `reframe`, `compose` (dynamic captions, beat sync), `export` | planned |
 | 3 | Agent orchestrator, five subagents, checkpoints, `--reels` / `--auto` | planned |
 
