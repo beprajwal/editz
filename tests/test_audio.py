@@ -76,3 +76,19 @@ def test_renormalise_to_another_target(tmp_path: Path):
     quieter = tmp_path / "q.m4a"
     renormalise(bed, quieter, -18.0, -1.0, 128)
     assert loudness(quieter)["lufs"] == pytest.approx(-18.0, abs=1.0)
+
+
+@needs_ffmpeg
+def test_short_beds_get_a_measured_gain_under_the_ceiling(tmp_path: Path):
+    track = click_track(tmp_path / "click.mp3", bpm=120, seconds=16)
+    for secs in (0.5, 1.0, 2.0, 2.9):
+        out = tmp_path / f"short{secs}.m4a"
+        report = render_bed(track, music(start_s=9.0, fade_out_s=0.0), secs, out, -14.0, -1.0, 192)
+        assert report["normalization"] == "gain"
+        m = loudness(out)
+        assert m["lufs"] == pytest.approx(-14.0, abs=1.0), secs
+        assert m["true_peak"] <= -0.5, secs  # the ceiling holds after AAC
+    quiet = tmp_path / "q.m4a"
+    renormalise(tmp_path / "short1.0.m4a", quiet, -18.0, -1.0, 128, duration_s=1.0)
+    assert loudness(quiet)["lufs"] == pytest.approx(-18.0, abs=1.0)
+    assert render_bed(track, music(start_s=9.0), 4.0, tmp_path / "long.m4a", -14.0, -1.0, 192)["normalization"] != "gain"

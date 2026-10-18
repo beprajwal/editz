@@ -58,3 +58,21 @@ def test_check_beats():
     ok, report = check_beats([2.0], [], 0.0, 30, 1.0)
     assert not ok and report[0].beat is None
     assert check_beats([], beats, 0.0, 30, 1.0) == (True, [])
+
+
+def test_out_s_past_the_source_is_an_error_not_a_clamp():
+    assert clip_frames(clip(in_s=1.0, out_s=24.44), 25.0, 611) == (25, 611)  # the last frame: 24.44 s = 611 frames
+    assert clip_frames(clip(in_s=1.0, out_s=24.45), 25.0, 611)[1] == 611  # within half a frame of the end
+    with pytest.raises(TimelineError, match="out_s 25s is past the end of the source"):
+        clip_frames(clip(in_s=1.0, out_s=25.0), 25.0, 611)
+
+
+def test_exact_ntsc_rate_loses_no_frames():
+    from fractions import Fraction
+    c = clip(frames=[0, 3000])
+    (t,) = reel_timeline([(c, 30000 / 1001, 0, 3000)], 30000 / 1001, "none", "blend")
+    assert (t.out_frames, t.fps, t.out_fps) == (3000, Fraction(30000, 1001), Fraction(30000, 1001))
+    (t,) = reel_timeline([(c, 25.0, 0, 3000)], 25, "none", "blend")
+    assert t.out_frames == 3000
+    ok, report = check_beats([1.0], [], 0.0, 30, 1.0)
+    assert not ok and report[0].off_frames is None

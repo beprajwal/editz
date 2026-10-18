@@ -8,6 +8,7 @@ from fontfix import make_font
 from media import SID, click_track, equirect_clip, needs_ffmpeg
 from reelfix import KEY_A, camera_dict, frames_entry, plan_dict, project_with_probe, write_reel
 
+from editz import generations
 from editz.audio import loudness
 from editz.compose import ComposeError, clip_graph, load_draft, rate_filter, run_compose, video_graph
 from editz.config import Config, PathsConfig, PlacementConfig, ReframeConfig
@@ -241,3 +242,40 @@ def test_libass_draws_the_text_inside_the_safe_zone(tmp_path: Path):
     bx0, by0, bx1, by1 = (int(v) for v in report["captions"][0]["box"])
     inside_box = changed[max(0, by0 - 2):by1 + 2, max(0, bx0 - 2):bx1 + 2].sum()
     assert inside_box >= 0.95 * changed.sum()  # where the layout said it would be
+
+
+@needs_ffmpeg
+def test_too_short_reels_are_refused(tmp_path: Path):
+    cfg = cfg_for(tmp_path)
+    project, _ = reel(tmp_path, [{"id": "a", "source": SID, "frames": [0, 3]}], cfg)  # 0.3 s at 10 fps
+    with pytest.raises(ComposeError, match="reel too short: 0.30 s"):
+        run_compose(project, 1, cfg)
+
+
+@needs_ffmpeg
+def test_a_draft_off_the_loudness_target_fails_clearly(tmp_path: Path, monkeypatch):
+    import editz.compose as compose_mod
+    cfg = cfg_for(tmp_path)
+    project, _ = reel(tmp_path, CLIPS, cfg)
+    monkeypatch.setattr(compose_mod, "loudness", lambda p, run=None: {"lufs": -20.3, "true_peak": -3.0})
+    with pytest.raises(ComposeError, match=r"measures -20.3 LUFS, more than 1 LU from the target -14"):
+        run_compose(project, 1, cfg)
+    assert generations.current(project.root / "reels/1/compose") is None  # nothing was published
+
+
+@needs_ffmpeg
+def test_a_changed_subject_track_file_invalidates_the_draft(tmp_path: Path):
+    cfg = cfg_for(tmp_path)
+    project, _ = reel(tmp_path, CLIPS, cfg)
+    cam = json.loads((project.root / "reels/1/camera.json").read_text())
+    cam["clips"]["a"]["track"] = f"tracks/{SID}/s.json"
+    (project.root / "reels/1/camera.json").write_text(json.dumps(cam))
+    (project.root / "tracks" / SID).mkdir(parents=True)
+    track = project.root / "tracks" / SID / "s.json"
+    track.write_text("{}")
+    run_reframe(project, 1, cfg)
+    first = run_compose(project, 1, cfg)
+    assert run_compose(project, 1, cfg)["cached"]
+    track.write_text('{"changed": true}')
+    second = run_compose(project, 1, cfg)
+    assert not second.get("cached") and second["fingerprint"] != first["fingerprint"]

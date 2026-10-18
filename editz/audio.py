@@ -18,6 +18,7 @@ from editz.edit import MusicCue
 from editz.raster import BytesRunner, run_bytes, temp_sibling
 
 SAMPLE_RATE = 48000
+SHORT_S = 3.0  # below this loudnorm has too little to gate on: measure with ebur128 and apply a plain gain
 RAMP_S = 0.2  # duck in/out ramps
 TIMEOUT = 1800
 
@@ -67,9 +68,37 @@ def _run(cmd: list[str], run: BytesRunner) -> str:
     return err
 
 
+def _gain_pass(inputs: list[str], pre: str, out: Path, target_lufs: float, true_peak_db: float, kbps: int,
+               what: str, run: BytesRunner) -> dict:
+    """Short audio: measure (ebur128), then one plain gain, capped so the true peak stays under the ceiling."""
+    head = f"{pre}," if pre else ""
+    err = _run(_ff(*inputs, "-vn", "-af", f"{head}ebur128=peak=true", "-f", "null", "-"), run)
+    i, peak = _I.findall(err), _PEAK.findall(err)
+    if not i or not math.isfinite(float(i[-1])) or float(i[-1]) <= -69.9:
+        raise AudioError(f"{what} is silent")
+    measured, tp = float(i[-1]), float(peak[-1]) if peak else 0.0
+    gain = target_lufs - measured
+    # a plain gain to the target, then a brick-wall limiter just under the true-peak ceiling (AAC adds a little
+    # overshoot, so the limiter keeps 0.5 dB in hand); a clean gain when the peaks already fit
+    ceiling = 10 ** ((true_peak_db - 0.5) / 20)
+    limit = f",alimiter=limit={ceiling:.4f}:attack=1:release=30:level=disabled" if tp + gain > true_peak_db - 0.5 else ""
+    tmp = temp_sibling(out)
+    try:
+        _run(_ff(*inputs, "-vn", "-af", f"{head}volume={gain:.3f}dB{limit},aresample={SAMPLE_RATE}", "-ac", "2",
+                 "-c:a", "aac", "-b:a", f"{kbps}k", "-f", "mp4", str(tmp)), run)
+        os.chmod(tmp, 0o644)
+        os.replace(tmp, out)
+    finally:
+        tmp.unlink(missing_ok=True)
+    return {"input_lufs": measured, "input_true_peak": tp, "input_lra": 0.0, "normalization": "gain",
+            "gain_db": round(gain, 3), "target_lufs": target_lufs, "true_peak_db": true_peak_db}
+
+
 def _two_pass(inputs: list[str], pre: str, out: Path, target_lufs: float, true_peak_db: float, kbps: int,
-              what: str, run: BytesRunner) -> dict:
+              what: str, run: BytesRunner, short: bool = False) -> dict:
     """loudnorm pass 1 (measure `pre`'s output), pass 2 (apply) -> AAC-LC 48 kHz stereo at `out`, atomically."""
+    if short:
+        return _gain_pass(inputs, pre, out, target_lufs, true_peak_db, kbps, what, run)
     head = f"{pre}," if pre else ""
     m = _json_block(_run(_ff(*inputs, "-vn", "-af",
                              f"{head}loudnorm=I={target_lufs:g}:TP={true_peak_db:g}:LRA=11:print_format=json",
@@ -99,13 +128,15 @@ def render_bed(track: Path, music: MusicCue, duration_s: float, out: Path, targe
     if not track.is_file():
         raise AudioError(f"music track not found: {track}")
     return _two_pass(["-i", str(track)], bed_filter(music, duration_s), out, target_lufs, true_peak_db, kbps,
-                     f"the music from {music.start_s:g}s for {duration_s:g}s ({track.name})", run)
+                     f"the music from {music.start_s:g}s for {duration_s:g}s ({track.name})", run,
+                     short=duration_s < SHORT_S)
 
 
 def renormalise(src: Path, out: Path, target_lufs: float, true_peak_db: float, kbps: int,
-                run: BytesRunner = run_bytes) -> dict:
+                run: BytesRunner = run_bytes, duration_s: float | None = None) -> dict:
     """A file's audio at another loudness target (export, when a platform's target differs from the draft's)."""
-    return _two_pass(["-i", str(src)], "", out, target_lufs, true_peak_db, kbps, f"the audio of {src.name}", run)
+    return _two_pass(["-i", str(src)], "", out, target_lufs, true_peak_db, kbps, f"the audio of {src.name}", run,
+                     short=duration_s is not None and duration_s < SHORT_S)
 
 
 _I = re.compile(r"^\s*I:\s+(-?[\d.]+|-inf)\s+LUFS", re.M)

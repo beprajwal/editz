@@ -8,11 +8,13 @@ across a gap; imported Studio clips (kind "video") hold one contiguous range.
 """
 import hashlib
 from dataclasses import dataclass
+from fractions import Fraction
 from pathlib import Path
 
 from editz.edit import CameraFile, CameraPath, ClipPlan, EditError, ReelPlan, load_camera, load_plan
 from editz.fsutil import read_json
 from editz.probe import ProbeFile, load_probe
+from editz.rate import exact_fps
 from editz.project import Project, ProjectError, source_dir
 from editz.stitch import StitchError, cached_result, require_probe
 from editz.timeline import TimelineError, clip_frames
@@ -77,6 +79,11 @@ class ClipInput:
     @property
     def frames(self) -> int:
         return self.f1 - self.f0
+
+    @property
+    def rate(self) -> Fraction:
+        """The exact source frame rate (the probe's float, snapped to 25, 30000/1001, ...)."""
+        return exact_fps(self.fps)
 
 
 def _covers(result: dict, f0: int, f1: int) -> bool:

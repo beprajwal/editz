@@ -6,8 +6,10 @@ time map piecewise linearly through its speed pieces (placement uses this to fin
 """
 import math
 from dataclasses import dataclass
+from fractions import Fraction
 
 from editz.edit import ClipPlan
+from editz.rate import exact_fps
 from editz.stitch import StitchError, frame_range
 
 
@@ -27,6 +29,9 @@ def clip_frames(clip: ClipPlan, fps: float, frame_count: int) -> tuple[int, int]
         if f1 > frame_count:
             raise TimelineError(f"clip {clip.id}: frames {f0}-{f1} run past the source's {frame_count} frames")
         return f0, f1
+    if clip.out_s * fps > frame_count + 0.5:  # no silent clamp: the plan asked for footage that isn't there
+        raise TimelineError(f"clip {clip.id}: out_s {clip.out_s:g}s is past the end of the source "
+                            f"({frame_count} frames = {frame_count / fps:.3f}s at {fps:g} fps)")
     try:
         return frame_range(clip.in_s, clip.out_s, fps, frame_count)
     except StitchError as e:
@@ -48,21 +53,21 @@ class Piece:
 @dataclass(frozen=True)
 class ClipTiming:
     clip_id: str
-    fps: float  # source frame rate
+    fps: Fraction  # source frame rate (exact: 30000/1001, not 29.97)
     f0: int
     f1: int
     pieces: tuple[Piece, ...]
-    out_fps: int
+    out_fps: Fraction
     out_frames: int
     start_frame: int  # first reel frame of this clip
 
     @property
     def start_s(self) -> float:
-        return self.start_frame / self.out_fps
+        return float(Fraction(self.start_frame) / self.out_fps)
 
     @property
     def duration_s(self) -> float:
-        return self.out_frames / self.out_fps
+        return float(Fraction(self.out_frames) / self.out_fps)
 
     @property
     def end_s(self) -> float:
@@ -70,9 +75,9 @@ class ClipTiming:
 
     def reel_time(self, t_src: float) -> float:
         """Reel seconds at which source time t_src is on screen (clamped to the clip)."""
-        acc = 0.0
+        acc, fps = 0.0, float(self.fps)
         for p in self.pieces:
-            a, b = p.start / self.fps, p.end / self.fps
+            a, b = p.start / fps, p.end / fps
             if t_src < b:
                 return self.start_s + min(self.duration_s, acc + max(0.0, t_src - a) / p.speed)
             acc += (b - a) / p.speed
@@ -80,13 +85,13 @@ class ClipTiming:
 
     def source_time(self, t_reel: float) -> float:
         """Source seconds on screen at reel time t_reel (clamped to the clip)."""
-        left = max(0.0, t_reel - self.start_s)
+        left, fps = max(0.0, t_reel - self.start_s), float(self.fps)
         for p in self.pieces:
-            span = p.frames / self.fps / p.speed
+            span = p.frames / fps / p.speed
             if left < span:
-                return p.start / self.fps + left * p.speed
+                return p.start / fps + left * p.speed
             left -= span
-        return self.f1 / self.fps
+        return self.f1 / fps
 
 
 def _pieces(clip: ClipPlan, fps: float, f0: int, f1: int, base_blend: str, slow_blend: str) -> list[Piece]:
@@ -111,15 +116,17 @@ def _pieces(clip: ClipPlan, fps: float, f0: int, f1: int, base_blend: str, slow_
     return pieces
 
 
-def reel_timeline(items: list[tuple[ClipPlan, float, int, int]], out_fps: int, base_blend: str,
-                  slow_blend: str) -> list[ClipTiming]:
-    """items: (clip, source fps, f0, f1) in reel order."""
-    out, start = [], 0
+def reel_timeline(items: list[tuple[ClipPlan, float | Fraction, int, int]], out_fps: int | Fraction,
+                  base_blend: str, slow_blend: str) -> list[ClipTiming]:
+    """items: (clip, source fps, f0, f1) in reel order. Rates are made exact (Fractions) first, so a 30000/1001
+    clip in a 30000/1001 reel keeps every frame."""
+    out, start, rate = [], 0, exact_fps(out_fps)
     for clip, fps, f0, f1 in items:
-        pieces = _pieces(clip, fps, f0, f1, base_blend, slow_blend)
-        exact = sum(p.frames / fps / p.speed for p in pieces)
-        n = max(1, math.floor(exact * out_fps + 0.5))
-        out.append(ClipTiming(clip.id, fps, f0, f1, tuple(pieces), out_fps, n, start))
+        src = exact_fps(fps)
+        pieces = _pieces(clip, float(src), f0, f1, base_blend, slow_blend)
+        exact = sum(Fraction(p.frames) / src / Fraction(p.speed).limit_denominator(10000) for p in pieces)
+        n = max(1, math.floor(exact * rate + Fraction(1, 2)))
+        out.append(ClipTiming(clip.id, src, f0, f1, tuple(pieces), rate, n, start))
         start += n
     return out
 
@@ -132,20 +139,20 @@ def cut_times(timings: list[ClipTiming]) -> list[float]:
 @dataclass(frozen=True)
 class BeatCut:
     t: float  # reel seconds
-    beat: float | None  # nearest beat, track seconds
-    off_frames: float  # (cut - beat) in output frames
+    beat: float | None  # nearest beat, track seconds (None: the track has no beats)
+    off_frames: float | None  # (cut - beat) in output frames; None without beats
 
 
-def check_beats(cuts: list[float], beats: list[float], offset_s: float, fps: int,
+def check_beats(cuts: list[float], beats: list[float], offset_s: float, fps: int | Fraction,
                 tolerance_frames: float) -> tuple[bool, list[BeatCut]]:
     """Every cut must sit within tolerance_frames of a beat (track time = reel time + the music's start offset)."""
     report = []
     for c in cuts:
         t = c + offset_s
         if not beats:
-            report.append(BeatCut(round(c, 4), None, math.inf))
+            report.append(BeatCut(round(c, 4), None, None))
             continue
         b = min(beats, key=lambda x: abs(x - t))
-        report.append(BeatCut(round(c, 4), b, round((t - b) * fps, 3)))
-    ok = all(abs(r.off_frames) <= tolerance_frames + 1e-6 for r in report)
+        report.append(BeatCut(round(c, 4), b, round((t - b) * float(fps), 3)))
+    ok = all(r.off_frames is not None and abs(r.off_frames) <= tolerance_frames + 1e-6 for r in report)
     return ok, report
