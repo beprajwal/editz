@@ -123,3 +123,47 @@ def test_paths_rejects_unknown_key(tmp_path: Path):
     p.write_text('[paths]\nprojectsdir = "x"\n')
     with pytest.raises(ValidationError):
         load_config(p)
+
+
+def test_analysis_sections_defaults():
+    cfg = Config()
+    assert (cfg.proxy.width, cfg.proxy.layout, cfg.proxy.fisheye_fov, cfg.proxy.sdk_fps) == (1920, "auto", 193.0, 10.0)
+    assert (cfg.proxy.no_lrv, cfg.proxy.hwaccel) == ("insv", "auto")
+    assert (cfg.candidates.top_n, cfg.candidates.min_len_s, cfg.candidates.max_len_s) == (40, 2.0, 8.0)
+    assert (cfg.candidates.travel.look, cfg.candidates.action.gyro) == (0.40, 0.35)
+    assert (cfg.music.jamendo_client_id, cfg.track.model, cfg.track.fps) == ("", "yolo26n.pt", 5.0)
+
+
+def test_analysis_sections_override(tmp_path: Path):
+    p = tmp_path / "config.toml"
+    p.write_text('[proxy]\nlayout = "dfisheye"\n[candidates.travel]\ngyro = 0.1\nspeed = 0.1\nscene = 0.4\n'
+                 'look = 0.4\n[music]\njamendo_client_id = "abc"\n')
+    cfg = load_config(p)
+    assert cfg.proxy.layout == "dfisheye" and cfg.music.jamendo_client_id == "abc"
+    assert cfg.candidates.travel.scene == 0.4 and cfg.candidates.action.gyro == 0.35
+
+
+@pytest.mark.parametrize("body", [
+    '[proxy]\nwidth = 1921\n',
+    '[proxy]\nlayout = "cube"\n',
+    '[proxy]\nno_lrv = "studio"\n',
+    '[candidates]\nmin_len_s = 9\n',
+    '[candidates.travel]\ngyro = -1\nspeed = 0\nscene = 0\nlook = 1\n',
+    '[candidates.travel]\nscene = 1\n',  # the four weights go together
+    '[track]\nconf = 2\n',
+])
+def test_analysis_sections_rejected(tmp_path: Path, body: str):
+    p = tmp_path / "config.toml"
+    p.write_text(body)
+    with pytest.raises(ValidationError):
+        load_config(p)
+
+
+def test_music_and_models_roots(isolated):
+    cwd, repo = isolated
+    assert config_mod.music_root(Config()) == repo / "music"
+    assert config_mod.models_root(Config()) == repo / "models"
+    (repo / "config.toml").write_text('[paths]\nmusic_dir = "lib/music"\nmodels_dir = "/opt/models"\n')
+    cfg = load_config()
+    assert config_mod.music_root(cfg) == repo / "lib" / "music"
+    assert config_mod.models_root(cfg) == Path("/opt/models")

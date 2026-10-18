@@ -10,3 +10,44 @@ gl = "xvfb"                # "xvfb" (GLX on a virtual X server) or "egl" (surfac
 
 [paths]
 # projects_dir = "projects"  # default: <repo>/projects; relative paths are relative to the repo root
+# music_dir = "music"        # default: <repo>/music (tracks + music.json)
+# models_dir = "models"      # default: <repo>/models (YOLO weights for `editz track`)
+
+[proxy]
+# width = 1920               # proxies are width x width/2 equirect (scouting only: camera-frame, unstabilised)
+# no_lrv = "insv"            # no LRV: "insv" = ffmpeg on the .insv's lens streams (fast), "sdk" = MediaSDK TEMPLATE (slow)
+# hwaccel = "auto"           # ffmpeg decode acceleration ("none" to force software)
+# layout = "auto"            # LRV/.insv layout: auto | dfisheye | dfisheye_tb | two_streams | equirect
+# fisheye_fov = 193.0        # per-lens FOV (assumed); tune on a real clip until the seams line up
+# yaw = 0.0                  # turn ffmpeg proxies so yaw 0 matches SDK-stitched frames
+# v360_extra = ""            # extra v360 options for odd layouts, e.g. "in_trans=1:ih_flip=1"
+# sdk_fps = 10.0             # no_lrv = "sdk": frames per second kept (the SDK still decodes every frame)
+
+[candidates]
+# top_n = 40                 # windows handed to Scout, across all sources
+# content_type = "auto"      # auto | travel | action (auto: GPS speed / gyro variance thresholds below)
+# action_speed_mps = 3.0
+# action_gyro_var = 0.5
+# min_len_s = 2.0
+# max_len_s = 8.0
+# smooth_s = 3
+
+# Scoring weights (spec defaults). Uncomment a whole table: its four weights go together.
+# [candidates.travel]
+# gyro = 0.15
+# speed = 0.15
+# scene = 0.30
+# look = 0.40
+# [candidates.action]
+# gyro = 0.35
+# speed = 0.25
+# scene = 0.20
+# look = 0.20
+
+[music]
+# jamendo_client_id = ""     # free at https://devportal.jamendo.com; needed by `editz music fetch`
+
+[track]
+# model = "yolo26n.pt"       # under [paths] models_dir; ultralytics downloads it on first use
+# fps = 5.0
+# conf = 0.35
