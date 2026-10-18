@@ -1,0 +1,173 @@
+"""Camera paths -> one pose per frame -> a v360 sendcmd script, and the matching projection maths.
+
+Checked against ffmpeg 9.0.1:
+- v360's yaw, pitch, roll and d_fov are runtime commands (`T` flag). With `reset_rot=1` each command sets an
+  ABSOLUTE angle and the others keep their values; with the default (0) commands add up as relative rotations.
+- One `d_fov` command sets the zoom: v360 derives h_fov and v_fov from it and the output aspect, so a pose
+  change costs at most four commands (yaw, pitch, roll, d_fov) and only changed values are sent.
+- Every command rebuilds v360's remap table (about 22 / 29 / 41 ms for line / cubic / lanczos at 1080x1920 on an
+  M4 Pro), so unchanged values are never re-sent.
+- sendcmd fires a command on the first frame whose time is >= the command's time. Commands for frame k are
+  timed (k - 0.5) / fps, half a frame early, so float rounding can never move them to the wrong frame.
+- Roll is applied last, in the camera: +roll turns the picture anticlockwise (a point right of centre moves up).
+
+Interpolation between keyframes follows each keyframe's `ease`: "linear"; "hold" (jump at the next keyframe);
+"ease" (smoothstep: stops at every keyframe); "smooth" (monotone cubic Hermite, Fritsch-Carlson slopes: passes
+through every keyframe without overshooting, so a pan never swings past its target). Yaw is unwrapped first so
+a move from 170 to -170 goes the short way, through 180. Then each channel is smoothed with a zero-phase,
+critically damped low-pass (two one-pole filters run forwards and backwards, time constant `smoothing_s`):
+jitter from dense, tracked keyframes goes, and nothing lags behind the action.
+"""
+import math
+from collections.abc import Sequence
+from dataclasses import dataclass
+
+import numpy as np
+
+from editz.edit import CameraPath
+from editz.views import View, angles_to_flat, wrap_yaw
+
+TARGET = "v360@cam"
+
+
+@dataclass(frozen=True)
+class Pose:
+    yaw: float
+    pitch: float
+    fov: float  # horizontal, degrees
+    roll: float = 0.0
+
+
+def unwrap(yaws: Sequence[float]) -> list[float]:
+    """Shift each yaw by whole turns so it is within 180 degrees of the previous one."""
+    out: list[float] = []
+    for y in yaws:
+        if out:
+            y = out[-1] + wrap_yaw(y - out[-1])
+            if y - out[-1] == 180.0:  # exactly opposite: keep turning the way the numbers go
+                y = out[-1] + 180.0
+        out.append(float(y))
+    return out
+
+
+def _slopes(x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """Fritsch-Carlson monotone slopes at inner keyframes (0 where the data turns), and 0 at the first and last
+    keyframe, where the path joins the constant hold before and after it."""
+    n = len(x)
+    m = np.zeros(n)
+    d = np.diff(y) / np.diff(x)
+    h = np.diff(x)
+    for i in range(1, n - 1):
+        if d[i - 1] * d[i] > 0:
+            w1, w2 = 2 * h[i] + h[i - 1], h[i] + 2 * h[i - 1]
+            m[i] = (w1 + w2) / (w1 / d[i - 1] + w2 / d[i])
+    return m
+
+
+def channel(times: Sequence[float], values: Sequence[float], eases: Sequence[str], t: np.ndarray) -> np.ndarray:
+    """Interpolate one channel at times t (held constant before the first and after the last keyframe)."""
+    x = np.asarray(times, dtype=float)
+    y = np.asarray(values, dtype=float)
+    t = np.asarray(t, dtype=float)
+    if len(x) == 1:
+        return np.full(t.shape, y[0])
+    m = _slopes(x, y)
+    out = np.empty(t.shape)
+    for n, tq in enumerate(t):
+        if tq <= x[0]:
+            out[n] = y[0]
+            continue
+        if tq >= x[-1]:
+            out[n] = y[-1]
+            continue
+        i = int(np.searchsorted(x, tq, side="right") - 1)
+        h = x[i + 1] - x[i]
+        u = (tq - x[i]) / h
+        ease = eases[i]
+        if ease == "hold":
+            out[n] = y[i]
+        elif ease == "linear":
+            out[n] = y[i] + (y[i + 1] - y[i]) * u
+        elif ease == "ease":
+            out[n] = y[i] + (y[i + 1] - y[i]) * (u * u * (3 - 2 * u))
+        else:  # smooth: cubic Hermite with monotone slopes
+            h00, h10 = 2 * u**3 - 3 * u**2 + 1, u**3 - 2 * u**2 + u
+            h01, h11 = -2 * u**3 + 3 * u**2, u**3 - u**2
+            out[n] = h00 * y[i] + h10 * h * m[i] + h01 * y[i + 1] + h11 * h * m[i + 1]
+    return out
+
+
+def smooth(values: np.ndarray, fps: float, tau: float) -> np.ndarray:
+    """Zero-phase critically damped low-pass: two one-pole filters, forwards then backwards, edges held."""
+    v = np.asarray(values, dtype=float)
+    if tau <= 0 or len(v) < 2:
+        return v.copy()
+    a = 1.0 - math.exp(-1.0 / (fps * tau))
+    pad = int(math.ceil(6 * tau * fps))
+    x = np.concatenate([np.full(pad, v[0]), v, np.full(pad, v[-1])])
+
+    def one_pole(seq: np.ndarray) -> np.ndarray:
+        out = np.empty_like(seq)
+        acc = seq[0]
+        for i, s in enumerate(seq):
+            acc += a * (s - acc)
+            out[i] = acc
+        return out
+
+    for _ in range(2):  # forwards + backwards, twice = critically damped (second order), no phase shift
+        x = one_pole(x)
+        x = one_pole(x[::-1])[::-1]
+    return x[pad:pad + len(v)]
+
+
+def poses_for(path: CameraPath, times: Sequence[float], fps: float | None = None) -> list[Pose]:
+    """One pose per time (source seconds). `fps` (the frame rate of `times`) enables smoothing."""
+    kt = [k.t for k in path.keyframes]
+    eases = [k.ease for k in path.keyframes]
+    t = np.asarray(times, dtype=float)
+    chans = {
+        "yaw": channel(kt, unwrap([k.yaw for k in path.keyframes]), eases, t),
+        "pitch": channel(kt, [k.pitch for k in path.keyframes], eases, t),
+        "fov": channel(kt, [k.fov for k in path.keyframes], eases, t),
+        "roll": channel(kt, [k.roll for k in path.keyframes], eases, t),
+    }
+    if fps and path.smoothing_s > 0:
+        chans = {k: smooth(v, fps, path.smoothing_s) for k, v in chans.items()}
+    r = lambda x: round(float(x), 2) + 0.0  # noqa: E731  (+0.0 turns -0.0 into 0.0)
+    return [Pose(r(wrap_yaw(y)), r(min(90.0, max(-90.0, p))), r(min(120.0, max(20.0, f))), r(ro))
+            for y, p, f, ro in zip(chans["yaw"], chans["pitch"], chans["fov"], chans["roll"])]
+
+
+def d_fov(fov: float, width: int, height: int) -> float:
+    """The diagonal field of view of a flat view `fov` degrees wide (what v360's d_fov expects)."""
+    return math.degrees(2 * math.atan(math.tan(math.radians(fov) / 2) * math.hypot(1, height / width)))
+
+
+def v360_filter(pose: Pose, width: int, height: int, interp: str) -> str:
+    """The named v360 filter, starting at `pose`; sendcmd moves it from there."""
+    return (f"{TARGET}=e:flat:yaw={pose.yaw:g}:pitch={pose.pitch:g}:roll={pose.roll:g}:"
+            f"d_fov={d_fov(pose.fov, width, height):.4f}:w={width}:h={height}:reset_rot=1:interp={interp}")
+
+
+def sendcmd_script(poses: Sequence[Pose], fps: float, width: int, height: int) -> str:
+    """sendcmd lines for frames 1.. (frame 0's pose is in the filter's options); only changed values are sent."""
+    lines = []
+    for k in range(1, len(poses)):
+        prev, cur = poses[k - 1], poses[k]
+        cmds = [f"{TARGET} {name} {getattr(cur, name):g}" for name in ("yaw", "pitch", "roll")
+                if getattr(cur, name) != getattr(prev, name)]
+        if cur.fov != prev.fov:
+            cmds.append(f"{TARGET} d_fov {d_fov(cur.fov, width, height):.4f}")
+        if cmds:
+            lines.append(f"{(k - 0.5) / fps:.6f} {', '.join(cmds)};")
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
+def frame_point(pose: Pose, width: int, height: int, yaw: float, pitch: float) -> tuple[float, float] | None:
+    """Where a direction (yaw, pitch) appears in the reframed frame, or None when it is behind the camera."""
+    p = angles_to_flat(View(pose.yaw, pose.pitch, pose.fov, width, height), yaw, pitch)
+    if p is None or pose.roll == 0:
+        return p
+    r = math.radians(pose.roll)
+    dx, dy = p[0] - width / 2, height / 2 - p[1]  # dy points up
+    return width / 2 + dx * math.cos(r) - dy * math.sin(r), height / 2 - (dx * math.sin(r) + dy * math.cos(r))
