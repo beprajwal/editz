@@ -1,0 +1,156 @@
+import shutil
+from pathlib import Path
+
+import numpy as np
+import pytest
+from fontfix import make_font
+from images import flat, needs_ffmpeg, split
+
+from editz.config import Config, SafeZone
+from editz.fonts import add_font, find_family, load_catalog
+from editz.platforms import safe_rect
+from editz.raster import read_rgb
+from editz.textpreview import (
+    FFMPEG_FULL, TextError, TextSpec, has_ass_filter, libass_ffmpeg, safe_zone_filter, text_preview,
+)
+
+ZONE = SafeZone(top=0.14, bottom=0.22, left=0.06, right=0.15)
+FILTERS = b" T.C ass               V->V       Render ASS subtitles onto input video using the libass library.\n"
+NO_ASS = b" T.. asendcmd          A->A       Send commands to filters.\n"
+
+
+def _runner(with_ass: set[str]):
+    def run(cmd, timeout, stdin):
+        return 0, FILTERS if cmd[0] in with_ass else NO_ASS, ""
+    return run
+
+
+def test_has_ass_filter():
+    assert has_ass_filter("x", _runner({"x"}))
+    assert not has_ass_filter("x", _runner(set()))
+    assert not has_ass_filter("x", lambda cmd, t, i: (127, b"", "not found"))
+
+
+def test_libass_ffmpeg_resolution():
+    full = str(FFMPEG_FULL)
+    assert libass_ffmpeg(None, _runner({full, "ffmpeg"}), is_file=lambda p: True) == full
+    assert libass_ffmpeg(None, _runner({"ffmpeg"}), is_file=lambda p: False) == "ffmpeg"
+    assert libass_ffmpeg(Path("/opt/x/ffmpeg"), _runner({"/opt/x/ffmpeg"})) == "/opt/x/ffmpeg"
+    with pytest.raises(TextError, match="brew install ffmpeg-full.*tried: .*ffmpeg-full/bin/ffmpeg, ffmpeg"):
+        libass_ffmpeg(None, _runner(set()), is_file=lambda p: True)
+
+
+def test_safe_zone_filter():
+    f = safe_zone_filter(safe_rect(ZONE, 1080, 1920), 1080, 1920)
+    assert f.split(",")[0] == "drawbox=x=0:y=0:w=1080:h=269:color=red@0.35:t=fill"
+    assert f.split(",")[-1] == "drawbox=x=65:y=269:w=853:h=1229:color=yellow@0.9:t=3"
+    assert f.count("drawbox") == 5
+
+
+@pytest.fixture
+def families(tmp_path: Path):
+    root = tmp_path / "fonts"
+    add_font(root, make_font(tmp_path / "Display.ttf", family="Test Display", advance=600), ["bold"], ["display"])
+    add_font(root, make_font(tmp_path / "Body.ttf", family="Test Body", advance=500), ["calm"], ["body"])
+    cat = load_catalog(root)
+    return root, find_family(cat, "Test Display"), find_family(cat, "Test Body")
+
+
+def _preview(tmp_path, still, specs, root, **kw):
+    return text_preview(still, tmp_path / "out.png", specs, Config(), root, ZONE, ["reels", "shorts", "tiktok"],
+                        size=(108, 192), render=False, **kw)
+
+
+@needs_ffmpeg
+def test_contrast_follows_the_background(tmp_path: Path, families):
+    root, display, body = families
+    still = split(tmp_path / "split.png", "white", "black")
+    report = _preview(tmp_path, still, [TextSpec("hook", "BIG", display, size=8, position="top"),
+                                        TextSpec("caption", "small", body, size=6, position="bottom")], root,
+                      ass_out=tmp_path / "t.ass")
+    hook, cap = report["items"]
+    assert (hook["contrast"]["text"], hook["style"], hook["contrast_ok"]) == ("#101010", "outline", True)
+    assert (cap["contrast"]["text"], cap["style"]) == ("#FFFFFF", "outline")
+    assert hook["inside_safe_zone"] and cap["inside_safe_zone"]
+    assert (hook["ass_fontname"], hook["min_size"], report["out"]) == ("Test Display", 7, None)
+    assert report["safe_rect"] == [6, 27, 92, 150]
+    doc = (tmp_path / "t.ass").read_text()
+    assert "Style: hook0,Test Display,8," in doc and "Style: caption1,Test Body,6," in doc
+
+
+@needs_ffmpeg
+def test_busy_background_gets_a_box_unless_forced(tmp_path: Path, families):
+    root, display, _ = families
+    still = tmp_path / "mid.png"
+    flat(still, "0x777777")
+    auto = _preview(tmp_path, still, [TextSpec("hook", "HI", display, size=8)], root)["items"][0]
+    assert auto["style"] == "box" and auto["contrast"]["box"] and auto["contrast_ok"]
+    forced = _preview(tmp_path, still, [TextSpec("hook", "HI", display, size=8, preset="shadow")], root)["items"][0]
+    assert forced["style"] == "shadow" and not forced["contrast_ok"]
+
+
+@needs_ffmpeg
+def test_size_rules_and_missing_glyphs(tmp_path: Path, families):
+    root, display, _ = families
+    still = flat(tmp_path / "b.png", "black")
+    with pytest.raises(TextError, match="hook text must be at least 7 px"):
+        _preview(tmp_path, still, [TextSpec("hook", "x", display, size=3)], root)
+    item = _preview(tmp_path, still, [TextSpec("caption", "café", display)], root)["items"][0]
+    assert item["size"] == 6 and item["missing_glyphs"] == ["é"]
+    with pytest.raises(TextError, match="nothing to render"):
+        _preview(tmp_path, still, [], root)
+
+
+@needs_ffmpeg
+def test_render_command_uses_only_the_fonts_it_needs(tmp_path: Path, families, monkeypatch):
+    root, display, body = families
+    still = flat(tmp_path / "b.png", "black", 108, 192)
+    seen = {}
+
+    def fake_run(cmd, timeout, stdin):
+        if "-filters" in cmd:
+            return 0, FILTERS, ""
+        if cmd[0] == "/opt/libass/ffmpeg":
+            vf = cmd[cmd.index("-vf") + 1]
+            seen["vf"] = vf
+            fonts_dir = Path(vf.split("fontsdir=")[1].split(",")[0])
+            seen["fonts"] = sorted(p.name for p in fonts_dir.iterdir())
+            Path(cmd[-1]).write_bytes(b"png")
+            return 0, b"", ""
+        from editz.raster import run_bytes
+        return run_bytes(cmd, timeout, stdin)
+
+    cfg = Config.model_validate({"text": {"ffmpeg": "/opt/libass/ffmpeg"}})
+    report = text_preview(still, tmp_path / "o.png", [TextSpec("hook", "HI", display)], cfg, root, ZONE, ["reels"],
+                          size=(108, 192), show_safe_zone=True, run=fake_run)
+    assert report["renderer"] == "/opt/libass/ffmpeg" and (tmp_path / "o.png").read_bytes() == b"png"
+    assert seen["fonts"] == ["f0.ttf"]
+    assert "drawbox" in seen["vf"] and "setpts=PTS+1.0/TB" in seen["vf"] and ",ass=filename=" in seen["vf"]
+
+
+def _libass() -> str | None:
+    for c in (str(FFMPEG_FULL), "ffmpeg"):
+        if shutil.which(c) and has_ass_filter(c):
+            return c
+    return None
+
+
+@pytest.mark.libass
+@pytest.mark.skipif(_libass() is None, reason="no ffmpeg with libass (brew install ffmpeg-full)")
+def test_libass_renders_the_catalog_font_inside_the_box(tmp_path: Path, families):
+    """The test font draws every glyph as a solid block, so if libass picked a fallback font instead the
+    text area would be far less filled."""
+    root, display, _ = families
+    still = flat(tmp_path / "b.png", "black", 1080, 1920)
+    report = text_preview(still, tmp_path / "o.png", [TextSpec("hook", "HHHH", display, size=120, preset="outline")],
+                          Config(), root, ZONE, ["reels"], size=(1080, 1920))
+    img = read_rgb(tmp_path / "o.png", 1080, 1920).mean(axis=2)
+    x0, y0, x1, y1 = (int(v) for v in report["items"][0]["box"])
+    inside = img[y0:y1, x0:x1]
+    outside = img.copy()
+    outside[y0:y1, x0:x1] = 0
+    assert outside.max() < 0.05  # nothing drawn outside the predicted box
+    assert (inside > 0.5).mean() > 0.35  # solid blocks: 4 x 500 x 700 units in a ~2400 x 1200 box
+    lit_cols = np.nonzero((inside > 0.5).any(axis=0))[0]
+    width = lit_cols[-1] - lit_cols[0]
+    assert width == pytest.approx(4 * 600 * 0.1 - 100 * 0.1, rel=0.1)  # metrics model: em = 100 px at size 120
