@@ -1,0 +1,47 @@
+editz/agents/prompting.py
+  s_e84bd860941f2b::t_8563c9e5d3e1c4 1-51
+editz/agents/prompts/_common.md
+  s_e84bd860941f2b::t_594fe8b2c0721e 1-15
+editz/agents/prompts/cameraman.md
+  s_e84bd860941f2b::t_d3b1bd70b39ecd 1-22
+editz/agents/prompts/colorist_base.md
+  s_e84bd860941f2b::t_7c9470aba611ab 1-15
+editz/agents/prompts/colorist_look.md
+  s_e84bd860941f2b::t_589cd1b889aa01 1-12
+editz/agents/prompts/director.md
+  s_e84bd860941f2b::t_5b829d290e657d 1-40
+editz/agents/prompts/qa.md
+  s_e84bd860941f2b::t_b1b57e82c56ee7 1-16
+editz/agents/prompts/scout.md
+  s_e84bd860941f2b::t_f8245fec265be3 1-17
+tests/snapshots/agents/cameraman.txt
+  s_e84bd860941f2b::t_fefc8a4a96dd2e 1-54
+tests/snapshots/agents/colorist_base.txt
+  s_e84bd860941f2b::t_0dd0035ebae295 1-46
+tests/snapshots/agents/colorist_look.txt
+  s_e84bd860941f2b::t_d7179d7b55a15a 1-42
+tests/snapshots/agents/director.txt
+  s_e84bd860941f2b::t_d24ae37b636940 1-71
+tests/snapshots/agents/qa.txt
+  s_e84bd860941f2b::t_438d6b523f4047 1-45
+tests/snapshots/agents/scout.txt
+  s_e84bd860941f2b::t_2491697ae5848e 1-68
+tests/test_agents_prompting.py
+  s_e84bd860941f2b::t_8b12b9786c0b25 1-60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6b2c7aa3947a652dc34efdcac1b5ddc570bfc51f",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
