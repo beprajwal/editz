@@ -1,7 +1,7 @@
 [project]
 name = "editz"
 version = "0.1.0"
-description = "Agentic 360° footage to Instagram Reels pipeline"
+description = "Agentic 360° footage to short-form vertical video pipeline"
 requires-python = ">=3.12"
 dependencies = [
     "typer>=0.12",

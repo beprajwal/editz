@@ -97,7 +97,7 @@ Expected: at least one `*.insv` file.
 [project]
 name = "editz"
 version = "0.1.0"
-description = "Agentic 360° footage to Instagram Reels pipeline"
+description = "Agentic 360° footage to short-form vertical video pipeline"
 requires-python = ">=3.12"
 dependencies = [
     "typer>=0.12",
@@ -171,7 +171,7 @@ def main(
         typer.Option("--version", callback=_print_version, is_eager=True, help="Show version and exit."),
     ] = False,
 ) -> None:
-    """editz: turn 360° footage into Instagram Reels."""
+    """editz: turn 360° footage into short-form vertical video."""
 ```
 
 - [ ] **Step 6: Run the test to verify it passes**
@@ -568,7 +568,7 @@ def main(
         typer.Option("--version", callback=_print_version, is_eager=True, help="Show version and exit."),
     ] = False,
 ) -> None:
-    """editz: turn 360° footage into Instagram Reels."""
+    """editz: turn 360° footage into short-form vertical video."""
 
 
 def _sdk_config(gl: str | None) -> SdkConfig:

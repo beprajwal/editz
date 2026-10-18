@@ -28,7 +28,7 @@ def main(
         typer.Option("--version", callback=_print_version, is_eager=True, help="Show version and exit."),
     ] = False,
 ) -> None:
-    """editz: turn 360° footage into Instagram Reels."""
+    """editz: turn 360° footage into short-form vertical video."""
 
 
 def _load_config() -> tuple[SdkConfig, Path | None]:

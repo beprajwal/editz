@@ -1,39 +1,34 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="editz logo: a 360° globe with a vertical reel frame cut from it">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="editz logo: a 360° sphere with one tall gore peeled out of it">
   <title>editz</title>
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#151833"/>
-      <stop offset="1" stop-color="#0B0C1A"/>
+      <stop offset="0" stop-color="#10222A"/>
+      <stop offset="1" stop-color="#081114"/>
     </linearGradient>
-    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0" stop-color="#FFC15E"/>
-      <stop offset="0.5" stop-color="#FF5F6D"/>
-      <stop offset="1" stop-color="#8B5CF6"/>
+    <linearGradient id="sphere" gradientUnits="userSpaceOnUse" x1="70" y1="100" x2="380" y2="412">
+      <stop offset="0" stop-color="#5EEAD4"/>
+      <stop offset="1" stop-color="#38BDF8"/>
     </linearGradient>
-    <linearGradient id="frame" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0" stop-color="#FF8A5B"/>
-      <stop offset="1" stop-color="#C2418F"/>
+    <linearGradient id="gore" gradientUnits="userSpaceOnUse" x1="0" y1="96" x2="0" y2="416">
+      <stop offset="0" stop-color="#FDE68A"/>
+      <stop offset="1" stop-color="#F59E0B"/>
     </linearGradient>
-    <radialGradient id="glow" cx="0.5" cy="0.45" r="0.6">
-      <stop offset="0" stop-color="#FF5F6D" stop-opacity="0.28"/>
-      <stop offset="1" stop-color="#FF5F6D" stop-opacity="0"/>
-    </radialGradient>
   </defs>
 
   <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <rect width="512" height="512" rx="112" fill="url(#glow)"/>
 
-  <!-- 360° globe -->
-  <g fill="none" stroke="url(#ring)" stroke-linecap="round">
-    <circle cx="256" cy="256" r="160" stroke-width="16"/>
-    <ellipse cx="256" cy="256" rx="160" ry="46" stroke-width="7" opacity="0.55"/>
-    <ellipse cx="256" cy="256" rx="70" ry="160" stroke-width="7" opacity="0.55"/>
-    <ellipse cx="256" cy="256" rx="124" ry="160" stroke-width="5" opacity="0.3"/>
+  <!-- the 360° sphere, drawn as meridian gores -->
+  <g fill="none" stroke="url(#sphere)" stroke-linecap="round">
+    <circle cx="220" cy="256" r="150" stroke-width="20"/>
+    <g stroke-width="8" opacity="0.7">
+      <path d="M220 106 C 160 180 160 332 220 406 C 280 332 280 180 220 106 Z"/>
+      <path d="M220 106 C 110 180 110 332 220 406"/>
+      <path d="M78 256 H362"/>
+    </g>
   </g>
 
-  <!-- 9:16 reel frame cut from the sphere -->
-  <rect x="190" y="139" width="132" height="234" rx="22" fill="#0B0C1A" opacity="0.55"/>
-  <rect x="196" y="145" width="120" height="222" rx="20" fill="url(#frame)" stroke="#FFFFFF" stroke-width="7"/>
-  <path d="M238 213 L238 299 L294 256 Z" fill="#FFFFFF"/>
-  <rect x="214" y="336" width="84" height="7" rx="3.5" fill="#FFFFFF" opacity="0.85"/>
+  <!-- one gore peeled out: the slice editz turns into a vertical video -->
+  <path d="M372 96 C 446 180 446 332 372 416 C 298 332 298 180 372 96 Z" fill="#081114" stroke="#081114" stroke-width="22" stroke-linejoin="round"/>
+  <path d="M372 96 C 446 180 446 332 372 416 C 298 332 298 180 372 96 Z" fill="url(#gore)"/>
+  <path d="M330 256 H414" stroke="#081114" stroke-opacity="0.35" stroke-width="8" stroke-linecap="round"/>
 </svg>
