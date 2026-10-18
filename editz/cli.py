@@ -271,6 +271,10 @@ def _read_jobs(path: Path) -> list[StitchJob]:
         raise _fail(f"invalid job file {path}: {e}") from e
 
 
+def _is_video_entry(r: dict) -> bool:
+    return r.get("kind") == "video" or (r.get("kind") is None and bool(r.get("imported")))
+
+
 @app.command("stitch-frames")
 def stitch_frames(
     project_name: ProjectArg,
@@ -291,6 +295,9 @@ def stitch_frames(
         raise _fail(str(e)) from e
     for r in results:
         state = "cached" if r.get("cached") else "stitched"
+        if _is_video_entry(r):  # imported Studio export: a clip, not a frame sequence
+            typer.echo(f"{r['key']}: {state} imported {r.get('file', 'clip.mp4')} of {r['source']}")
+            continue
         failed = [k for k, v in r.get("features", {}).items() if v == "failed"]
         warn = f"  (features failed: {', '.join(failed)})" if failed else ""
         typer.echo(f"{r['key']}: {state} {r['frames']} frame(s) of {r['source']}{warn}")

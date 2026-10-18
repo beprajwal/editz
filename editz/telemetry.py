@@ -13,7 +13,7 @@ import pyarrow.parquet as pq
 from editz.config import SdkConfig
 from editz.fsutil import read_json, write_json
 from editz.proc import run_capture
-from editz.project import Project, Source
+from editz.project import Project, Source, source_dir
 from editz.runtime import build_run_cmd
 from editz.sdkrun import SHIM_TIMEOUT, CaptureRunner, explain_exit, last_result, layout_for
 
@@ -54,11 +54,11 @@ def csv_to_parquet(csv_path: Path, parquet_path: Path, schema: pa.Schema) -> int
 
 
 def summary_path(project: Project, source_id: str) -> Path:
-    return project.telemetry_dir / source_id / "summary.json"
+    return source_dir(project.root, "telemetry", source_id) / "summary.json"
 
 
 def extract_one(project: Project, source: Source, cfg: SdkConfig, capture: CaptureRunner = run_capture) -> dict:
-    out_dir = project.telemetry_dir / source.id
+    out_dir = source_dir(project.root, "telemetry", source.id)  # validated: rmtree below can't leave telemetry/
     raw = out_dir / "raw"
     shutil.rmtree(out_dir, ignore_errors=True)
     raw.mkdir(parents=True)
@@ -97,7 +97,15 @@ def extract_one(project: Project, source: Source, cfg: SdkConfig, capture: Captu
 
 def _up_to_date(project: Project, source: Source) -> bool:
     path = summary_path(project, source.id)
-    return path.exists() and read_json(path).get("inputs") == sorted(source.files)
+    if not path.exists():
+        return False
+    try:
+        summary = read_json(path)
+    except (OSError, ValueError):  # unreadable or corrupt: redo it
+        return False
+    if not isinstance(summary, dict) or summary.get("inputs") != sorted(source.files):
+        return False
+    return all((path.parent / f"{stream}.parquet").is_file() for stream in SCHEMAS)  # a deleted parquet = redo
 
 
 def run_telemetry(
