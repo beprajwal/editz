@@ -286,3 +286,34 @@ def test_capture_timeout_signals_through_runtime(monkeypatch):
         [sys.executable, "-c", "import time; time.sleep(30)"], 1, signaller=lambda s: sent.append(s))
     # the fake signaller does nothing, so the escalation runs to the end and kills the client's session
     assert code == 124 and sent == ["INT", "TERM", "KILL", "CLEANUP"]
+
+
+def test_second_interrupt_during_runtime_signal_still_reaps_child(monkeypatch):
+    class Child:
+        waits = 0
+        reaped = False
+
+        def wait(self, timeout=None):
+            self.waits += 1
+            if self.waits == 1:
+                raise KeyboardInterrupt
+            if self.waits == 2:
+                raise subprocess.TimeoutExpired("container", 1)
+            self.reaped = True
+            return 143
+
+    child = Child()
+    calls = []
+    monkeypatch.setattr(proc.subprocess, "Popen", lambda *a, **k: child)
+
+    def runtime_command(argv, **kwargs):
+        calls.append(argv)
+        if len(calls) == 1:
+            raise KeyboardInterrupt("second Ctrl-C while the runtime command is running")
+        assert kwargs["timeout"] <= 10  # every runtime call is bounded
+        return subprocess.CompletedProcess(argv, 0)
+
+    monkeypatch.setattr(proc.subprocess, "run", runtime_command)
+    code = proc.run_passthrough(["container", "run", "--name", "test", "image"])
+    assert code == 130 and child.reaped
+    assert [c[3] for c in calls[:2]] == ["INT", "TERM"]

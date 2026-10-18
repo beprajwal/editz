@@ -33,9 +33,11 @@ def runtime_signaller(cmd: list[str]) -> Signaller | None:
     def send(action: str) -> None:
         argv = [runtime, "rm", "-f", name] if action == "CLEANUP" else [runtime, "kill", "--signal", action, name]
         try:
-            subprocess.run(argv, capture_output=True, timeout=30)
+            subprocess.run(argv, capture_output=True, timeout=10)
         except (OSError, subprocess.SubprocessError):
             pass  # best effort: the container may already be gone
+        except KeyboardInterrupt:
+            pass  # another Ctrl-C mid-signal: treat it as "go on to the next escalation step"
 
     return send
 
