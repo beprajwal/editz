@@ -7,11 +7,16 @@ Insta360 file naming (assumed; see the plan's "Assumptions"):
 Files sharing (date, time, NNN) are one recording. Extensions are matched case-insensitively.
 """
 import re
-from collections.abc import Sequence
-from dataclasses import dataclass
+import shutil
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+from pydantic import BaseModel, ConfigDict
+
+from editz.fsutil import read_json, write_json
 from editz.runtime import Mount
 
 VIDEO_EXT = ".insv"
@@ -115,3 +120,164 @@ def group_sources(files: Sequence[Path]) -> tuple[list[SourceGroup], list[str]]:
             warnings.append(f"skipping {f.name}: no matching .insv")
     groups.sort(key=lambda g: g.id)
     return groups, warnings
+
+
+class Source(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    kind: Literal["video", "photo"]
+    files: list[str]  # names inside sources/, stitch inputs in order (lens 00 first)
+    lrv: str | None = None  # name inside sources/
+    added_at: datetime
+
+
+class Manifest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: Literal[1] = 1
+    name: str
+    created_at: datetime
+    sources: list[Source] = []
+
+
+@dataclass
+class Project:
+    root: Path
+    manifest: Manifest
+
+    @property
+    def name(self) -> str:
+        return self.manifest.name
+
+    @property
+    def manifest_path(self) -> Path:
+        return self.root / "project.json"
+
+    @property
+    def sources_dir(self) -> Path:
+        return self.root / "sources"
+
+    @property
+    def probe_path(self) -> Path:
+        return self.root / "probe.json"
+
+    @property
+    def telemetry_dir(self) -> Path:
+        return self.root / "telemetry"
+
+    @property
+    def stitched_dir(self) -> Path:
+        return self.root / "stitched"
+
+    def source(self, source_id: str) -> Source:
+        for s in self.manifest.sources:
+            if s.id == source_id:
+                return s
+        known = ", ".join(s.id for s in self.manifest.sources) or "none"
+        raise ProjectError(f"no source {source_id!r} in project {self.name} (known: {known})")
+
+    def host_path(self, name: str) -> Path:
+        """Resolve a sources/ symlink to the real file; fail clearly if its target is gone."""
+        link = self.sources_dir / name
+        target = link.resolve()
+        if not target.exists():
+            raise ProjectError(f"source file missing: {link} -> {target} (is the drive mounted?)")
+        return target
+
+    def save(self) -> None:
+        write_json(self.manifest_path, self.manifest.model_dump(mode="json"))
+
+
+@dataclass
+class AddReport:
+    added: list[str] = field(default_factory=list)
+    lrv_attached: list[str] = field(default_factory=list)
+    unchanged: list[str] = field(default_factory=list)
+    warnings: list[str] = field(default_factory=list)
+
+
+def project_dir(root: Path, name: str) -> Path:
+    validate_name(name)
+    return root / name
+
+
+def load_project(root: Path, name_or_path: str) -> Project:
+    """Load by name under `root`, or by a path to a project folder."""
+    candidate = Path(name_or_path).expanduser()
+    if "/" in name_or_path and (candidate / "project.json").is_file():
+        pdir = candidate.resolve()
+    else:
+        pdir = project_dir(root, name_or_path)
+    manifest_path = pdir / "project.json"
+    if not manifest_path.is_file():
+        raise ProjectError(f"no project at {pdir} (create it with `editz new {name_or_path} <src>...`)")
+    return Project(pdir, Manifest.model_validate(read_json(manifest_path)))
+
+
+def _link(project: Project, target: Path) -> str:
+    """Create sources/<name> -> target. Re-linking the same target is a no-op."""
+    link = project.sources_dir / target.name
+    if link.is_symlink() or link.exists():
+        if link.resolve() != target:
+            raise ProjectError(f"{link} already links to {link.resolve()}, not {target}")
+        return target.name
+    link.symlink_to(target)
+    return target.name
+
+
+def _apply(project: Project, groups: Sequence[SourceGroup], now: datetime, report: AddReport) -> None:
+    by_id = {s.id: s for s in project.manifest.sources}
+    for g in groups:
+        existing = by_id.get(g.id)
+        if existing is None:
+            src = Source(
+                id=g.id, kind=g.kind, files=[_link(project, f) for f in g.files],
+                lrv=_link(project, g.lrv) if g.lrv else None, added_at=now,
+            )
+            project.manifest.sources.append(src)
+            by_id[g.id] = src
+            report.added.append(g.id)
+            continue
+        if [project.host_path(n) for n in existing.files] != g.files:
+            report.warnings.append(f"{g.id} is already in the project with different files; skipped")
+            continue
+        if g.lrv and existing.lrv is None:
+            existing.lrv = _link(project, g.lrv)
+            report.lrv_attached.append(g.id)
+        else:
+            report.unchanged.append(g.id)
+
+
+def create_project(
+    root: Path, name: str, srcs: Sequence[Path], now: Callable[[], datetime] = lambda: datetime.now(UTC)
+) -> tuple[Project, AddReport]:
+    pdir = project_dir(root, name)
+    if pdir.exists():
+        raise ProjectError(f"project already exists: {pdir} (use `editz add {name} <src>...`)")
+    check_mountable(pdir.absolute())
+    groups, warnings = group_sources(collect_files(srcs))
+    if not groups:
+        raise ProjectError("no usable sources (an .lrv alone can't be a source)")
+    t = now()
+    (pdir / "sources").mkdir(parents=True)
+    try:
+        project = Project(pdir.resolve(), Manifest(name=name, created_at=t))
+        report = AddReport(warnings=warnings)
+        _apply(project, groups, t, report)
+        project.save()
+    except BaseException:
+        shutil.rmtree(pdir, ignore_errors=True)
+        raise
+    return project, report
+
+
+def add_sources(
+    project: Project, srcs: Sequence[Path], now: Callable[[], datetime] = lambda: datetime.now(UTC)
+) -> AddReport:
+    groups, warnings = group_sources(collect_files(srcs))
+    report = AddReport(warnings=warnings)
+    project.sources_dir.mkdir(exist_ok=True)
+    _apply(project, groups, now(), report)
+    project.save()
+    return report
