@@ -35,6 +35,7 @@ from editz.reel import load_reel, reel_dir
 EXPORT_VERSION = 1
 TIMEOUT = 6 * 3600
 LOUDNESS_TOLERANCE = 1.0  # LU
+TRUE_PEAK_SLACK_DB = 0.5  # AAC may overshoot the ceiling a little
 
 
 class ExportError(Exception):
@@ -140,10 +141,12 @@ def check(path: Path, p: PlatformConfig, duration_s: float, silent: bool, fps: i
                         == (1, "aac", "LC", "48000", 2), f"{s.get('codec_name')} {s.get('sample_rate')} Hz "
                                                          f"{s.get('channels')} ch")
         try:
-            lufs = loudness(path, run)["lufs"] if a else None
+            measured = loudness(path, run) if a else {"lufs": None, "true_peak": None}
+            lufs, peak = measured["lufs"], measured["true_peak"]
         except AudioError as e:
             raise ExportError(str(e)) from e
         got["loudness"] = (lufs is not None and abs(lufs - p.loudness_lufs) <= LOUDNESS_TOLERANCE, lufs)
+        got["true_peak"] = (peak is not None and peak <= p.true_peak_db + TRUE_PEAK_SLACK_DB, peak)
     return {k: {"ok": bool(ok), "got": g} for k, (ok, g) in got.items()}
 
 

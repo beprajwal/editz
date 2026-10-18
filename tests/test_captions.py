@@ -147,3 +147,25 @@ def test_tracks_must_be_stitched_and_lookup_maps_them(tmp_path: Path):
     assert (box[0] + box[2]) / 2 == pytest.approx(540, abs=1) and box[3] - box[1] > 300
     assert at(5.0) == ()
     assert subject_lookup(project, _camera(None), [inp], timings, (1080, 1920))(1.0) == ()
+
+
+@needs_ffmpeg
+def test_cues_on_screen_together_do_not_overlap(tmp_path: Path, fonts):
+    video = busy_top_video(tmp_path / "v.mp4")
+    cues = [{"role": "caption", "text": "first", "start_s": 0.0, "end_s": 2.0},
+            {"role": "caption", "text": "second", "start_s": 1.0, "end_s": 3.0},
+            {"role": "caption", "text": "third", "start_s": 2.5, "end_s": 3.0}]
+    caps = _build(plan(cues), fonts, video)
+    first, second, third = caps.items
+    assert first["cue_overlap"] == 0.0 and second["cue_overlap"] == 0 and third["cue_overlap"] == 0
+    def disjoint(a, b):
+        return a[2] <= b[0] or b[2] <= a[0] or a[3] <= b[1] or b[3] <= a[1]
+    assert disjoint(first["box"], second["box"]) and disjoint(second["box"], third["box"])
+    # and without the obstacle rule they would have shared the calm spot: the first two sit apart only because of it
+    assert (first["x"], first["y"]) != (second["x"], second["y"])
+    p = plan(cues)
+    for i, pl in caps.placed.items():
+        p.cues[i].placed = pl
+    assert _build(p, fonts, video).placed == {}  # the obstacles are part of the basis, and they haven't changed
+    p.cues[0].text = "first, but now a much longer line of text that wraps"
+    assert 1 in _build(p, fonts, video).placed  # the cue it must avoid changed: placed again

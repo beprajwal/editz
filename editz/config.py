@@ -178,6 +178,8 @@ class ReframeConfig(BaseModel):
     width: int = Field(1080, ge=16, multiple_of=2)
     height: int = Field(1920, ge=16, multiple_of=2)
     interp: Literal["line", "cubic", "lanczos"] = "cubic"  # v360 interpolation
+    angle_step: float = Field(0.05, ge=0.01, le=1.0)  # degrees: camera poses snap to this, so tiny drifts send no
+    # v360 command (each costs a remap rebuild)
     crf: int = Field(12, ge=0, le=51)  # an intermediate: compose re-encodes it
     preset: str = "fast"
 

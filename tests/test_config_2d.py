@@ -47,3 +47,12 @@ def test_invalid_reel_config_rejected(tmp_path: Path, body: str):
     path.write_text(body)
     with pytest.raises(ValidationError):
         load_config(path)
+
+
+def test_angle_step_default_and_range(tmp_path: Path):
+    assert Config().reframe.angle_step == 0.05
+    for bad in ("0.001", "5"):
+        p = tmp_path / "config.toml"
+        p.write_text(f"[reframe]\nangle_step = {bad}\n")
+        with pytest.raises(ValidationError):
+            load_config(p)

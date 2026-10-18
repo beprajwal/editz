@@ -200,6 +200,30 @@ def test_compose_places_text_and_writes_it_back(tmp_path: Path):
 
 
 @needs_ffmpeg
+def test_write_back_keeps_edits_made_while_composing(tmp_path: Path):
+    _fonts(tmp_path)
+    cfg = cfg_for(tmp_path).model_copy(update={"text": cfg_for(tmp_path).text.model_copy(
+        update={"ffmpeg": Path("/opt/libass/ffmpeg")})})
+    project, _ = reel(tmp_path, CLIPS, cfg, **TEXT)
+    path = project.root / "reels/1/plan.json"
+    edited = []
+
+    def run(cmd, timeout, stdin=None):
+        if not edited and cmd[0] == "/opt/libass/ffmpeg" and "-vf" in cmd:  # while the draft renders
+            plan = json.loads(path.read_text())
+            plan["notes"] = "edited meanwhile"
+            plan["cues"][1]["text"] = "a different caption"  # this cue is no longer the one that was placed
+            path.write_text(json.dumps(plan))
+            edited.append(1)
+        return fake_libass(cmd, timeout, stdin)
+
+    run_compose(project, 1, cfg, run=run)
+    plan = load_plan(path)
+    assert edited and plan.notes == "edited meanwhile" and plan.cues[1].text == "a different caption"
+    assert plan.cues[0].placed is not None and plan.cues[1].placed is None
+
+
+@needs_ffmpeg
 def test_compose_without_libass_says_how(tmp_path: Path):
     _fonts(tmp_path)
     cfg = cfg_for(tmp_path).model_copy(update={"text": cfg_for(tmp_path).text.model_copy(

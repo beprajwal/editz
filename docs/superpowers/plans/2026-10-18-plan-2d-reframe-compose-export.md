@@ -46,6 +46,7 @@
 - **x264:** with `-profile:v high` and preset medium the stream reports `High`, level 41, `avg_frame_rate` 30/1; tiny ultrafast clips report Constrained Baseline (tests don't check the profile of intermediates).
 - **pydantic 2.14.1 strict mode:** JSON arrays validate as tuples with `model_validate_json`, but not after a model-level `mode="before"` validator (it hands Python lists to strict validation).
 - **Real footage:** reframing 50 real X5 equirect frames (3840×1920 JPG) with two camera commands per frame took 3.7 s; a whole three-clip reel (projection with ffmpeg, reframe, compose with libass text, three exports) about a minute.
+- **Known limitation (review):** stage commands read a stage's live generation (`current.json` and the files behind it) without a lock. Plan 2b's generations make each switch atomic, so a reader never sees a half-written generation, but a reader that resolves `current.json` and then opens files can lose them to a concurrent re-run of the same stage that retires that generation. One writer per reel at a time is assumed (Plan 3's runner serialises stages).
 - **libass:** `ffmpeg-full` 9.0.2 at `/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg` has `ass`, `subtitles` and `drawtext`; Homebrew's plain `ffmpeg` has none. (Installing ffmpeg-full upgraded x265 and broke the plain ffmpeg for a few minutes until it was upgraded to 9.0.2, as Plan 2c warned.)
 
 **Key decisions:**

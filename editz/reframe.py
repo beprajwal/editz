@@ -80,7 +80,7 @@ def reframe_cmd(inp: ClipInput, first_pose, cfg: ReframeConfig, out: Path, scrip
 def render_clip(inp: ClipInput, path: CameraPath, cfg: ReframeConfig, out: Path, run: BytesRunner = run_bytes,
                 count: Callable[[Path], int] | None = None) -> int:
     """Render one clip to `out` (atomically); returns the number of sendcmd lines."""
-    poses = poses_for(path, frame_times(inp), float(inp.rate))
+    poses = poses_for(path, frame_times(inp), float(inp.rate), cfg.angle_step)
     script_text = sendcmd_script(poses, float(inp.rate), cfg.width, cfg.height)
     with tempfile.TemporaryDirectory(prefix="editz-reframe-") as tmp:
         script = None
@@ -88,6 +88,9 @@ def render_clip(inp: ClipInput, path: CameraPath, cfg: ReframeConfig, out: Path,
             script = Path(tmp) / "camera.cmd"
             script.write_text(script_text)
         links = None
+        if inp.kind == "frames" and len({f.suffix.lower() for f in inp.files}) > 1:
+            raise ReframeError(f"clip {inp.clip.id}: the stitched frames mix image types "
+                               f"({', '.join(sorted({f.suffix.lower() for f in inp.files}))}); re-stitch the range")
         if inp.kind == "frames":
             links = Path(tmp) / "frames"
             links.mkdir()
