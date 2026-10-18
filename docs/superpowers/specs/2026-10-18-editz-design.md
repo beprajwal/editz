@@ -44,6 +44,7 @@ agents/           # Agent SDK orchestrator + subagent prompts + schemas
 container/        # Containerfile: ubuntu amd64 + MediaSDK .deb + InsMetaDataSDK + small C++ shims
 music/            # user tracks (gitignored)
 luts/             # reusable look library: <name>.cube + <name>.json (gitignored)
+fonts/            # font library: synced OFL fonts + your own, with fonts.json catalog (gitignored)
 projects/<name>/  # per-job state (gitignored)
 tests/            # unit, golden, evals
 config.toml       # runtime, resources, models, scoring weights, output spec
@@ -80,6 +81,19 @@ A project holds any number of `.insv` files (different clips, days, or shoots), 
 - `--must <file>[@in-out]` forces a file, or a time range in it, into the reel.
 - The Colorist sets base params per clip (sources shot at different times need different correction), then one look for the whole reel, so mixed footage matches.
 - Clips are ordered by the Director's story; by default it groups by shoot date/GPS location and keeps chronological order within a group.
+
+### Text and fonts
+
+- **Font library:** `editz fonts sync` downloads a curated set of open-licence (SIL OFL) Google Fonts into `fonts/`, so they're safe for commercial posts. The starting set covers common Reels styles:
+    - Bold display: Bebas Neue, Anton, Archivo Black, Oswald, Bungee
+    - Clean modern: Montserrat, Poppins, Inter, Space Grotesk, Syne
+    - Elegant serif: Playfair Display, DM Serif Display, Abril Fatface
+    - Handwritten / playful: Caveat, Permanent Marker, Pacifico, Lobster, Righteous
+- **Catalog:** `fonts/fonts.json` tags each font with mood (bold, energetic, elegant, calm, playful, adventurous, minimal), role (hook/display or caption/body), and weights. Your own `.ttf`/`.otf` files dropped into `fonts/` are added with `editz fonts add <file> --tags ...`.
+- **Choosing from the video:** the Director picks a **font pair** (display for the hook, body for captions) and a text style from the reel's content and mood: Scout's tags, footage type (travel vs action), the pacing, and the Colorist's base palette. Examples: fast action leans on condensed bold (Anton + Inter); golden-hour travel leans on serif or script (Playfair Display + Montserrat). `plan.json` records the pair with a one-line reason.
+- **Style presets:** text colour picked to contrast with the frame behind it, with outline/shadow or a soft box for legibility; entry animations (pop, slide, typewriter, fade) timed to beats; sizes fixed for 1080×1920 (hook ≥ 72 px, captions ≥ 48 px).
+- **Safe zones:** text stays inside Instagram's safe area (avoid the top ~14%, the bottom ~20%, and the right ~15% where the UI sits). `compose` enforces it; QA checks legibility on sampled frames.
+- **Preview and override:** checkpoint 1 shows the hook rendered on a real still in the chosen fonts. `--font "<display>[,<body>]"` overrides the pick.
 
 ### Multiple reels
 
@@ -135,9 +149,11 @@ The Colorist runs in two passes. Pass one picks the MediaSDK base parameters fro
 | `editz grade` | Mac | ffmpeg look chain: the look's `.cube` LUT (`lut3d`), grain, vignette |
 | `editz bake-lut` | Mac | Bake a look's colour params to a 33³ `.cube` via identity HALD CLUT; save it to `luts/` |
 | `editz looks` | Mac | List the LUT library with thumbnails |
+| `editz fonts sync` / `fonts add` | Mac | Download the curated OFL font set; add your own fonts with tags to `fonts/fonts.json` |
+| `editz text-preview` | Mac | Render hook/caption text on a still with a font pair and style (agent tool) |
 | `editz compose` | Mac | Concatenate clips, speed ramps (`setpts` + frame blending), ASS text via libass, music mix (fades, −14 LUFS) → `draft.mp4` |
 | `editz export` | Mac | 1080×1920, H.264 High, 30 fps, ~12 Mbps, AAC 48 kHz, `+faststart` → `final/reel.mp4` |
-| `editz run [--from <stage>] [--auto] [--length 30] [--reels 1] [--use <glob>] [--must <file>[@in-out]] [--look <name>]` | Mac | Run the orchestrator end to end; target reel length in seconds (default 30) and number of reels (default 1) |
+| `editz run [--from <stage>] [--auto] [--length 30] [--reels 1] [--use <glob>] [--must <file>[@in-out]] [--look <name>] [--font <display>[,<body>]]` | Mac | Run the orchestrator end to end; target reel length in seconds (default 30) and number of reels (default 1) |
 
 ### Candidate scoring
 
@@ -156,7 +172,7 @@ All agents are defined in `agents/` with a prompt, a tool allowlist, and a Pydan
 | Agent | Default model | Input | Tools | Output |
 |---|---|---|---|---|
 | Scout | claude-sonnet-5-5 | `candidates.json` + keyframes | image viewing | `scout.json`: score 0–10, tags (reveal, jump, speed, golden-hour, …), best yaw/pitch, one-line description |
-| Director | claude-opus-5-5 | `scout.json`, track beat grids, target length (default 30 s), reel count N | `editz beats` | one `plan.json` per reel: ordered clips (source, in/out, speed ramp), beat-aligned cuts, hook text, captions, CTA, track, intent per clip |
+| Director | claude-opus-5-5 | `scout.json`, track beat grids, font catalog, target length (default 30 s), reel count N | `editz beats`, `editz text-preview` | one `plan.json` per reel: ordered clips (source, in/out, speed ramp), beat-aligned cuts, hook text, captions, CTA, font pair + text style, track, intent per clip |
 | Colorist | claude-sonnet-5-5 | 3 stills per clip | `editz grade-preview` | `grade.json`: pass 1 MediaSDK base params per clip; pass 2 three look options (one recommended), each baked to `luts/<name>.cube` |
 | Cameraman | claude-sonnet-5-5 | proxy per clip, Scout yaw/pitch hints, Director intent | `editz track`, `editz preview-view` | `camera.json`: yaw/pitch/fov keyframes per clip |
 | Editor/QA | claude-sonnet-5-5 | `draft.mp4` sampled at 2 fps, `plan.json` | image viewing | pass/fail + issues `{stage, clip, time, issue}` |
