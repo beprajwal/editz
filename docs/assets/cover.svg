@@ -1,0 +1,146 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1280 640" width="1280" height="640" role="img" aria-label="editz: 360° footage to Instagram-ready Reels">
+  <title>editz — 360° footage → Instagram-ready Reels</title>
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#151833"/>
+      <stop offset="1" stop-color="#090A16"/>
+    </linearGradient>
+    <radialGradient id="glowL" cx="0.22" cy="0.4" r="0.45">
+      <stop offset="0" stop-color="#FF5F6D" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#FF5F6D" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glowR" cx="0.78" cy="0.55" r="0.5">
+      <stop offset="0" stop-color="#8B5CF6" stop-opacity="0.22"/>
+      <stop offset="1" stop-color="#8B5CF6" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="ring" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFC15E"/>
+      <stop offset="0.5" stop-color="#FF5F6D"/>
+      <stop offset="1" stop-color="#8B5CF6"/>
+    </linearGradient>
+    <linearGradient id="frame" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FF8A5B"/>
+      <stop offset="1" stop-color="#C2418F"/>
+    </linearGradient>
+    <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#2B2F6B"/>
+      <stop offset="0.55" stop-color="#E0607E"/>
+      <stop offset="1" stop-color="#FFC15E"/>
+    </linearGradient>
+    <linearGradient id="lake" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FF9A6B" stop-opacity="0.9"/>
+      <stop offset="1" stop-color="#3A2F6E"/>
+    </linearGradient>
+
+    <!-- one equirectangular "scene", reused for the panorama and the reel crops -->
+    <symbol id="scene" viewBox="0 0 520 260">
+      <rect width="520" height="260" fill="url(#sky)"/>
+      <circle cx="372" cy="150" r="30" fill="#FFE3A3"/>
+      <circle cx="372" cy="150" r="52" fill="#FFE3A3" opacity="0.18"/>
+      <polygon points="0,170 60,120 110,150 170,95 230,145 290,110 350,160 410,118 470,150 520,128 520,260 0,260" fill="#5B3A7A" opacity="0.85"/>
+      <polygon points="0,190 50,160 120,185 190,150 260,182 330,158 400,188 460,165 520,182 520,260 0,260" fill="#2E2152"/>
+      <rect y="205" width="520" height="55" fill="url(#lake)"/>
+      <rect x="350" y="210" width="44" height="3" rx="1.5" fill="#FFE3A3" opacity="0.7"/>
+      <rect x="358" y="220" width="28" height="3" rx="1.5" fill="#FFE3A3" opacity="0.5"/>
+      <g stroke="#FFFFFF" stroke-opacity="0.16" stroke-width="1" fill="none">
+        <path d="M0 65 H520 M0 130 H520 M0 195 H520"/>
+        <path d="M65 0 V260 M130 0 V260 M195 0 V260 M260 0 V260 M325 0 V260 M390 0 V260 M455 0 V260"/>
+      </g>
+    </symbol>
+
+    <clipPath id="pano"><rect x="680" y="96" width="520" height="260" rx="18"/></clipPath>
+    <clipPath id="f1"><rect x="716" y="412" width="112" height="199" rx="14"/></clipPath>
+    <clipPath id="f2"><rect x="884" y="412" width="112" height="199" rx="14"/></clipPath>
+    <clipPath id="f3"><rect x="1052" y="412" width="112" height="199" rx="14"/></clipPath>
+    <marker id="arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 Z" fill="#FFFFFF" fill-opacity="0.7"/>
+    </marker>
+  </defs>
+
+  <rect width="1280" height="640" fill="url(#bg)"/>
+  <rect width="1280" height="640" fill="url(#glowL)"/>
+  <rect width="1280" height="640" fill="url(#glowR)"/>
+
+  <!-- logo mark -->
+  <g transform="translate(96 74) scale(0.31)">
+    <rect width="512" height="512" rx="112" fill="#1B1E3F"/>
+    <g fill="none" stroke="url(#ring)" stroke-linecap="round">
+      <circle cx="256" cy="256" r="160" stroke-width="16"/>
+      <ellipse cx="256" cy="256" rx="160" ry="46" stroke-width="7" opacity="0.55"/>
+      <ellipse cx="256" cy="256" rx="70" ry="160" stroke-width="7" opacity="0.55"/>
+      <ellipse cx="256" cy="256" rx="124" ry="160" stroke-width="5" opacity="0.3"/>
+    </g>
+    <rect x="190" y="139" width="132" height="234" rx="22" fill="#0B0C1A" opacity="0.55"/>
+    <rect x="196" y="145" width="120" height="222" rx="20" fill="url(#frame)" stroke="#FFFFFF" stroke-width="7"/>
+    <path d="M238 213 L238 299 L294 256 Z" fill="#FFFFFF"/>
+    <rect x="214" y="336" width="84" height="7" rx="3.5" fill="#FFFFFF" opacity="0.85"/>
+  </g>
+
+  <!-- wordmark + tagline -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', Inter, Helvetica, Arial, sans-serif">
+    <text x="92" y="370" font-size="132" font-weight="800" fill="#FFFFFF" letter-spacing="-4">editz</text>
+    <text x="96" y="432" font-size="32" font-weight="600" fill="#FFFFFF">360° footage → Instagram-ready Reels</text>
+    <text x="96" y="480" font-size="21" fill="#B7B9D6">Claude subagents pick moments, plan, frame &amp; grade.</text>
+    <text x="96" y="512" font-size="21" fill="#B7B9D6">Insta360 MediaSDK stitches locally on Apple silicon.</text>
+    <g font-size="15" font-weight="600" fill="#FFFFFF">
+      <rect x="96" y="548" width="92" height="30" rx="15" fill="#FFFFFF" fill-opacity="0.08" stroke="#FFFFFF" stroke-opacity="0.18"/>
+      <text x="142" y="568" text-anchor="middle">Scout</text>
+      <rect x="198" y="548" width="102" height="30" rx="15" fill="#FFFFFF" fill-opacity="0.08" stroke="#FFFFFF" stroke-opacity="0.18"/>
+      <text x="249" y="568" text-anchor="middle">Director</text>
+      <rect x="310" y="548" width="100" height="30" rx="15" fill="#FFFFFF" fill-opacity="0.08" stroke="#FFFFFF" stroke-opacity="0.18"/>
+      <text x="360" y="568" text-anchor="middle">Colorist</text>
+      <rect x="420" y="548" width="124" height="30" rx="15" fill="#FFFFFF" fill-opacity="0.08" stroke="#FFFFFF" stroke-opacity="0.18"/>
+      <text x="482" y="568" text-anchor="middle">Cameraman</text>
+      <rect x="554" y="548" width="58" height="30" rx="15" fill="#FFFFFF" fill-opacity="0.08" stroke="#FFFFFF" stroke-opacity="0.18"/>
+      <text x="583" y="568" text-anchor="middle">QA</text>
+    </g>
+  </g>
+
+  <!-- equirectangular panorama -->
+  <g clip-path="url(#pano)">
+    <use xlink:href="#scene" href="#scene" x="680" y="96" width="520" height="260"/>
+  </g>
+  <rect x="680" y="96" width="520" height="260" rx="18" fill="none" stroke="#FFFFFF" stroke-opacity="0.35" stroke-width="2"/>
+  <text x="694" y="84" font-family="ui-monospace, SFMono-Regular, Menlo, monospace" font-size="15" fill="#B7B9D6">equirectangular 360°</text>
+
+  <!-- crop windows on the panorama -->
+  <g fill="none" stroke="#FFFFFF" stroke-width="2.5" stroke-dasharray="6 5">
+    <rect x="690" y="96" width="146" height="260" rx="10" opacity="0.8"/>
+    <rect x="884" y="96" width="146" height="260" rx="10" opacity="0.8"/>
+    <rect x="1040" y="96" width="146" height="260" rx="10" opacity="0.8"/>
+  </g>
+
+  <!-- arrows down to reels -->
+  <g stroke="#FFFFFF" stroke-opacity="0.7" stroke-width="2.5" fill="none" marker-end="url(#arrow)">
+    <path d="M763 362 C 763 385, 772 392, 772 404"/>
+    <path d="M957 362 L 942 404"/>
+    <path d="M1113 362 C 1113 385, 1108 392, 1108 404"/>
+  </g>
+
+  <!-- 9:16 reels -->
+  <g clip-path="url(#f1)">
+    <svg x="716" y="412" width="112" height="199" viewBox="10 0 146 260" preserveAspectRatio="xMidYMid slice"><use href="#scene" xlink:href="#scene" width="520" height="260"/></svg>
+  </g>
+  <g clip-path="url(#f2)">
+    <svg x="884" y="412" width="112" height="199" viewBox="204 0 146 260" preserveAspectRatio="xMidYMid slice"><use href="#scene" xlink:href="#scene" width="520" height="260"/></svg>
+  </g>
+  <g clip-path="url(#f3)">
+    <svg x="1052" y="412" width="112" height="199" viewBox="360 0 146 260" preserveAspectRatio="xMidYMid slice"><use href="#scene" xlink:href="#scene" width="520" height="260"/></svg>
+  </g>
+  <g fill="none" stroke="#FFFFFF" stroke-width="3">
+    <rect x="716" y="412" width="112" height="199" rx="14"/>
+    <rect x="884" y="412" width="112" height="199" rx="14" stroke="url(#frame)" stroke-width="4"/>
+    <rect x="1052" y="412" width="112" height="199" rx="14"/>
+  </g>
+  <!-- reel UI hints: hook text + progress bar -->
+  <g font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', Inter, Helvetica, Arial, sans-serif" font-weight="800" text-anchor="middle" fill="#FFFFFF">
+    <text x="772" y="452" font-size="13">THE CLIMB</text>
+    <text x="940" y="452" font-size="13">GOLDEN HOUR</text>
+    <text x="1108" y="452" font-size="13">THE VIEW</text>
+  </g>
+  <g fill="#FFFFFF">
+    <rect x="730" y="592" width="84" height="4" rx="2" opacity="0.35"/><rect x="730" y="592" width="30" height="4" rx="2"/>
+    <rect x="898" y="592" width="84" height="4" rx="2" opacity="0.35"/><rect x="898" y="592" width="56" height="4" rx="2"/>
+    <rect x="1066" y="592" width="84" height="4" rx="2" opacity="0.35"/><rect x="1066" y="592" width="76" height="4" rx="2"/>
+  </g>
+</svg>

@@ -1,4 +1,8 @@
-# editz
+<p align="center">
+  <img src="docs/assets/cover.svg" alt="editz: 360° footage → Instagram-ready Reels" width="100%">
+</p>
+
+# <img src="docs/assets/logo.svg" alt="" width="40" align="top"> editz
 
 Turn Insta360 X5 360° footage into ready-to-post Instagram Reels.
 
@@ -84,6 +88,8 @@ uv run pytest           # unit tests; no container or footage needed
 - `docs/superpowers/` holds the design spec and implementation plans. `docs/spike/` holds measured results.
 
 PRs merge with rebase or squash.
+
+Brand assets live in `docs/assets/`: `logo.svg`, `cover.svg`, and `social-preview.png` (1280×640, for GitHub's social preview).
 
 ## Roadmap
 
