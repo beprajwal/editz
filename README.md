@@ -1,0 +1,102 @@
+# editz
+
+Turn Insta360 X5 360° footage into ready-to-post Instagram Reels.
+
+A team of Claude subagents works over a deterministic media CLI:
+
+- **Scout** finds the interesting moments.
+- **Director** plans a beat-synced 30 s edit with hook text and captions.
+- **Colorist** grades the clips and saves each look as a reusable `.cube` LUT.
+- **Cameraman** frames the 9:16 shot inside the 360° sphere.
+- **Editor/QA** checks the result.
+
+Stitching, cleanup and stabilisation run through the official **Insta360 MediaSDK**. It's a Linux x86_64 library, so editz runs it in a lightweight amd64 container (Apple's [`container`](https://github.com/apple/container), under Rosetta) on an Apple silicon Mac. Everything runs locally, and no GPU is needed.
+
+> **Status: early development.** The container foundation works: the MediaSDK image builds and software-GL stitching is verified. The project, probe, telemetry and stitch commands are in progress. Analysis, look/text, compose and the agent loop come next. See [Roadmap](#roadmap).
+
+## How it works
+
+```
+.insv footage ──► probe · telemetry · proxy ──► candidates ──► Scout ──► Director ──► ★ checkpoint 1
+                                                                                         │
+      final/reel.mp4 ◄── export ◄── ★ checkpoint 2 ◄── QA ◄── compose ◄── grade ◄── reframe ◄── Cameraman ◄── stitch selected frames
+```
+
+- **Cheap until you approve.** Analysis runs on low-res proxies (`.LRV` or a fast stitch). Gyro, GPS and exposure telemetry shortlist the moments, so the vision models only judge candidates.
+- **Stitch only what's used.** MediaSDK has no trim API, so editz exports just the frames in the approved plan, at full quality.
+- **Two checkpoints.** You approve the plan before the slow stitch, and the draft before export. `--auto` skips both.
+- **Resumable.** Every stage writes its output into `projects/<name>/`. Re-running skips finished work.
+
+The design is in [`docs/superpowers/specs/2026-10-18-editz-design.md`](docs/superpowers/specs/2026-10-18-editz-design.md).
+
+## Requirements
+
+- Apple silicon Mac on macOS 26+, with Rosetta (`softwareupdate --install-rosetta --agree-to-license`)
+- [apple/container](https://github.com/apple/container/releases) 1.5.0 (`container system start`), or Docker/Colima as a fallback
+- [uv](https://docs.astral.sh/uv/), Python 3.12 (uv installs it), ffmpeg
+- The Insta360 Linux SDK zip (`Linux_CameraSDK-2.1.8_MediaSDK-3.1.5.zip`), from Insta360's developer program
+- About 50 GB of free disk for the first image build. The image is ~12 GB unpacked, and the builder cache needs room while it builds.
+
+## Quick start
+
+```bash
+uv sync
+scripts/vendor-sdks.sh ~/Downloads/Linux_CameraSDK-2.1.8_MediaSDK-3.1.5.zip   # → container/vendor/ (gitignored)
+uv run editz build-image        # builds editz-sdk:3.1.5
+uv run editz doctor             # checks runtime, Rosetta, image, ffmpeg, MediaSDK, software GL
+```
+
+Run any SDK binary inside the container:
+
+```bash
+uv run editz sdk -m ~/Movies/editz/samples:/in:ro -m ./out:/out -- \
+  MediaSDKTest -inputs /in/clip.insv -output /out/clip.mp4 -stitch_type optflow -disable_cuda
+```
+
+Measure stitch speed on your machine:
+
+```bash
+scripts/spike.sh ~/Movies/editz/samples/clip.insv
+```
+
+## Configuration
+
+`config.toml` is looked up in this order: `$EDITZ_CONFIG`, then `./config.toml`, then the repo root.
+
+```toml
+[sdk]
+runtime = "container"   # or "docker"
+image = "editz-sdk:3.1.5"
+cpus = 8
+memory = "16g"
+gl = "xvfb"             # or "egl"
+# rosetta = false
+```
+
+## Development
+
+```bash
+uv run pytest           # unit tests; no container or footage needed
+```
+
+- `editz/` is the CLI (typer + pydantic). It contains pure argv builders, injectable runners, and Ctrl-C handling that stops containers cleanly.
+- `container/` holds the amd64 SDK image (Ubuntu 22.04, MediaSDK, InsMetaDataSDK, Mesa llvmpipe, Xvfb, tini) and the C++ shims.
+- `docs/superpowers/` holds the design spec and implementation plans. `docs/spike/` holds measured results.
+
+PRs merge with rebase or squash.
+
+## Roadmap
+
+| Plan | Scope | State |
+| --- | --- | --- |
+| 1 | Container foundation, `build-image` / `sdk` / `doctor`, stitch spike | ✅ done (video throughput still to measure) |
+| 2a | Projects, C++ SDK shims, `probe` / `telemetry` / `stitch-frames` / `import-stitched` | 🚧 in progress |
+| 2b | `proxy`, `candidates`, `beats`, `music`, `track` | planned |
+| 2c | Looks and `.cube` LUT library, font library, text previews | planned |
+| 2d | `reframe`, `compose` (dynamic captions, beat sync), `export` | planned |
+| 3 | Agent orchestrator, five subagents, checkpoints, `--reels` / `--auto` | planned |
+
+## Notes
+
+- The Insta360 SDK binaries and headers are proprietary and are **not** in this repo. `scripts/vendor-sdks.sh` extracts them locally from your own SDK download.
+- Music: editz cuts to whatever is in `music/`. Each reel also exports a silent version plus an audio cue, so you can attach a trending sound inside Instagram.
