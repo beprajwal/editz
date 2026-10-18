@@ -7,9 +7,10 @@ from pydantic import ValidationError
 
 from editz import __version__
 from editz import config as config_mod
-from editz.config import Config, SdkConfig, find_config_path, load_config
+from editz.config import Config, SdkConfig, find_config_path, load_config, projects_root
 from editz.doctor import run_checks
 from editz.proc import run_passthrough
+from editz.project import AddReport, Project, ProjectError, add_sources, create_project, load_project
 from editz.runtime import build_build_cmd, build_run_cmd, parse_mount
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
@@ -54,6 +55,32 @@ def _sdk_config(gl: str | None) -> SdkConfig:
     return cfg.sdk if gl is None else cfg.sdk.model_copy(update={"gl": gl})
 
 
+def _fail(msg: str, code: int = 1) -> typer.Exit:
+    typer.echo(f"editz: {msg}", err=True)
+    return typer.Exit(code)
+
+
+def _project(name: str) -> tuple[Config, Project]:
+    cfg, _ = _load_config()
+    try:
+        return cfg, load_project(projects_root(cfg), name)
+    except ProjectError as e:
+        raise _fail(str(e)) from e
+
+
+def _print_report(project: Project, report: AddReport) -> None:
+    for sid in report.added:
+        src = project.source(sid)
+        extra = f" + {src.lrv}" if src.lrv else ""
+        typer.echo(f"  + {sid} ({src.kind}: {', '.join(src.files)}{extra})")
+    for sid in report.lrv_attached:
+        typer.echo(f"  ~ {sid}: attached {project.source(sid).lrv}")
+    for sid in report.unchanged:
+        typer.echo(f"  = {sid} (already in project)")
+    for w in report.warnings:
+        typer.echo(f"  ! {w}", err=True)
+
+
 @app.command("build-image")
 def build_image() -> None:
     """Build the amd64 SDK image from container/Containerfile."""
@@ -92,3 +119,33 @@ def doctor() -> None:
         mark = "ok  " if c.ok else "FAIL"
         typer.echo(f"[{mark}] {c.name}" + (f"  {c.detail}" if c.detail else ""))
     raise typer.Exit(0 if all(c.ok for c in checks) else 1)
+
+
+@app.command()
+def new(
+    name: Annotated[str, typer.Argument(help="Project name (folder under [paths] projects_dir).")],
+    src: Annotated[list[Path], typer.Argument(help=".insv/.insp/.lrv files or folders of them.")],
+) -> None:
+    """Create a project and link its source footage."""
+    cfg, _ = _load_config()
+    try:
+        project, report = create_project(projects_root(cfg), name, src)
+    except ProjectError as e:
+        raise _fail(str(e)) from e
+    typer.echo(f"created {project.root} with {len(project.manifest.sources)} source(s)")
+    _print_report(project, report)
+
+
+@app.command()
+def add(
+    name: Annotated[str, typer.Argument(help="Existing project name or path.")],
+    src: Annotated[list[Path], typer.Argument(help=".insv/.insp/.lrv files or folders of them.")],
+) -> None:
+    """Add more footage to an existing project."""
+    _, project = _project(name)
+    try:
+        report = add_sources(project, src)
+    except ProjectError as e:
+        raise _fail(str(e)) from e
+    typer.echo(f"{project.name}: {len(report.added)} added, {len(report.lrv_attached)} LRV attached")
+    _print_report(project, report)
