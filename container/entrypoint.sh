@@ -13,7 +13,7 @@ case "${EDITZ_GL:-xvfb}" in
     export DISPLAY=:99
     Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
     i=0
-    while [ ! -S /tmp/.X11-unix/X99 ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+    while [ ! -S /tmp/.X11-unix/X99 ] && [ $i -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
     [ -S /tmp/.X11-unix/X99 ] || { echo "Xvfb failed to start:" >&2; cat /tmp/xvfb.log >&2; exit 90; }
     ;;
   egl)

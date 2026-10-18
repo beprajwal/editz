@@ -15,7 +15,9 @@ M="MediaSDK-3.1.5-20260819-linux64"
 [ -f "$ZIP" ] || { echo "zip not found: $ZIP" >&2; exit 1; }
 mkdir -p "$OUT"
 
-if [ ! -f "$OUT/mediasdk.deb" ]; then
+rm -rf "$OUT"/.tmp.*
+
+if [ ! -f "$OUT/mediasdk.deb" ] || [ ! -f "$OUT/mediasdk-dev/include/ins_stitcher.h" ]; then
   echo "extracting MediaSDK (one 2 GB stream pass)..."
   TMP="$(mktemp -d "$OUT/.tmp.XXXXXX")"
   trap 'rm -rf "$TMP"' EXIT

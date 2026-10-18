@@ -9,16 +9,16 @@ COPY vendor/metadatasdk/ /unpacked/opt/InsMetaDataSDK/
 
 FROM --platform=linux/amd64 ubuntu:22.04
 ENV DEBIAN_FRONTEND=noninteractive
-# First line = the .deb's Depends: list; second = Mesa software GL, Xvfb and GL diagnostics
+# First line = the .deb's Depends: list; second = Mesa software GL, Xvfb, tini (PID 1 signal forwarding) and GL diagnostics
 RUN apt-get update && apt-get install -y --no-install-recommends \
       libx11-6 libgomp1 libxcb1 libpng16-16 libgl1 libglx0 libglvnd0 libegl1 libjpeg-turbo8 libxdmcp6 libbsd0 libxau6 libmd0 libxext6 libvulkan1 libglfw3 libdc1394-dev libopenblas0 \
-      libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-utils xvfb xauth ca-certificates \
+      libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-utils xvfb tini ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=unpack /unpacked/opt/ /opt/
 COPY entrypoint.sh /usr/local/bin/editz-entrypoint
 RUN chmod +x /usr/local/bin/editz-entrypoint \
+ && echo /opt/InsMetaDataSDK/lib > /etc/ld.so.conf.d/insmeta.conf \
  && ldconfig
-ENV PATH=/opt/MediaSDK-3.1.5-linux/bin:$PATH \
-    LD_LIBRARY_PATH=/opt/InsMetaDataSDK/lib
-ENTRYPOINT ["/usr/local/bin/editz-entrypoint"]
+ENV PATH=/opt/MediaSDK-3.1.5-linux/bin:$PATH
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/editz-entrypoint"]
 CMD ["MediaSDKTest", "-help"]

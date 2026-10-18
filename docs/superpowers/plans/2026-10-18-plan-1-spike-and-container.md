@@ -13,7 +13,7 @@
 **Facts this plan relies on (checked against the SDK zip on 2026-10-18):**
 - The MediaSDK `.deb` (1.9 GB) installs to `/opt/MediaSDK-3.1.5-linux/` (`bin/MediaSDKTest`, `bin/models/`, `lib/`). Its `postinst` only prints text, so `dpkg -x` is a full install. RPATH is built in.
 - The `.deb` bundles its own glvnd `libGL.so.1`, `libGLX.so.0`, `libGLdispatch.so.0`, and `Depends:` lists `libglfw3`, `libegl1`, `libx11-6`, `libjpeg-turbo8` (an Ubuntu 22.04 name). So GL most likely goes through GLX/GLFW, which needs an X display (Xvfb) plus Mesa's GLX vendor library (`libglx-mesa0`).
-- The stock `MediaSDKTest` already supports selected-frame export: `-image_sequence_dir <dir> -export_frame_index 0-1-2-…` (hyphen-separated indices) `-image_type jpg|png`. So the spike needs no custom code.
+- The stock `MediaSDKTest` already supports selected-frame export: `-image_sequence_dir <dir> -export_frame_index 0-1-2-…` (hyphen-separated indices) `-image_type jpg|png`. So the spike needs no custom code. Note: stock `MediaSDKTest` only maps `-stitch_type` values `optflow` (default), `dynamicstitch` and `aistitch`; any other value (e.g. `template`) is silently ignored and falls back to optflow. TEMPLATE stitching is not reachable via stock `MediaSDKTest` (needs a Plan 2 shim).
 - apple/container 1.5.0 flags: `run --rm --arch amd64 --cpus N --memory 16g --mount type=bind,source=…,target=…,readonly -e K=V`; `build --arch amd64 --tag T --file F CTX`; `image inspect`; `system status`; optional `run --rosetta`. Docker accepts the same `--mount` syntax.
 - This Mac: 12 CPUs, 24 GB RAM, ~61 GB free disk. The image will be ~12–14 GB.
 
@@ -818,7 +818,9 @@ M="MediaSDK-3.1.5-20260819-linux64"
 [ -f "$ZIP" ] || { echo "zip not found: $ZIP" >&2; exit 1; }
 mkdir -p "$OUT"
 
-if [ ! -f "$OUT/mediasdk.deb" ]; then
+rm -rf "$OUT"/.tmp.*
+
+if [ ! -f "$OUT/mediasdk.deb" ] || [ ! -f "$OUT/mediasdk-dev/include/ins_stitcher.h" ]; then
   echo "extracting MediaSDK (one 2 GB stream pass)..."
   TMP="$(mktemp -d "$OUT/.tmp.XXXXXX")"
   trap 'rm -rf "$TMP"' EXIT
@@ -881,7 +883,7 @@ case "${EDITZ_GL:-xvfb}" in
     export DISPLAY=:99
     Xvfb :99 -screen 0 1920x1080x24 -nolisten tcp >/tmp/xvfb.log 2>&1 &
     i=0
-    while [ ! -S /tmp/.X11-unix/X99 ] && [ $i -lt 50 ]; do sleep 0.1; i=$((i + 1)); done
+    while [ ! -S /tmp/.X11-unix/X99 ] && [ $i -lt 200 ]; do sleep 0.1; i=$((i + 1)); done
     [ -S /tmp/.X11-unix/X99 ] || { echo "Xvfb failed to start:" >&2; cat /tmp/xvfb.log >&2; exit 90; }
     ;;
   egl)
@@ -909,18 +911,18 @@ COPY vendor/metadatasdk/ /unpacked/opt/InsMetaDataSDK/
 
 FROM --platform=linux/amd64 ubuntu:22.04
 ENV DEBIAN_FRONTEND=noninteractive
-# First line = the .deb's Depends: list; second = Mesa software GL, Xvfb and GL diagnostics
+# First line = the .deb's Depends: list; second = Mesa software GL, Xvfb, tini (PID 1 signal forwarding) and GL diagnostics
 RUN apt-get update && apt-get install -y --no-install-recommends \
       libx11-6 libgomp1 libxcb1 libpng16-16 libgl1 libglx0 libglvnd0 libegl1 libjpeg-turbo8 libxdmcp6 libbsd0 libxau6 libmd0 libxext6 libvulkan1 libglfw3 libdc1394-dev libopenblas0 \
-      libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-utils xvfb xauth ca-certificates \
+      libgl1-mesa-dri libglx-mesa0 libegl-mesa0 mesa-utils xvfb tini ca-certificates \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=unpack /unpacked/opt/ /opt/
 COPY entrypoint.sh /usr/local/bin/editz-entrypoint
 RUN chmod +x /usr/local/bin/editz-entrypoint \
+ && echo /opt/InsMetaDataSDK/lib > /etc/ld.so.conf.d/insmeta.conf \
  && ldconfig
-ENV PATH=/opt/MediaSDK-3.1.5-linux/bin:$PATH \
-    LD_LIBRARY_PATH=/opt/InsMetaDataSDK/lib
-ENTRYPOINT ["/usr/local/bin/editz-entrypoint"]
+ENV PATH=/opt/MediaSDK-3.1.5-linux/bin:$PATH
+ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/editz-entrypoint"]
 CMD ["MediaSDKTest", "-help"]
 ```
 
@@ -937,7 +939,7 @@ Expected: the builder starts with no error.
 - [ ] **Step 4: Build the image**
 
 Run: `uv run editz build-image`
-Expected: the command echoes `container build --arch amd64 --tag editz-sdk:3.1.5 ...`, then finishes with exit 0. The first build takes a while (1.9 GB context plus the apt layer).
+Expected: the command echoes `container build --arch amd64 --tag editz-sdk:3.1.5 ...`, then finishes with exit 0. The first build takes a while (1.9 GB context plus the apt layer). Known issue: the image is ~12 GB and the builder transiently needs ~25 GB of disk.
 If apt fails on a package name, fix that package name only, rebuild, and record the change in the results doc (Task 10).
 
 - [ ] **Step 5: Smoke test the binary**
@@ -975,7 +977,9 @@ git commit -m "build: amd64 SDK image with Mesa software GL"
 # Usage: scripts/spike.sh /path/to/clip.insv [gl modes...]   (default modes: xvfb egl)
 # Writes .spike/<timestamp>/results.tsv plus all outputs and logs.
 set -uo pipefail
+trap 'echo interrupted >&2; exit 130' INT
 
+[ -f "${1:-}" ] || { echo "usage: $0 clip.insv [gl modes...]" >&2; exit 2; }
 CLIP="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"; shift
 if [ $# -gt 0 ]; then MODES=("$@"); else MODES=(xvfb egl); fi
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -998,37 +1002,49 @@ record() {  # record <mode> <test> <exit> <seconds> <result>
   printf '%s\t%s\t%s\t%s\t%s\n' "$@" | tee -a "$TSV"
 }
 
+CPU_FLAGS=(-disable_cuda -enable_soft_decode -enable_soft_encode -image_processing_accel cpu)
+
 probe_dims() { ffprobe -v error -select_streams v:0 -show_entries stream=width,height -of csv=p=0 "$1" 2>/dev/null; }
 
 echo "clip: $CLIP" | tee "$RUN_DIR/info.txt"
 ffprobe -v error -show_entries format=duration:stream=index,codec_name,width,height,r_frame_rate -of compact "$CLIP" | tee -a "$RUN_DIR/info.txt"
 
 for MODE in "${MODES[@]}"; do
-  mkdir -p "$RUN_DIR/$MODE/frames_template" "$RUN_DIR/$MODE/frames_dynamic"
+  mkdir -p "$RUN_DIR/$MODE/frames_optflow" "$RUN_DIR/$MODE/frames_dynamic"
 
-  # 1) whole-clip TEMPLATE stitch at proxy size
+  # 0) container start-up overhead (subtract from the tests below)
   t0=$(date +%s)
-  sdk "$MODE" MediaSDKTest -inputs "/in/$NAME" -output "/out/$MODE/template_1920.mp4" \
-      -stitch_type template -output_size 1920x960 > "$RUN_DIR/$MODE/template.log" 2>&1
+  sdk "$MODE" true > "$RUN_DIR/$MODE/baseline.log" 2>&1
   code=$?; t=$(( $(date +%s) - t0 ))
-  record "$MODE" template_1920_mp4 "$code" "$t" "$(probe_dims "$RUN_DIR/$MODE/template_1920.mp4" || echo none)"
+  [ "$code" -eq 130 ] && exit 130
+  record "$MODE" baseline_overhead "$code" "$t" "-"
 
-  # 2) selected-frame export, TEMPLATE, 3840x1920 JPG
+  # 1) whole-clip OPTFLOW stitch at proxy size
   t0=$(date +%s)
-  sdk "$MODE" MediaSDKTest -inputs "/in/$NAME" -image_sequence_dir "/out/$MODE/frames_template" \
-      -image_type jpg -export_frame_index "$INDEX" -stitch_type template -output_size 3840x1920 \
-      > "$RUN_DIR/$MODE/frames_template.log" 2>&1
+  sdk "$MODE" MediaSDKTest "${CPU_FLAGS[@]}" -inputs "/in/$NAME" -output "/out/$MODE/optflow_1920.mp4" \
+      -stitch_type optflow -output_size 1920x960 > "$RUN_DIR/$MODE/optflow.log" 2>&1
   code=$?; t=$(( $(date +%s) - t0 ))
-  n=$(find "$RUN_DIR/$MODE/frames_template" -type f | wc -l | tr -d ' ')
-  first=$(find "$RUN_DIR/$MODE/frames_template" -type f | sort | head -1)
-  record "$MODE" frames_template_3840 "$code" "$t" "${n}files $( [ -n "$first" ] && probe_dims "$first")"
+  [ "$code" -eq 130 ] && exit 130
+  record "$MODE" optflow_1920_mp4 "$code" "$t" "$(probe_dims "$RUN_DIR/$MODE/optflow_1920.mp4" || echo none)"
+
+  # 2) selected-frame export, OPTFLOW, 3840x1920 JPG
+  t0=$(date +%s)
+  sdk "$MODE" MediaSDKTest "${CPU_FLAGS[@]}" -inputs "/in/$NAME" -image_sequence_dir "/out/$MODE/frames_optflow" \
+      -image_type jpg -export_frame_index "$INDEX" -stitch_type optflow -output_size 3840x1920 \
+      > "$RUN_DIR/$MODE/frames_optflow.log" 2>&1
+  code=$?; t=$(( $(date +%s) - t0 ))
+  [ "$code" -eq 130 ] && exit 130
+  n=$(find "$RUN_DIR/$MODE/frames_optflow" -type f | wc -l | tr -d ' ')
+  first=$(find "$RUN_DIR/$MODE/frames_optflow" -type f | sort | head -1)
+  record "$MODE" frames_optflow_3840 "$code" "$t" "${n}files $( [ -n "$first" ] && probe_dims "$first")"
 
   # 3) selected-frame export, DYNAMICSTITCH + FlowState + denoise, 3840x1920 JPG (the real pipeline setting)
   t0=$(date +%s)
-  sdk "$MODE" MediaSDKTest -inputs "/in/$NAME" -image_sequence_dir "/out/$MODE/frames_dynamic" \
+  sdk "$MODE" MediaSDKTest "${CPU_FLAGS[@]}" -inputs "/in/$NAME" -image_sequence_dir "/out/$MODE/frames_dynamic" \
       -image_type jpg -export_frame_index "$INDEX" -stitch_type dynamicstitch -output_size 3840x1920 \
       -enable_flowstate -enable_denoise > "$RUN_DIR/$MODE/frames_dynamic.log" 2>&1
   code=$?; t=$(( $(date +%s) - t0 ))
+  [ "$code" -eq 130 ] && exit 130
   n=$(find "$RUN_DIR/$MODE/frames_dynamic" -type f | wc -l | tr -d ' ')
   first=$(find "$RUN_DIR/$MODE/frames_dynamic" -type f | sort | head -1)
   record "$MODE" frames_dynamic_3840 "$code" "$t" "${n}files $( [ -n "$first" ] && probe_dims "$first")"
@@ -1061,7 +1077,8 @@ git commit -m "test: stitch spike script for MediaSDK in container"
 - [ ] **Step 1: Run the spike on the sample clip**
 
 Run: `scripts/spike.sh ~/Movies/editz/samples/<clip>.insv`
-Expected: a table with 6 rows (2 modes × 3 tests). For a passing mode, `template_1920_mp4` shows `1920,960`, and both frame tests show `60files 3840,1920`.
+Expected: a table with 8 rows (2 modes × (`baseline_overhead` + 3 tests)). For a passing mode, `optflow_1920_mp4` shows `1920,960`, and both frame tests show `60files 3840,1920`.
+The `egl` mode is expected to fail (the bundled GLX/GLFW is an X11 build with no bundled libEGL, and jammy's mesa-utils has no `eglinfo`); record that as a finding, not a blocker.
 If a test fails, look at its log in `.spike/<ts>/<mode>/*.log` for `E_CREATE_OFFSCREEN` (GL), `E_OPEN_FILE` / `E_PARSE_METADATA` (input), or a crash.
 
 - [ ] **Step 2: Look at the frames**
@@ -1088,10 +1105,10 @@ Clip: <name>, <duration> s, <codec> <w>x<h> @ <fps>
 Runtime: apple/container 1.5.0 (or docker/colima), --cpus 8 --memory 16g, extra flags: <none | --rosetta>
 Image changes vs plan: <none | packages added>
 
-| GL mode | Test | Exit | Seconds | Result | Throughput |
+| GL mode | Test | Exit | Seconds | Result | Throughput (subtract `baseline_overhead` seconds from each test before computing throughput) |
 | --- | --- | --- | --- | --- | --- |
-| xvfb | template_1920_mp4 | | | | <clip seconds / wall seconds>× realtime |
-| xvfb | frames_template_3840 | | | | <60 / seconds> fps |
+| xvfb | optflow_1920_mp4 | | | | <clip seconds / wall seconds>× realtime |
+| xvfb | frames_optflow_3840 | | | | <60 / seconds> fps |
 | xvfb | frames_dynamic_3840 | | | | <60 / seconds> fps |
 | egl | ... | | | | |
 
@@ -1104,7 +1121,7 @@ Projection for a 30 s reel (900 frames at 30 fps) with dynamicstitch @ 3840x1920
 
 Decision rules:
 - **GO:** at least one GL mode passes all 3 tests, and `frames_dynamic_3840` reaches ≥ 0.5 fps (a 30 s reel stitches in ≤ 30 min).
-- **GO-SLOW:** all 3 tests pass but dynamic throughput is < 0.5 fps. The pipeline still works (stitch only selected frames, possibly overnight). Plan 2 defaults to `template` or `optflow` for drafts and `dynamicstitch` only for the final.
+- **GO-SLOW:** all 3 tests pass but dynamic throughput is < 0.5 fps. The pipeline still works (stitch only selected frames, possibly overnight). Plan 2 defaults to `optflow` for drafts (template via shim in Plan 2) and `dynamicstitch` only for the final.
 - **NO-GO:** no GL mode or fallback produces correct frames. Plan 2 uses manual Studio import.
 
 - [ ] **Step 5: Set the winning GL mode as the default**
