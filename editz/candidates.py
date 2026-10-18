@@ -38,6 +38,7 @@ from editz.scoring import (
     Window, classify, combine, effective_weights, pick_windows, robust_scale, smooth, window_means,
 )
 from editz.sdkrun import CaptureRunner
+from editz import signals as signals_mod
 from editz.signals import FrameSeries, Telemetry, frame_series, frame_stats, load_telemetry, n_seconds
 from editz.sun import sun_elevation
 from editz.views import View, wrap_yaw
@@ -153,7 +154,7 @@ def _videos(project: Project) -> list[Source]:
 def candidates_fingerprint(project: Project, cfg: Config) -> str:
     """Everything candidates.json depends on. Missing proxies/telemetry count as None (and so as a change)."""
     return _digest({
-        "v": CANDIDATES_VERSION,
+        "v": CANDIDATES_VERSION, "signals_v": SIGNALS_VERSION, "stats_v": signals_mod.STATS_VERSION,
         "config": cfg.candidates.model_dump(mode="json"),
         "sources": [{"id": s.id, "files": s.files, "lrv": s.lrv, "proxy": _proxy_fingerprint(project, s.id),
                      "telemetry": telemetry_fingerprint(project, s.id)} for s in _videos(project)],
@@ -238,12 +239,24 @@ def render_keyframes(
     return keyframes
 
 
-def _signals_for(tel: Telemetry, fs: FrameSeries, gyro_scale: float, cfg: CandidatesConfig) -> dict[str, np.ndarray]:
-    out = {"scene": fs.scene, "look": fs.look}
+def _finite(x: np.ndarray, label: str, notes: list[str] | None) -> np.ndarray:
+    """Non-finite values count as 0, with a per-source note."""
+    x = np.asarray(x, dtype=np.float64)
+    bad = ~np.isfinite(x)
+    if bad.any():
+        if notes is not None:
+            notes.append(f"{label}: {int(bad.sum())} non-finite second(s) treated as 0")
+        x = np.where(bad, 0.0, x)
+    return x
+
+
+def _signals_for(tel: Telemetry, fs: FrameSeries, gyro_scale: float, cfg: CandidatesConfig,
+                 notes: list[str] | None = None) -> dict[str, np.ndarray]:
+    out = {"scene": np.clip(_finite(fs.scene, "scene", notes), 0, 1), "look": np.clip(_finite(fs.look, "look", notes), 0, 1)}
     if tel.gyro_rms is not None:
-        out["gyro"] = np.minimum(1.0, tel.gyro_rms / gyro_scale)
+        out["gyro"] = np.minimum(1.0, _finite(tel.gyro_rms, "gyro", notes) / gyro_scale)
     if tel.speed is not None:
-        out["speed"] = np.minimum(1.0, tel.speed / cfg.speed_full_mps)
+        out["speed"] = np.minimum(1.0, _finite(tel.speed, "speed", notes) / cfg.speed_full_mps)
     return out
 
 
@@ -268,7 +281,7 @@ def source_signals(
             return (Telemetry(gyro_rms=opt(tel["gyro_rms"]), gyro_var=tel["gyro_var"], speed=opt(tel["speed"]),
                               median_speed=tel["median_speed"], fix=tuple(tel["fix"]) if tel["fix"] else None,
                               utc_mid=tel["utc_mid"], notes=tel["notes"]),
-                    FrameSeries(**{k: np.array(v) for k, v in data["frames"].items()}))
+                    FrameSeries(**{k: np.array(v) for k, v in data["frames"].items()}, notes=data.get("frame_notes", [])))
     tel = load_telemetry(source_dir(project.root, "telemetry", source.id), duration_s)
     stats = frame_stats(proxy_path(project, source.id), cfg.analysis_fps, out / "frames.json", run)
     fs = frame_series(stats, n_seconds(duration_s), cfg.scene_full)
@@ -278,6 +291,7 @@ def source_signals(
                       "median_speed": tel.median_speed, "fix": list(tel.fix) if tel.fix else None,
                       "utc_mid": tel.utc_mid, "notes": tel.notes},
         "frames": {k: _arr(getattr(fs, k)) for k in ("scene", "look", "warmth", "luma")},
+        "frame_notes": fs.notes,
     })
     return tel, fs
 
@@ -326,7 +340,8 @@ def run_candidates(
     analyses: list[SourceAnalysis] = []
     pool: list[tuple[str, Window, str, dict[str, float], Telemetry, FrameSeries]] = []
     for source, meta, tel, fs in loaded:
-        signals = _signals_for(tel, fs, gyro_scale, c)
+        tel.notes = [*tel.notes, *fs.notes]
+        signals = _signals_for(tel, fs, gyro_scale, c, tel.notes)
         kind, reason = classify(tel, c)
         weights = effective_weights(getattr(c, kind), set(signals))
         raw = combine(signals, weights)

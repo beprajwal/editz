@@ -91,3 +91,10 @@ def test_pick_windows_does_not_climb_into_a_higher_peak():
     ws = pick_windows(s, 12.0, 2.0, 8.0, 0.7)
     assert ws[0] == Window(2.0, 4.0, 2.5, 0.9)  # 0.85 >= 0.63 joins; 0.5 does not
     assert ws[1] == Window(4.0, 8.0, 6.5, 0.55)  # grows over 0.45-0.5 but not up into 0.85
+
+
+def test_robust_scale_and_combine_survive_non_finite():
+    assert robust_scale([np.array([1.0, np.nan, np.inf, 3.0, 2.0])]) == pytest.approx(np.percentile([1, 3, 2], 95))
+    assert robust_scale([np.array([np.nan, np.inf])]) == 1.0
+    out = combine({"a": np.array([1.0, np.nan, np.inf])}, {"a": 1.0})
+    assert out.tolist() == [1.0, 0.0, 0.0]

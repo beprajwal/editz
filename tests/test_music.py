@@ -93,3 +93,60 @@ def test_scan_real_analysis(tmp_path: Path):
     (t,) = catalog.tracks
     assert t.bpm == pytest.approx(120, abs=2) and t.duration_s == pytest.approx(10, abs=0.1)
     assert list((music / ".cache" / "beats").glob("*.json"))
+
+
+def test_scan_skips_undecodable_files(tmp_path: Path):
+    from editz.beats import BeatsError
+    music = tmp_path / "music"
+    _put(music, "good.mp3", b"good")
+    _put(music, "bad.mp3", b"bad")
+    inner = fake_analyse()
+
+    def analyse(path, cache):
+        if path.name == "bad.mp3":
+            raise BeatsError("cannot decode")
+        return inner(path, cache)
+
+    catalog, report = scan(music, analyse=analyse)
+    assert [t.id for t in catalog.tracks] == ["good"] and report.skipped == ["bad.mp3: cannot decode"]
+
+
+def test_add_track_copies_atomically_and_compares_chunks(tmp_path: Path, monkeypatch):
+    from editz import music as music_mod
+    src = _put(tmp_path, "in/a.mp3", b"abc" * 1000)
+    music = tmp_path / "music"
+    add_track(music, src, analyse=fake_analyse())
+    assert not list(music.glob("*.part")) and (music / "a.mp3").read_bytes() == src.read_bytes()
+    add_track(music, src, analyse=fake_analyse())  # identical content: fine
+    assert music_mod.same_content(src, music / "a.mp3", chunk=7)
+    src.write_bytes(b"different")
+    with pytest.raises(MusicError, match="different content"):
+        add_track(music, src, analyse=fake_analyse())
+
+    def boom(a, b):
+        Path(b).write_bytes(b"half")
+        raise OSError("disk full")
+
+    other = _put(tmp_path, "in/b.mp3")
+    monkeypatch.setattr(music_mod.shutil, "copy2", boom)
+    with pytest.raises(OSError):
+        add_track(music, other, analyse=fake_analyse())
+    assert not (music / "b.mp3").exists() and not list(music.glob("*.part"))
+
+
+def test_resolve_track_stays_inside_the_music_folder(tmp_path: Path):
+    from editz.music import Catalog, Track, save_catalog
+    music = tmp_path / "music"
+    music.mkdir()
+    (tmp_path / "secret.mp3").write_bytes(b"x")
+    t = Track(id="evil", path="../secret.mp3", title="E", tags=["no-copyright"], sha256="x", duration_s=1, bpm=1,
+              energy_mean=0)
+    save_catalog(music, Catalog(tracks=[t]))
+    with pytest.raises(MusicError, match="outside the music folder"):
+        resolve_track(music, "evil")
+
+
+def test_license_name():
+    from editz.music import license_name
+    assert license_name("http://creativecommons.org/licenses/by-nc-sa/3.0/") == "CC BY-NC-SA 3.0"
+    assert license_name(None) == "-"

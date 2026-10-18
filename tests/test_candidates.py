@@ -188,3 +188,32 @@ def test_project_behind_a_symlink(tmp_path: Path):
     result = run_candidates(project, Config())
     k = result.candidates[0].keyframes[0]
     assert k.path.startswith("candidates/gen-1/keyframes/") and (project.root / k.path).is_file()
+
+
+def test_one_nan_second_does_not_zero_a_source():
+    from editz.candidates import _signals_for
+    from editz.scoring import combine, effective_weights, pick_windows, robust_scale, smooth
+    cfg = CandidatesConfig()
+    gyro = np.array([0.2, 0.3, np.nan, 1.5, 1.8, 1.4, 0.3, 0.2, np.inf, 0.1])
+    tel = Telemetry(gyro_rms=gyro, notes=[])
+    fs = FrameSeries(scene=np.zeros(10), look=np.full(10, 0.5), warmth=np.zeros(10), luma=np.full(10, 0.4))
+    scale = max(cfg.gyro_floor, robust_scale([tel.gyro_rms]))
+    assert np.isfinite(scale)
+    notes: list[str] = []
+    sig = _signals_for(tel, fs, scale, cfg, notes)
+    assert all(np.isfinite(v).all() for v in sig.values()) and any("gyro" in n and "non-finite" in n for n in notes)
+    raw = combine(sig, effective_weights(cfg.travel, set(sig)))
+    windows = pick_windows(smooth(raw, 3), 10.0, 2.0, 8.0, 0.7)
+    assert windows and 3 <= windows[0].peak_s <= 6
+
+
+def test_candidates_fingerprint_includes_signal_versions(tmp_path: Path, monkeypatch):
+    import editz.candidates as cand
+    import editz.signals as sig
+    project = new_project(tmp_path)
+    before = candidates_fingerprint(project, Config())
+    monkeypatch.setattr(cand, "SIGNALS_VERSION", cand.SIGNALS_VERSION + 1)
+    assert candidates_fingerprint(project, Config()) != before
+    monkeypatch.undo()
+    monkeypatch.setattr(sig, "STATS_VERSION", sig.STATS_VERSION + 1)
+    assert candidates_fingerprint(project, Config()) != before

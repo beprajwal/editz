@@ -135,3 +135,16 @@ def test_frame_stats_on_synthetic_clip(tmp_path: Path):
     assert s.scene[2] == 0.0 and s.scene[10] == 0.0
     assert s.look[5] > s.look[1] + 0.3 and s.look[5] > s.look[10] + 0.3  # the colourful middle shot looks best
     assert frame_stats(clip, 5.0, cache, run=lambda c, t: (1, "", "must not run")) == frames  # cached
+
+
+def test_non_finite_samples_are_ignored_with_a_note():
+    from editz.signals import frame_series, parse_metadata, per_second
+    notes: list[str] = []
+    out = per_second(np.array([0.1, 0.5, 1.2, np.nan]), np.array([1.0, np.nan, 2.0, 5.0]), 2, "max", notes, "gyro")
+    assert out.tolist() == [1.0, 2.0] and notes == ["gyro: 2 non-finite sample(s) ignored"]
+    text = "frame:0 pts:0 pts_time:0\nlavfi.scd.score=nan\nlavfi.signalstats.YAVG=100\n" \
+           "frame:1 pts:1 pts_time:1\nlavfi.scd.score=12\n"
+    frames = parse_metadata(text)
+    assert "score" not in frames[0] and frames[0]["yavg"] == 100 and frames[1]["score"] == 12
+    fs = frame_series(frames, 2, 25.0)
+    assert np.isfinite(fs.scene).all() and fs.scene[1] == pytest.approx(0.48) and "non-finite" in fs.notes[0]

@@ -15,7 +15,7 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
-from editz.beats import BeatInfo, beats_for
+from editz.beats import BeatInfo, BeatsError, beats_for
 from editz.fsutil import read_json, write_json
 
 AUDIO_EXTS = {".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus"}
@@ -68,6 +68,7 @@ class ScanReport:
     updated: list[str] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)
     unchanged: list[str] = field(default_factory=list)
+    skipped: list[str] = field(default_factory=list)  # "<path>: <why>" for files that could not be analysed
 
 
 def catalog_path(music_dir: Path) -> Path:
@@ -147,8 +148,12 @@ def scan(music_dir: Path, analyse: Analyser = beats_for) -> tuple[Catalog, ScanR
     seen: set[str] = set()
     for path in audio_files(music_dir):
         rel = path.relative_to(music_dir).as_posix()
-        seen.add(rel)
-        info = analyse(path, cache_dir(music_dir))
+        seen.add(rel)  # an undecodable file keeps its existing catalogue entry
+        try:
+            info = analyse(path, cache_dir(music_dir))
+        except BeatsError as e:
+            report.skipped.append(f"{rel}: {e}")
+            continue
         existing = by_path.get(rel)
         if existing is None:
             track = new_track(catalog, music_dir, path, info)
@@ -169,6 +174,29 @@ def scan(music_dir: Path, analyse: Analyser = beats_for) -> tuple[Catalog, ScanR
     return catalog, report
 
 
+def same_content(a: Path, b: Path, chunk: int = 1 << 20) -> bool:
+    """Byte-for-byte comparison in chunks (tracks can be large)."""
+    if a.stat().st_size != b.stat().st_size:
+        return False
+    with a.open("rb") as fa, b.open("rb") as fb:
+        while True:
+            ca, cb = fa.read(chunk), fb.read(chunk)
+            if ca != cb:
+                return False
+            if not ca:
+                return True
+
+
+def license_name(url: str | None) -> str:
+    """'http://creativecommons.org/licenses/by-nc-sa/3.0/' -> 'CC BY-NC-SA 3.0'; '-' when unknown."""
+    if not url:
+        return "-"
+    parts = [p for p in url.split("/licenses/")[-1].split("/") if p]
+    if "/licenses/" not in url or not parts:
+        return url
+    return "CC " + parts[0].upper() + (f" {parts[1]}" if len(parts) > 1 else "")
+
+
 def add_track(
     music_dir: Path, src: Path, trending: bool = False, mood: list[str] | None = None, title: str | None = None,
     platforms: list[str] | None = None, analyse: Analyser = beats_for,
@@ -185,10 +213,17 @@ def add_track(
         dest = src
     else:
         dest = root / ("trending" if trending else "") / src.name
-        if dest.exists() and dest.read_bytes() != src.read_bytes():
+        if dest.exists() and not same_content(dest, src):
             raise MusicError(f"{dest} already exists with different content")
         dest.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(src, dest)
+        if not dest.exists():
+            part = dest.with_name(dest.name + ".part")
+            try:
+                shutil.copy2(src, part)
+                part.replace(dest)
+            except BaseException:
+                part.unlink(missing_ok=True)
+                raise
     catalog = load_catalog(root)
     rel = dest.relative_to(root).as_posix()
     info = analyse(dest, cache_dir(root))
@@ -212,7 +247,10 @@ def resolve_track(music_dir: Path, key: str) -> Path:
     """A catalogue id, a path relative to music/, or any file path."""
     track = load_catalog(music_dir).find(key)
     if track is not None:
-        return music_dir / track.path
+        path = music_dir / track.path
+        if not path.resolve().is_relative_to(music_dir.resolve()):
+            raise MusicError(f"catalogue entry {track.id!r} points outside the music folder: {track.path}")
+        return path
     p = Path(key).expanduser()
     if p.is_file():
         return p
