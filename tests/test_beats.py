@@ -66,3 +66,13 @@ def test_missing_or_silent_track(tmp_path: Path):
         beats_for(tmp_path / "x.mp3", tmp_path / "cache", run=lambda c, t: (1, b"", "Invalid data"))
     with pytest.raises(BeatsError, match="no audio"):
         beats_for(tmp_path / "x.mp3", tmp_path / "cache", run=lambda c, t: (0, b"\0" * 16, ""))
+
+
+@needs_ffmpeg
+def test_silent_track_is_a_clear_error(tmp_path: Path):
+    import subprocess
+    silent = tmp_path / "silence.mp3"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "anullsrc=r=44100:cl=mono", "-t", "6",
+                    str(silent)], check=True)
+    with pytest.raises(BeatsError, match="silent"):
+        beats_for(silent, tmp_path / "cache")

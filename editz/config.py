@@ -88,6 +88,8 @@ class MusicConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     jamendo_client_id: str = ""  # free at https://devportal.jamendo.com
+    fetch_max_pages: int = Field(5, ge=1, le=50)  # Jamendo result pages `music fetch` may request
+    max_download_mb: int = Field(50, ge=1)  # per-track download cap
 
 
 class TrackConfig(BaseModel):

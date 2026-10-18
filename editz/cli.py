@@ -18,7 +18,9 @@ from editz.ff import FFmpegError
 from editz.import_stitched import import_stitched
 from editz.jamendo import fetch as jamendo_fetch
 from editz.jamendo import parse_bpm_range
-from editz.music import MusicError, Track, add_track, cache_dir, catalog_path, resolve_track, scan
+from editz.music import (
+    MusicError, Track, add_track, cache_dir, catalog_path, license_name, load_catalog, resolve_track, scan,
+)
 from editz.preview import PreviewError, render_preview
 from editz.probe import ProbeError, run_probe
 from editz.proc import run_passthrough
@@ -432,6 +434,8 @@ def music_scan() -> None:
         typer.echo(f"~ {tid}: re-analysed (file changed)")
     for tid in report.removed:
         typer.echo(f"- {tid}: file gone")
+    for msg in report.skipped:
+        typer.echo(f"  skipped {msg}")
     typer.echo(f"{len(catalog.tracks)} track(s) in {catalog_path(music)}")
 
 
@@ -445,14 +449,29 @@ def music_fetch(
     cfg, _ = _load_config()
     try:
         added, skipped = jamendo_fetch(music_root(cfg), cfg.music.jamendo_client_id, mood, limit,
-                                       parse_bpm_range(bpm) if bpm else None)
+                                       parse_bpm_range(bpm) if bpm else None,
+                                       max_pages=cfg.music.fetch_max_pages,
+                                       max_bytes=cfg.music.max_download_mb * 1024 * 1024)
     except (BeatsError, MusicError) as e:
         raise _fail(str(e)) from e
     for t in added:
-        typer.echo(f"+ {_track_line(t)}  {t.title} by {t.artist}  {t.license_url}")
+        typer.echo(f"+ {_track_line(t)}  {t.title} by {t.artist}  {license_name(t.license_url)} {t.license_url}")
     for s in skipped:
         typer.echo(f"  skipped {s}")
     typer.echo(f"{len(added)} track(s) added")
+
+
+@music_app.command("list")
+def music_list() -> None:
+    """List the catalogue: id, BPM, tags, mood and licence."""
+    cfg, _ = _load_config()
+    try:
+        catalog = load_catalog(music_root(cfg))
+    except (OSError, ValueError) as e:
+        raise _fail(f"cannot read {catalog_path(music_root(cfg))}: {e}") from e
+    for t in catalog.tracks:
+        typer.echo(f"{t.id}  {t.bpm:g} BPM  {','.join(t.tags)}  {','.join(t.mood) or '-'}  {license_name(t.license_url)}")
+    typer.echo(f"{len(catalog.tracks)} track(s)")
 
 
 @music_app.command("add")

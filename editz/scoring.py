@@ -38,10 +38,13 @@ def effective_weights(weights: Weights, available: set[str]) -> dict[str, float]
 
 def robust_scale(arrays: list[np.ndarray]) -> float:
     """95th percentile across every source's samples (1.0 if there is nothing to scale)."""
-    present = [a for a in arrays if a is not None and len(a)]
+    present = [np.asarray(a, dtype=np.float64) for a in arrays if a is not None and len(a)]
     if not present:
         return 1.0
     values = np.concatenate(present)
+    values = values[np.isfinite(values)]  # NaN/inf would otherwise turn the percentile into NaN
+    if not len(values):
+        return 1.0
     p95 = float(np.percentile(values, 95))
     return p95 if p95 > 0 else 1.0
 
@@ -62,7 +65,7 @@ def combine(signals: dict[str, np.ndarray], weights: dict[str, float]) -> np.nda
     n = len(next(iter(signals.values())))
     out = np.zeros(n)
     for k, w in weights.items():
-        out += w * signals[k]
+        out += w * np.nan_to_num(np.asarray(signals[k], dtype=np.float64), nan=0.0, posinf=0.0, neginf=0.0)
     return out
 
 

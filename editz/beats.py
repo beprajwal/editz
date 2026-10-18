@@ -106,6 +106,8 @@ def analyse(y: np.ndarray, sha: str) -> BeatInfo:
     import librosa  # lazy: ~1 s import
 
     duration = len(y) / SR
+    if not np.isfinite(y).all() or float(np.abs(y).max()) < 1e-4:
+        raise BeatsError("the track is silent (or not valid audio): no beat to find")
     onset = librosa.onset.onset_strength(y=y, sr=SR, hop_length=HOP)
     tempo, frames = librosa.beat.beat_track(onset_envelope=onset, sr=SR, hop_length=HOP)
     beats = librosa.frames_to_time(frames, sr=SR, hop_length=HOP)
@@ -114,6 +116,8 @@ def analyse(y: np.ndarray, sha: str) -> BeatInfo:
         bpm = 60.0 / float(np.median((beats[k:] - beats[:-k]) / k))
     else:
         bpm = float(np.atleast_1d(tempo)[0])
+    if not np.isfinite(bpm) or bpm <= 0:
+        raise BeatsError("no beat found in this track (silence or no rhythm)")
     strength = onset[np.minimum(frames, len(onset) - 1)] if len(frames) else np.array([])
     phase = downbeat_phase(strength) if len(beats) >= 4 else 0
     downbeats = beats[phase::4]

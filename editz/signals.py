@@ -31,16 +31,25 @@ STAT_KEYS = {
     "lavfi.signalstats.UAVG": "u",
     "lavfi.signalstats.VAVG": "v",
 }
-STATS_VERSION = 1
+STATS_VERSION = 2
 
 
 def n_seconds(duration_s: float) -> int:
     return max(1, math.ceil(duration_s - 1e-6))
 
 
-def per_second(t: np.ndarray, values: np.ndarray, n: int, how: str) -> np.ndarray:
-    """Reduce samples into n one-second bins [k, k+1): 'rms', 'max' or 'mean'. Empty bins are 0."""
+def per_second(t: np.ndarray, values: np.ndarray, n: int, how: str,
+               notes: list[str] | None = None, label: str = "signal") -> np.ndarray:
+    """Reduce samples into n one-second bins [k, k+1): 'rms', 'max' or 'mean'. Empty bins are 0.
+
+    Non-finite samples (NaN/inf) count as 0 and are reported once in `notes`, so one bad sample can't
+    poison a whole second (or, through scaling, a whole source)."""
     t, values = np.asarray(t, dtype=np.float64), np.asarray(values, dtype=np.float64)
+    bad = ~(np.isfinite(t) & np.isfinite(values))
+    if bad.any():
+        if notes is not None:
+            notes.append(f"{label}: {int(bad.sum())} non-finite sample(s) ignored")
+        t, values = np.where(bad, 0.0, t), np.where(bad, 0.0, values)
     bins = np.floor(t).astype(np.int64)
     keep = (bins >= 0) & (bins < n)
     bins, values = bins[keep], values[keep]
@@ -133,10 +142,11 @@ def load_telemetry(tel_dir: Path, duration_s: float) -> Telemetry:
             if origin is not None:
                 t = to_seconds(ts, clock.unit, origin)
                 inside = (t >= 0) & (t < duration_s)
-                out.gyro_rms = per_second(t, w, n, "rms")
-                out.gyro_var = float(np.var(w[inside])) if inside.any() else float(np.var(w))
+                out.gyro_rms = per_second(t, w, n, "rms", out.notes, "gyro")
+                wf = np.where(np.isfinite(w), w, 0.0)
+                out.gyro_var = float(np.var(wf[inside])) if inside.any() else float(np.var(wf))
             else:
-                out.gyro_var = float(np.var(w))
+                out.gyro_var = float(np.var(np.where(np.isfinite(w), w, 0.0)))
     if gyro_s is None:
         origin, note = origin_seconds(first, first_unit, None)
     out.notes += [note] if note else []
@@ -161,7 +171,7 @@ def load_telemetry(tel_dir: Path, duration_s: float) -> Telemetry:
                     out.utc_mid = float(np.median(secs))
                     out.notes.append("gps: timestamps are UTC, not the camera clock; speed peaks not placed in time")
                 elif origin is not None and len(ts) >= 2 and len(v):
-                    out.speed = per_second(mid - origin, v, n, "max")
+                    out.speed = per_second(mid - origin, v, n, "max", out.notes, "gps speed")
     return out
 
 
@@ -181,7 +191,11 @@ def parse_metadata(text: str) -> list[dict]:
         elif "=" in line and frames:
             key, value = line.split("=", 1)
             if key in STAT_KEYS:
-                frames[-1][STAT_KEYS[key]] = float(value)
+                x = float(value)
+                if math.isfinite(x):
+                    frames[-1][STAT_KEYS[key]] = x
+                else:
+                    frames[-1]["nonfinite"] = True  # rejected: the stat stays missing (0) for this frame
     return frames
 
 
@@ -212,15 +226,21 @@ class FrameSeries:
     look: np.ndarray  # per-second mean appeal, 0..1
     warmth: np.ndarray  # per-second mean (V - U) / 255; > 0 is warm (orange), < 0 cool (blue)
     luma: np.ndarray  # per-second mean luma, 0..1
+    notes: list[str] = field(default_factory=list)  # e.g. non-finite frame statistics that were ignored
 
 
 def frame_series(frames: list[dict], n: int, scene_full: float) -> FrameSeries:
     t = np.array([f["t"] for f in frames])
+    notes: list[str] = []
+    bad = sum(1 for f in frames if f.get("nonfinite"))
+    if bad:
+        notes.append(f"frame statistics: {bad} frame(s) had non-finite values, ignored")
     get = lambda k: np.array([f.get(k, 0.0) for f in frames])  # noqa: E731
     looks = np.array([appeal(f.get("yavg", 0), f.get("ylow", 0), f.get("yhigh", 0), f.get("sat", 0)) for f in frames])
     return FrameSeries(
-        scene=np.minimum(1.0, per_second(t, get("score"), n, "max") / scene_full),
-        look=per_second(t, looks, n, "mean"),
-        warmth=per_second(t, (get("v") - get("u")) / 255, n, "mean"),
-        luma=per_second(t, get("yavg") / 255, n, "mean"),
+        scene=np.minimum(1.0, per_second(t, get("score"), n, "max", notes, "scene") / scene_full),
+        look=per_second(t, looks, n, "mean", notes, "look"),
+        warmth=per_second(t, (get("v") - get("u")) / 255, n, "mean", notes, "warmth"),
+        luma=per_second(t, get("yavg") / 255, n, "mean", notes, "luma"),
+        notes=notes,
     )

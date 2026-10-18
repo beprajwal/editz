@@ -40,17 +40,27 @@ def test_music_fetch_passes_config(monkeypatch, tmp_path: Path):
     monkeypatch.setenv("EDITZ_CONFIG", str(cfg))
     seen = {}
 
-    def fake(music_dir, client_id, mood, limit, bpm):
-        seen.update(client_id=client_id, mood=mood, limit=limit, bpm=bpm)
+    def fake(music_dir, client_id, mood, limit, bpm, max_pages, max_bytes):
+        seen.update(client_id=client_id, mood=mood, limit=limit, bpm=bpm, pages=max_pages, mb=max_bytes >> 20)
         return [], ["X: download not allowed"]
 
     monkeypatch.setattr(cli, "jamendo_fetch", fake)
     result = runner.invoke(app, ["music", "fetch", "--mood", "epic", "--bpm", "90-110", "--limit", "2"])
     assert result.exit_code == 0, result.output
-    assert seen == {"client_id": "KEY", "mood": "epic", "limit": 2, "bpm": (90.0, 110.0)}
+    assert seen == {"client_id": "KEY", "mood": "epic", "limit": 2, "bpm": (90.0, 110.0), "pages": 5, "mb": 50}
     assert "skipped X: download not allowed" in result.output
 
 
 def test_beats_unknown_track():
     result = runner.invoke(app, ["beats", "nope"])
     assert result.exit_code == 1 and "no track 'nope'" in result.output
+
+
+def test_music_list_shows_licence(monkeypatch):
+    from editz.music import Catalog, Track, save_catalog
+    music = config_mod.REPO_ROOT / "music"
+    t = Track(id="a", path="jamendo/a.mp3", title="A", tags=["no-copyright"], source="jamendo", sha256="x",
+              duration_s=1, bpm=100, energy_mean=0.5, license_url="http://creativecommons.org/licenses/by-nc-sa/3.0/")
+    save_catalog(music, Catalog(tracks=[t]))
+    result = runner.invoke(app, ["music", "list"])
+    assert result.exit_code == 0 and "CC BY-NC-SA 3.0" in result.output and "1 track(s)" in result.output
