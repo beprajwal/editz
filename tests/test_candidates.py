@@ -120,7 +120,9 @@ def test_candidates_ranked_across_sources_and_capped(tmp_path: Path):
     assert [(c.rank, c.source) for c in result.candidates] == [(1, sids[0]), (2, sids[1])]
     capped = run_candidates(project, Config(candidates=CandidatesConfig(top_n=1)))
     assert len(capped.candidates) == 1
-    assert not (project.root / result.candidates[1].keyframes[0].path).exists()  # old generation removed
+    assert (project.root / result.candidates[1].keyframes[0].path).exists()  # previous generation kept for readers
+    run_candidates(project, Config(candidates=CandidatesConfig(top_n=2)))
+    assert not (project.root / result.candidates[1].keyframes[0].path).exists()  # two generations back: removed
 
 
 def test_candidates_need_proxies(tmp_path: Path):

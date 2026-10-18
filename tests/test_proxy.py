@@ -173,7 +173,7 @@ def test_sdk_failure_reported(tmp_path: Path):
     with pytest.raises(ProxyError, match="E_CREATE_OFFSCREEN: no GL"):
         run_proxy(project, SDK, stream=FakeSdk(project, tmp_path / "unused.mp4", ok=False))
     assert generations.current(project.root / "proxy" / SID) is None
-    assert list((project.root / "proxy" / SID).iterdir()) == []  # the failed generation was discarded
+    assert [p for p in (project.root / "proxy" / SID).iterdir() if p.name != ".lock"] == []  # the failed generation was discarded
 
 
 def test_photos_are_skipped(tmp_path: Path):
@@ -253,4 +253,4 @@ def test_failed_rebuild_keeps_the_previous_proxy(tmp_path: Path):
     with pytest.raises(ProxyError, match="ffmpeg failed"):
         run_proxy(project, CFG, force=True, stream=lambda cmd, on_line: 1)
     assert proxy_path(project, SID) == old and old.is_file()
-    assert sorted(p.name for p in (project.root / "proxy" / SID).iterdir()) == ["current.json", old.parent.name]
+    assert sorted(p.name for p in (project.root / "proxy" / SID).iterdir() if p.name != ".lock") == ["current.json", old.parent.name]

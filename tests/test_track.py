@@ -199,3 +199,110 @@ def test_stitched_input_needs_a_usable_entry(tmp_path: Path):
     project = new_project(tmp_path)
     with pytest.raises(TrackError, match="no usable stitched entry"):
         stitched_input(project, KEY)
+
+
+class _SeamDetector:
+    """A 20x40 px box that swings between yaw 172 and 188 (across the +-180 seam), drawn in whichever view sees it."""
+
+    names = {0: "box"}
+
+    def __init__(self, views):
+        self.views, self.k = views, 0
+
+    def __call__(self, images):
+        yaw = 180 + 8 * np.sin(self.k * 0.9)
+        self.k += 1
+        out = []
+        for v in self.views:
+            pos = angles_to_flat(v, yaw, 0.0)
+            ok = pos is not None and 10 < pos[0] < v.width - 10
+            out.append(np.array([[pos[0], pos[1], 20, 40, 0.9, 0]], np.float32) if ok else np.zeros((0, 6), np.float32))
+        return out
+
+
+def test_seam_moves_away_from_a_subject_crossing_180():
+    from editz.track import track_subjects
+    views = views_for(CFG.track)
+    img = np.zeros((256, 256, 3), np.uint8)
+    frames = iter([(i * 0.2, [img] * 4) for i in range(30)])
+    tracks, seam = track_subjects(frames, views, _SeamDetector(views), NearestTracker(), ["box"])
+    assert abs(seam) < 100  # nowhere near the swinging subject at +-180
+    assert len(tracks) == 1 and len(tracks[0].samples) == 30  # one id all the way
+    # with the old fixed seam the same subject is split in two
+    from editz import track as track_mod
+    old = track_mod.pick_seam
+    try:
+        track_mod.pick_seam = lambda yaws: 180.0
+        frames = iter([(i * 0.2, [img] * 4) for i in range(30)])
+        tracks, seam = track_subjects(frames, views, _SeamDetector(views), NearestTracker(), ["box"])
+    finally:
+        track_mod.pick_seam = old
+    assert seam == 180.0 and len(tracks) > 1
+
+
+def test_pick_seam_and_canvas_wrap():
+    from editz.track import pick_seam
+    assert -180 <= pick_seam([]) <= 180
+    assert pick_seam([0, 5, 10, 90, -90, 170, -170]) not in (0.0, 5.0, 175.0, -175.0)
+    seam = pick_seam([0.0] * 5 + [90.0] * 5)
+    for yaw in (0.0, 90.0):
+        assert not (abs(((yaw - seam) % 360) - 0) < 10 or abs(((yaw - seam) % 360) - 360) < 10)  # never at the seam
+    a = to_canvas([{"yaw": 179.0, "pitch": 0.0, "w_deg": 10.0, "h_deg": 5.0, "conf": 0.9, "cls": 0}], seam_yaw=0.0)
+    b = to_canvas([{"yaw": -179.0, "pitch": 0.0, "w_deg": 10.0, "h_deg": 5.0, "conf": 0.9, "cls": 0}], seam_yaw=0.0)
+    assert abs(a[0, 0] - b[0, 0]) < 30  # adjacent on a canvas whose seam is elsewhere
+    wide = to_canvas([{"yaw": 0.0, "pitch": 60.0, "w_deg": 10.0, "h_deg": 5.0, "conf": 0.9, "cls": 0}])
+    assert wide[0, 2] == pytest.approx(200.0, rel=0.01)  # 10 deg / cos(60) = 20 deg = 200 px
+
+
+def test_yaw_range_is_circular():
+    from editz.track import yaw_range
+    assert yaw_range([-10, 5, 12]) == (-10, 12)
+    assert yaw_range([170, 180, -170, -175]) == (170, -170)
+
+
+def test_stitched_input_empty_frame_map_is_a_clear_error(tmp_path: Path):
+    project = _stitched_entry(tmp_path, "frames")
+    from editz.project import source_dir
+    entry = source_dir(project.root, "stitched", KEY)
+    result = read_json(entry / "result.json")
+    result["frame_map"] = []
+    result["files"] = []
+    write_json(entry / "result.json", result)
+    for f in (entry / "frames").glob("*"):
+        f.unlink()
+    import editz.track as track_mod
+    orig = track_mod.cached_result
+    track_mod.cached_result = lambda project, key: result
+    try:
+        with pytest.raises(TrackError, match="no frames"):
+            stitched_input(project, KEY)
+    finally:
+        track_mod.cached_result = orig
+
+
+@needs_ffmpeg
+def test_frame_count_mismatch_is_an_error_not_a_truncation(tmp_path: Path):
+    from editz.track import iter_view_frames
+    project = _project(tmp_path)
+    inp = proxy_input(project, SID)
+    views = views_for(CFG.track)
+    fake = lambda cmd, n: iter([b"\0" * n] * 3)  # noqa: E731  (3 frames where ~20 are expected)
+    with pytest.raises(TrackError, match="produced 3 frames"):
+        list(iter_view_frames(inp, 0.0, 4.0, 5.0, views, reader=fake))
+    too_many = lambda cmd, n: iter([b"\0" * n] * 99)  # noqa: E731
+    with pytest.raises(TrackError, match="more frames"):
+        list(iter_view_frames(inp, 0.0, 4.0, 5.0, views, reader=too_many))
+
+
+@needs_ffmpeg
+def test_stitched_frame_links_are_per_run_and_cleaned_up(tmp_path: Path):
+    from editz.track import frames_cmd
+    project = _stitched_entry(tmp_path, "frames")
+    inp = stitched_input(project, KEY)
+    views = views_for(CFG.track)
+    _, _, a = frames_cmd(inp, 1.0, 2.0, 5.0, views)
+    _, _, b = frames_cmd(inp, 1.0, 2.0, 5.0, views)
+    assert a != b and a.parent == b.parent and a.is_dir() and b.is_dir()
+    run_track(project, inp, CFG, detector=BrightBlobDetector(), tracker=NearestTracker())
+    leftovers = sorted(p for p in a.parent.iterdir())
+    assert leftovers == sorted([a, b])  # run_track removed its own folder only

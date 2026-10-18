@@ -30,7 +30,7 @@ from editz.runtime import build_build_cmd, build_builder_start_cmd, build_cleanu
 from editz.status import stage
 from editz.stitch import StitchError, StitchJob, parse_jobs, run_stitch_jobs
 from editz.telemetry import TelemetryError, run_telemetry
-from editz.track import TrackError, proxy_input, run_track, stitched_input
+from editz.track import TrackError, proxy_input, run_track, stitched_input, yaw_range
 from editz.views import View, parse_size, wrap_yaw
 from editz.vision import VisionMissing
 
@@ -530,6 +530,6 @@ def track(
     if main is None:
         typer.echo(f"no subject followed for 3+ samples in {result.from_s:g}-{result.to_s:g} s ({result.space})")
     else:
-        yaws = [s.yaw for s in main.samples]
-        typer.echo(f"primary #{main.id} {main.label}: {len(main.samples)} samples, yaw {min(yaws):g}..{max(yaws):g} "
-                   f"({result.space})")
+        lo, hi = yaw_range([s.yaw for s in main.samples])
+        typer.echo(f"primary #{main.id} {main.label}: {len(main.samples)} samples, yaw {lo:g}..{hi:g}"
+                   f"{' (across +-180)' if lo > hi else ''} ({result.space})")

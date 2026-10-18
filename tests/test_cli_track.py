@@ -62,3 +62,20 @@ def test_track_without_vision_extra(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(cli, "run_track", missing)
     result = runner.invoke(app, ["track", "trip", SID])
     assert result.exit_code == 1 and "uv sync --extra vision" in result.output
+
+
+def test_track_prints_a_circular_yaw_range(tmp_path: Path, monkeypatch):
+    cli_new(tmp_path)
+    _patch_inputs(monkeypatch)
+    samples = [TrackSample(t=t, yaw=y, pitch=0, w_deg=10, h_deg=20, conf=0.9)
+               for t, y in ((0, 170), (0.2, 180), (0.4, -175), (0.6, -170))]
+
+    def fake(project, inp, cfg, from_s, to_s):
+        tf = TrackFile(space=inp.space, input=inp.ref, input_fingerprint=inp.ref, stabilization={}, source=SID,
+                       from_s=0, to_s=1, fps=5, model="m", views=[], primary=1, seam_yaw=0.0,
+                       tracks=[SubjectTrack(id=1, label="person", score=3.0, samples=samples)])
+        return tf, tmp_path / "t.json"
+
+    monkeypatch.setattr(cli, "run_track", fake)
+    result = runner.invoke(app, ["track", "trip", SID])
+    assert "yaw 170..-170 (across +-180)" in result.output
