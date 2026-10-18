@@ -222,7 +222,7 @@ def test_run_capture_keeps_draining_while_child_shuts_down():
         "print('ready', flush=True)\n"
         "time.sleep(60)\n"
     )
-    box = _guarded(lambda: proc.run_capture([sys.executable, "-c", script], 1), seconds=30)
+    box = _guarded(lambda: proc.run_capture([sys.executable, "-c", script], 4), seconds=30)
     code, out, err = box["value"]
     assert code == 124
     assert len(out) == len("ready\n") + 500_000  # not truncated at the 64 KB pipe buffer, and no stall into SIGKILL

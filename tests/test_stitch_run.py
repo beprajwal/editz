@@ -19,7 +19,8 @@ def _project(tmp_path: Path, probed: bool = True):
     project, _ = create_project(tmp_path / "projects", "trip", [tmp_path / "card"])
     if probed:
         probe = ProbeFile(sources={SID: SourceProbe(id=SID, kind="video", ok=True, width=7680, height=3840,
-                                                    fps=30.0, duration_ms=10000, frame_count=300)})
+                                                    fps=30.0, duration_ms=10000, frame_count=300,
+                                                    inputs=[VIDEO])})
         write_json(project.probe_path, probe.model_dump(mode="json"))
     return project
 

@@ -12,9 +12,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import AfterValidator, BaseModel, ConfigDict
 
 from editz.fsutil import read_json, write_json
 from editz.runtime import Mount
@@ -27,6 +27,7 @@ SOURCE_EXTS = (VIDEO_EXT, PHOTO_EXT, LRV_EXT)
 # Assumption 1 (see the plan): VID_/IMG_/LRV_ names. Insta360 also writes a "PRO_" prefix for Pro-mode
 # recordings (PRO_VID_..., PRO_LRV_...); unconfirmed on X5, accepted here so those still group with their LRV.
 _NAME_RE = re.compile(r"^(?:PRO_)?(?P<prefix>VID|IMG|LRV)_(?P<date>\d{8})_(?P<time>\d{6})_(?P<lens>\d{2})_(?P<seq>\d{3})$", re.I)
+_SOURCE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
 _PROJECT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
@@ -40,6 +41,26 @@ def check_mountable(path: Path) -> None:
         Mount(path, "/check")
     except ValueError as e:
         raise ProjectError(f"{path}: {e}; rename it or move it to a path without ',' or '='") from e
+
+
+def validate_source_id(source_id: str) -> str:
+    """Source ids become folder names under the project (telemetry/<id>), so they must be plain and safe."""
+    if not _SOURCE_ID_RE.match(source_id):
+        raise ProjectError(f"invalid source id {source_id!r}: letters, digits, '_' or '-', starting with a letter/digit")
+    return source_id
+
+
+def source_dir(root: Path, kind: str, source_id: str) -> Path:
+    """root/<kind>/<id>, checked to resolve to a direct child of root/<kind> (no '..', no symlink escape).
+
+    Every place that turns an id (or cache key) into a path, and every rmtree of such a path, goes through here.
+    """
+    validate_source_id(source_id)
+    base = (root / kind).resolve()
+    path = (base / source_id).resolve()
+    if path.parent != base:
+        raise ProjectError(f"{path} is outside {base}; refusing to use source id {source_id!r}")
+    return path
 
 
 def validate_name(name: str) -> None:
@@ -90,9 +111,16 @@ def _key(path: Path) -> tuple[str, tuple[str, ...], str]:
     return kind, ("stem", path.stem), "00"
 
 
+def _safe_stem(stem: str) -> str:
+    """File stem -> safe id: other characters become '_', and the id never starts with a non-alphanumeric."""
+    s = re.sub(r"[^A-Za-z0-9_-]", "_", stem)[:120]
+    return s if s and s[0].isalnum() else f"src_{s}"[:128]
+
+
 def _group_id(kind: str, rec: tuple[str, ...]) -> str:
     if rec[0] == "stem":
-        return rec[1]
+        # clip.insv and clip.insp must both survive: photos of an unrecognised name get a suffix
+        return _safe_stem(rec[1]) + ("_photo" if kind == "photo" else "")
     prefix = "IMG" if kind == "photo" else "VID"
     return f"{prefix}_{rec[0]}_{rec[1]}_{rec[2]}"
 
@@ -128,6 +156,9 @@ def _group(files: Sequence[Path]) -> tuple[list[SourceGroup], list[tuple[str, Pa
         ))
     orphans = [(_group_id(kind, rec), f) for (kind, rec), fl in lrvs.items() for f in fl]
     groups.sort(key=lambda g: g.id)
+    for a, b in zip(groups, groups[1:]):
+        if a.id == b.id:
+            raise ProjectError(f"{a.files[0]} and {b.files[0]} would both become source {a.id!r}; rename one")
     return groups, orphans, warnings
 
 
@@ -141,7 +172,7 @@ def group_sources(files: Sequence[Path]) -> tuple[list[SourceGroup], list[str]]:
 class Source(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    id: str
+    id: Annotated[str, AfterValidator(validate_source_id)]
     kind: Literal["video", "photo"]
     files: list[str]  # names inside sources/, stitch inputs in order (lens 00 first)
     lrv: str | None = None  # name inside sources/

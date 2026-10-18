@@ -1,6 +1,8 @@
 """Stitch jobs: in/out seconds -> frame ranges -> ins-stitch-frames -> stitched/<key>/ cache."""
 import hashlib
 import json
+import math
+import re
 import shutil
 from collections.abc import Callable
 from typing import Annotated, Literal
@@ -11,11 +13,14 @@ from editz.config import SdkConfig
 from editz.fsutil import read_json, write_json
 from editz.probe import ProbeFile, SourceProbe, load_probe
 from editz.proc import run_streaming
-from editz.project import Project, Source
+from editz.project import Project, Source, source_dir
 from editz.runtime import build_run_cmd
 from editz.sdkrun import MODELS_DIR, explain_exit, json_lines, layout_for
 
 CACHE_VERSION = 1
+# Mirrors VERSION in container/shims/Makefile (a test keeps them equal). Part of the cache key so a shim
+# upgrade never serves frames produced by an older one.
+SHIM_VERSION = "0.1.0"
 
 StitchType = Literal["template", "optflow", "dynamicstitch", "aistitch"]
 Accessory = Literal[
@@ -140,8 +145,8 @@ class StitchError(Exception):
 
 def frame_range(in_s: float, out_s: float, fps: float, frame_count: int) -> tuple[int, int]:
     """[start, end) frame indices for in/out seconds, clamped to the clip."""
-    start = max(0, round(in_s * fps))
-    end = min(frame_count, round(out_s * fps))
+    start = max(0, math.floor(in_s * fps + 0.5))  # round half up, not banker's rounding
+    end = min(frame_count, math.floor(out_s * fps + 0.5))
     if end <= start:
         raise StitchError(f"{in_s}-{out_s}s selects no frames (clip has {frame_count} at {fps} fps)")
     return start, end
@@ -152,6 +157,7 @@ def cache_key(inputs: list[tuple[str, int]], frames: tuple[int, int], params: St
     survives moving the footage; in/out = the frame range they map to."""
     payload = {
         "v": CACHE_VERSION,
+        "shim": SHIM_VERSION,
         "inputs": [list(i) for i in inputs],
         "frames": list(frames),
         "params": params.model_dump(mode="json", exclude={"cpu"}),
@@ -184,6 +190,8 @@ def require_probe(probe: ProbeFile, source: Source) -> SourceProbe:
     p = probe.sources.get(source.id)
     if p is None or not p.ok:
         raise StitchError(f"{source.id} has no usable probe; run `editz probe` first")
+    if p.inputs != sorted(source.files):
+        raise StitchError(f"{source.id}: probe.json is stale (its files changed); re-run `editz probe`")
     return p
 
 
@@ -196,11 +204,46 @@ def resolve_job(project: Project, probe: ProbeFile, job: StitchJob) -> tuple[Sou
 
 
 def cached_result(project: Project, key: str) -> dict | None:
-    path = project.stitched_dir / key / "result.json"
+    path = source_dir(project.root, "stitched", key) / "result.json"
     if not path.exists():
         return None
-    result = read_json(path)
-    return result if result.get("ok") else None
+    try:
+        result = read_json(path)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(result, dict) or not result.get("ok") or not _artifacts_present(project, key, result):
+        return None  # incomplete or corrupt entry: a miss, so the stage redoes it
+    return result
+
+
+def _nonempty(path) -> bool:
+    return path.is_file() and path.stat().st_size > 0
+
+
+def _artifacts_present(project: Project, key: str, result: dict) -> bool:
+    entry = source_dir(project.root, "stitched", key)
+    kind = result.get("kind") or ("video" if result.get("imported") else "frames")
+    if kind == "video":
+        return bool(result.get("file")) and _nonempty(entry / result["file"])
+    frames_dir = entry / "frames"
+    files = result.get("files")
+    if files is None:  # entries written before `files` was recorded: count image files instead
+        files = [f.name for f in frames_dir.iterdir()] if frames_dir.is_dir() else []
+        return len(files) >= result.get("frames", 1) and all(_nonempty(frames_dir / f) for f in files)
+    return len(files) == result.get("frames") and all(_nonempty(frames_dir / f) for f in files)
+
+
+_EXTS = {"jpg": (".jpg", ".jpeg"), "png": (".png",)}
+
+
+def _natural(name: str) -> list:
+    return [int(t) if t.isdigit() else t for t in re.split(r"(\d+)", name.lower())]
+
+
+def frame_files(frames_dir, image_type: str) -> list[str]:
+    """Image files in the SDK's output folder, in natural numeric order (frame_2 before frame_10)."""
+    exts = _EXTS[image_type]
+    return sorted((p.name for p in frames_dir.iterdir() if p.suffix.lower() in exts), key=_natural)
 
 
 Streamer = Callable[[list[str], Callable[[str], None]], int]
@@ -219,7 +262,7 @@ def stitch_one(
     source, frames, key = resolve_job(project, probe, job)
     if not force and (hit := cached_result(project, key)) is not None:
         return {**hit, "cached": True}
-    cache_dir = project.stitched_dir / key
+    cache_dir = source_dir(project.root, "stitched", key)
     shutil.rmtree(cache_dir, ignore_errors=True)
     frames_dir = cache_dir / "frames"
     frames_dir.mkdir(parents=True)
@@ -248,16 +291,21 @@ def stitch_one(
     if code != 0 or not final.get("ok"):
         detail = f"{final.get('error')}: {final.get('message')}" if final else explain_exit(code)
         raise StitchError(f"stitch {key} ({job.source} {job.in_s}-{job.out_s}s) failed: {detail}")
-    files = sorted(p.name for p in frames_dir.iterdir() if p.suffix.lower() == f".{job.params.image_type}")
+    files = frame_files(frames_dir, job.params.image_type)
     expected = frames[1] - frames[0]
     if len(files) != expected:
         raise StitchError(f"stitch {key}: expected {expected} frames, found {len(files)} in {frames_dir}")
+    empty = [f for f in files if (frames_dir / f).stat().st_size == 0]
+    if empty:
+        raise StitchError(f"stitch {key}: {len(empty)} empty frame file(s), first {empty[0]} in {frames_dir}")
     result = {
         "ok": True,
+        "kind": "frames",
         "key": key,
         "source": job.source,
         "frame_range": list(frames),
         "frames": expected,
+        "files": files,
         "first": files[0],
         "last": files[-1],
         "features": final.get("features", {}),

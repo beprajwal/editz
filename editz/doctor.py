@@ -69,6 +69,10 @@ def run_checks(
 
     code, out = run(build_run_cmd(cfg, ["sh", "-c", SHIM_VERSION_SCRIPT]), CONTAINER_TIMEOUT)
     versions = {o.get("name"): o.get("version") for o in json_lines(out)}
+    if code != 0 and not versions:  # the container run itself failed: don't blame the image
+        for shim in SHIMS:
+            checks.append(Check(f"shim {shim}", False, f"exit {code}: {out[-400:].strip()}"))
+        return checks
     for shim in SHIMS:
         ok = shim in versions
         detail = f"v{versions[shim]}" if ok else "missing: rebuild with `editz build-image`"

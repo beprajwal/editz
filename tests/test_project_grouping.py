@@ -48,7 +48,7 @@ def test_different_sequence_numbers_are_different_recordings(tmp_path: Path):
 def test_photo_and_unrecognised_names(tmp_path: Path):
     files = touch(tmp_path, "IMG_20250709_164528_00_005.insp", "my clip.insv")
     groups, _ = group_sources(files)
-    assert [(g.id, g.kind) for g in groups] == [("IMG_20250709_164528_005", "photo"), ("my clip", "video")]
+    assert [(g.id, g.kind) for g in groups] == [("IMG_20250709_164528_005", "photo"), ("my_clip", "video")]
 
 
 def test_collect_files_expands_folder_non_recursively(tmp_path: Path):

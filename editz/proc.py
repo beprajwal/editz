@@ -1,3 +1,4 @@
+import os
 import signal
 import subprocess
 import sys
@@ -95,19 +96,23 @@ def _stop_capture(proc: subprocess.Popen) -> tuple[str, str]:
     shutting down must not block on a full pipe, and nothing it wrote is lost (communicate() resumes where a
     timed-out call stopped)."""
     proc.send_signal(signal.SIGINT)
-    for step, wait in (("", 10), ("terminate", 5), ("kill", None)):
+    for step, wait in (("", 10), ("terminate", 5)):
         if step:
             getattr(proc, step)()
-        while True:
-            try:
-                return proc.communicate(timeout=wait)
-            except subprocess.TimeoutExpired:
-                break  # escalate
-            except KeyboardInterrupt:
-                if wait is None:
-                    continue  # after SIGKILL: keep reaping
-                break  # a further Ctrl-C skips to the next step
-    return "", ""
+        try:
+            return proc.communicate(timeout=wait)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            continue  # escalate (a further Ctrl-C skips to the next step)
+    try:  # SIGKILL the whole session: grandchildren holding the pipes open would otherwise stall communicate()
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        proc.kill()
+    for _ in range(3):
+        try:
+            return proc.communicate(timeout=5)
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            continue
+    return "", ""  # give up gracefully: the child is dead, its output is not worth hanging for
 
 
 def run_capture(cmd: list[str], timeout: int) -> tuple[int, str, str]:

@@ -247,7 +247,8 @@ static int run_video(const Job& job) {
     auto t0 = std::chrono::steady_clock::now();
     install_signal_handlers();  // only here: the photo path is synchronous and keeps default handling
     auto st = std::make_shared<State>();
-    ins::VideoStitcher s;
+    auto stitcher = std::make_unique<ins::VideoStitcher>();  // destroyed normally on success, see the end
+    ins::VideoStitcher& s = *stitcher;
     s.SetInputPath(job.inputs);
     s.SetExportFrameSequence(job.frames);
     s.SetImageSequenceInfo(job.output_dir, job.image_type);
@@ -330,11 +331,15 @@ static int run_video(const Job& job) {
         shim::emit(r);
         leave(1);
     }
+    // Success: SDK threads are idle (progress hit 100, no error). Destroy the stitcher normally BEFORE the final
+    // JSON so a crash in its destructor can't follow a result we already reported; _exit is for cancel/error only.
+    json features = feature_map(s);
+    stitcher.reset();
     shim::emit({{"ok", true},
                 {"frames", job.frames.size()},
-                {"features", feature_map(s)},
+                {"features", features},
                 {"seconds", seconds_since(t0)}});
-    leave(0);
+    return 0;
 }
 
 static std::string lower_ext(const std::string& path) {
