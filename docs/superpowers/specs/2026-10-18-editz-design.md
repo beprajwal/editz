@@ -20,7 +20,7 @@ Turn a folder of Insta360 X5 360° footage into finished Instagram Reels with mi
 - Voiceover / TTS
 - Picking music automatically from the internet, and trending Instagram audio (added by hand when posting)
 - Posting to Instagram
-- GPU or cloud stitching (designed for as a swappable backend, not built)
+- GPU or cloud stitching (not planned; everything runs locally)
 - Other camera models
 
 ## Constraints and key facts
@@ -92,7 +92,14 @@ A project holds any number of `.insv` files (different clips, days, or shoots), 
 - **Catalog:** `fonts/fonts.json` tags each font with mood (bold, energetic, elegant, calm, playful, adventurous, minimal), role (hook/display or caption/body), and weights. Your own `.ttf`/`.otf` files dropped into `fonts/` are added with `editz fonts add <file> --tags ...`.
 - **Choosing from the video:** the Director picks a **font pair** (display for the hook, body for captions) and a text style from the reel's content and mood: Scout's tags, footage type (travel vs action), the pacing, and the Colorist's base palette. Examples: fast action leans on condensed bold (Anton + Inter); golden-hour travel leans on serif or script (Playfair Display + Montserrat). `plan.json` records the pair with a one-line reason.
 - **Style presets:** text colour picked to contrast with the frame behind it, with outline/shadow or a soft box for legibility; entry animations (pop, slide, typewriter, fade) timed to beats; sizes fixed for 1080×1920 (hook ≥ 72 px, captions ≥ 48 px).
-- **Safe zones:** text stays inside Instagram's safe area (avoid the top ~14%, the bottom ~20%, and the right ~15% where the UI sits). `compose` enforces it; QA checks legibility on sampled frames.
+- **Safe zones:** text stays inside Instagram's safe area (avoid the top ~14%, the bottom ~20%, and the right ~15% where the UI sits). The zone is set in `config.toml` (`[text.safe_zone]`), so it can be tuned if Instagram's UI changes.
+- **Dynamic caption placement (default `auto`):** for each caption, `compose` scores candidate positions inside the safe zone and picks the best one:
+    - keeps clear of the subject (from the Cameraman's tracked box, mapped into the 9:16 frame) and of the horizon/key detail
+    - prefers calm, low-detail, high-contrast areas of the frames behind it (edge density + luminance sampled over the caption's duration)
+    - stays put for the whole caption; moves between captions only when the score clearly improves, so text doesn't jump around
+    - the hook gets the strongest spot; the CTA defaults to centre or lower-middle
+- **Configurable placement:** `placement = "auto" | "top" | "middle" | "bottom" | {x, y}` (fractions of the frame) as a project default in `config.toml`, per reel with `--captions <mode>`, or per caption in `plan.json` (`"position": "top"` or `{x, y}`) after editing at checkpoint 1. Alignment (left/centre/right) and max line width are configurable the same way. Positions chosen by `auto` are written back into the plan, so a re-run is repeatable.
+- **QA:** checks on sampled frames that every caption is legible, inside the safe zone, and not covering the subject; failures send `compose` back for re-placement.
 - **Preview and override:** checkpoint 1 shows the hook rendered on a real still in the chosen fonts. `--font "<display>[,<body>]"` overrides the pick.
 
 ### Multiple reels
@@ -127,7 +134,13 @@ The Colorist runs in two passes. Pass one picks the MediaSDK base parameters fro
   - `ins-telemetry`: wraps InsMetaDataSDK and outputs JSON/CSV for gyro/gps/exposure
   - `ins-stitch-frames`: a `VideoStitcher` with `SetExportFrameSequence`, all cleanup and colour parameters, progress callback to stdout, error callback mapped to `SDKErrorCode`, a `GetFeatureStatusMap()` report, and `CancelStitch()` on SIGTERM
 
-**Biggest risk:** MediaSDK needs an offscreen GL context (`E_CREATE_OFFSCREEN`), and inside the VM it only has software GL. The first implementation task is a spike that tests this before anything else is built. If software GL can't work, the fallback is a cloud-GPU stitch backend that uses the same shim interface.
+**Biggest risk:** MediaSDK needs an offscreen GL context (`E_CREATE_OFFSCREEN`), and inside the VM it only has software GL. The first implementation task is a spike that tests this before anything else is built. No cloud GPU is planned, so the fallbacks stay local, tried in order:
+
+1. Other software-GL setups in the container: Mesa llvmpipe via EGL surfaceless, then OSMesa, then GLX on a virtual X server (Xvfb).
+2. The same image under Docker/Colima, in case the apple/container VM is the problem.
+3. **Manual stitch import:** you export the chosen ranges from Insta360 Studio on the Mac (equirectangular MP4), and `editz import-stitched` drops them into `stitched/`. Everything else in the pipeline is unchanged; checkpoint 1 lists the exact ranges to export.
+
+If the spike passes but is too slow, the pipeline still works: the stitch runs only on selected frames, and it can run overnight.
 
 ## CLI commands
 
@@ -151,9 +164,10 @@ The Colorist runs in two passes. Pass one picks the MediaSDK base parameters fro
 | `editz looks` | Mac | List the LUT library with thumbnails |
 | `editz fonts sync` / `fonts add` | Mac | Download the curated OFL font set; add your own fonts with tags to `fonts/fonts.json` |
 | `editz text-preview` | Mac | Render hook/caption text on a still with a font pair and style (agent tool) |
+| `editz import-stitched` | Mac | Fallback: import equirectangular MP4s exported from Insta360 Studio into `stitched/` |
 | `editz compose` | Mac | Concatenate clips, speed ramps (`setpts` + frame blending), ASS text via libass, music mix (fades, −14 LUFS) → `draft.mp4` |
 | `editz export` | Mac | 1080×1920, H.264 High, 30 fps, ~12 Mbps, AAC 48 kHz, `+faststart` → `final/reel.mp4` |
-| `editz run [--from <stage>] [--auto] [--length 30] [--reels 1] [--use <glob>] [--must <file>[@in-out]] [--look <name>] [--font <display>[,<body>]]` | Mac | Run the orchestrator end to end; target reel length in seconds (default 30) and number of reels (default 1) |
+| `editz run [--from <stage>] [--auto] [--length 30] [--reels 1] [--use <glob>] [--must <file>[@in-out]] [--look <name>] [--font <display>[,<body>]] [--captions auto|top|middle|bottom]` | Mac | Run the orchestrator end to end; target reel length in seconds (default 30) and number of reels (default 1) |
 
 ### Candidate scoring
 
