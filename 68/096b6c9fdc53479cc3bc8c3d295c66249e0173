@@ -1,0 +1,47 @@
+editz/ass.py
+  s_e84bd860941f2b::t_614d1aa6dffee7 14,35,57,61,78-90,92,97-107,141,150,169-182,195-202,225,241
+editz/contrast.py
+  s_e84bd860941f2b::t_5d0e66b5f6874a 24-29,72-77
+editz/fonts.py
+  s_e84bd860941f2b::t_a938e91af83e83 15,22,24-26,133-144,210-212,220-221,264-273,337-338,416-438,454-476,478,481-482,485-487,513-524,531,568-573,575-587
+editz/grade.py
+  s_e84bd860941f2b::t_b4c541d018cdf3 150-153
+editz/library.py
+  s_e84bd860941f2b::t_03587d72bfa1aa 15,92-93,121-128,133-137,150,161-181,193-203,214-274,278,290-291,294-300
+editz/lut.py
+  s_e84bd860941f2b::t_7f6edffb7c22bc 52-53,61-91,99-100
+editz/textpreview.py
+  s_e84bd860941f2b::t_c739f865c57f15 30,91-94,100-106,114,123-128,164-166
+tests/fontfix.py
+  s_e84bd860941f2b::t_44964cb05ee0ee 26,45-47
+tests/test_ass.py
+  s_e84bd860941f2b::t_f9deb7d2a320fb 8-9,40-42,70-71,80-81,131-147
+tests/test_contrast.py
+  s_e84bd860941f2b::t_c2fd833cf69ec5 55-66
+tests/test_fonts_sync.py
+  s_e84bd860941f2b::t_7aa9ffca40c10d 3,54,79,96,119-195
+tests/test_grade.py
+  s_e84bd860941f2b::t_82f5872f596d0a 143-155
+tests/test_library.py
+  s_e84bd860941f2b::t_8a87d1ca0476c0 102-152
+tests/test_lut.py
+  s_e84bd860941f2b::t_700d31faf2ced4 95-120
+tests/test_textpreview.py
+  s_e84bd860941f2b::t_c2b7c419420176 157-193
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "68096b6c9fdc53479cc3bc8c3d295c66249e0173",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
