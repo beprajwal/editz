@@ -71,6 +71,15 @@ projects/<name>/
   status/<stage>.status.json   # per-reel stages: status/<n>/<stage>.status.json
 ```
 
+### Multiple footage files per reel
+
+A project holds any number of `.insv` files (different clips, days, or shoots), and one reel draws from all of them: candidates are ranked across every source, and the Director mixes clips from different files in one plan. Each plan clip names its source file, so a reel can cut between several files. Options:
+
+- `--use <glob>` limits a reel to some of the sources (e.g. `--use 'VID_20261012*'`).
+- `--must <file>[@in-out]` forces a file, or a time range in it, into the reel.
+- The Colorist sets base params per clip (sources shot at different times need different correction), then one look for the whole reel, so mixed footage matches.
+- Clips are ordered by the Director's story; by default it groups by shoot date/GPS location and keeps chronological order within a group.
+
 ### Multiple reels
 
 One reel per project by default; `editz run --reels N` makes N reels from the same footage. Analysis (probe → telemetry → proxy → candidates → Scout) runs once and is shared. The Director is called once with N and returns N plans that keep clip overlap between reels low (each reel gets a distinct hook and clip set; the same moment is reused only when the shortlist is too small). Checkpoint 1 reviews all N plans on one page. A clip range reused across reels hits the `stitched/` cache when its params match, so it is stitched once. Running `editz run --reels N` later on a finished project adds reels `k+1…N` without redoing earlier ones.
@@ -102,7 +111,8 @@ The Colorist runs in two passes. Pass one picks the MediaSDK base parameters fro
 
 | Command | Runs on | Purpose |
 |---|---|---|
-| `editz new <name> <src_dir>` | Mac | Create the project folder and link the sources |
+| `editz new <name> <src>...` | Mac | Create the project folder and link the sources (any mix of `.insv` files and folders) |
+| `editz add <name> <src>...` | Mac | Add more footage to an existing project; only the new clips are analysed |
 | `editz doctor` | Mac | Check runtime, Rosetta, image, offscreen GL, ffmpeg, librosa, models |
 | `editz probe` | container | Read media info per clip → `probe.json` |
 | `editz telemetry` | container | Extract gyro/GPS/exposure → `telemetry/*.parquet` |
