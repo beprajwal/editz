@@ -1,11 +1,19 @@
 """Stitch jobs: in/out seconds -> frame ranges -> ins-stitch-frames -> stitched/<key>/ cache."""
 import hashlib
 import json
+import shutil
+from collections.abc import Callable
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
 
-from editz.sdkrun import MODELS_DIR
+from editz.config import SdkConfig
+from editz.fsutil import read_json, write_json
+from editz.probe import ProbeFile, SourceProbe, load_probe
+from editz.proc import run_streaming
+from editz.project import Project, Source
+from editz.runtime import build_run_cmd
+from editz.sdkrun import MODELS_DIR, explain_exit, json_lines, layout_for
 
 CACHE_VERSION = 1
 
@@ -164,3 +172,108 @@ def build_shim_job(params: StitchParams, guest_inputs: list[str], guest_out: str
             "colorplus_strength", "cooling_shell", "stitch_fusion", "accessory", "color", "cpu",
         }),
     )
+
+
+def job_frames(job: StitchJob, probe: SourceProbe) -> tuple[int, int]:
+    if probe.kind == "photo":
+        return 0, 1
+    return frame_range(job.in_s, job.out_s, probe.fps, probe.frame_count)
+
+
+def require_probe(probe: ProbeFile, source: Source) -> SourceProbe:
+    p = probe.sources.get(source.id)
+    if p is None or not p.ok:
+        raise StitchError(f"{source.id} has no usable probe; run `editz probe` first")
+    return p
+
+
+def resolve_job(project: Project, probe: ProbeFile, job: StitchJob) -> tuple[Source, tuple[int, int], str]:
+    """(source, frame range, cache key) for a job."""
+    source = project.source(job.source)
+    frames = job_frames(job, require_probe(probe, source))
+    inputs = [(name, project.host_path(name).stat().st_size) for name in source.files]
+    return source, frames, cache_key(inputs, frames, job.params)
+
+
+def cached_result(project: Project, key: str) -> dict | None:
+    path = project.stitched_dir / key / "result.json"
+    if not path.exists():
+        return None
+    result = read_json(path)
+    return result if result.get("ok") else None
+
+
+Streamer = Callable[[list[str], Callable[[str], None]], int]
+
+
+def stitch_one(
+    project: Project,
+    cfg: SdkConfig,
+    job: StitchJob,
+    probe: ProbeFile,
+    force: bool = False,
+    stream: Streamer = run_streaming,
+    on_progress: Callable[[str, int], None] = lambda key, pct: None,
+) -> dict:
+    """Stitch one job into stitched/<key>/frames/ unless a good result is cached. Returns result.json."""
+    source, frames, key = resolve_job(project, probe, job)
+    if not force and (hit := cached_result(project, key)) is not None:
+        return {**hit, "cached": True}
+    cache_dir = project.stitched_dir / key
+    shutil.rmtree(cache_dir, ignore_errors=True)
+    frames_dir = cache_dir / "frames"
+    frames_dir.mkdir(parents=True)
+    layout = layout_for(project, [source])
+    shim_job = build_shim_job(
+        job.params,
+        [layout.guest(project.host_path(n)) for n in source.files],
+        layout.project_guest(project, frames_dir),
+        frames,
+    )
+    write_json(cache_dir / "job.json", {"job": job.model_dump(mode="json"), "frames": list(frames), "key": key})
+    write_json(cache_dir / "shim-job.json", shim_job.model_dump(mode="json"))
+
+    final: dict = {}
+
+    def on_line(line: str) -> None:
+        for obj in json_lines(line):
+            if "progress" in obj:
+                on_progress(key, int(obj["progress"]))
+            if "ok" in obj:
+                final.clear()
+                final.update(obj)
+
+    args = ["ins-stitch-frames", "--job", layout.project_guest(project, cache_dir / "shim-job.json")]
+    code = stream(build_run_cmd(cfg, args, layout.mounts), on_line)
+    if code != 0 or not final.get("ok"):
+        detail = f"{final.get('error')}: {final.get('message')}" if final else explain_exit(code)
+        raise StitchError(f"stitch {key} ({job.source} {job.in_s}-{job.out_s}s) failed: {detail}")
+    files = sorted(p.name for p in frames_dir.iterdir() if p.suffix.lower() == f".{job.params.image_type}")
+    expected = frames[1] - frames[0]
+    if len(files) != expected:
+        raise StitchError(f"stitch {key}: expected {expected} frames, found {len(files)} in {frames_dir}")
+    result = {
+        "ok": True,
+        "key": key,
+        "source": job.source,
+        "frame_range": list(frames),
+        "frames": expected,
+        "first": files[0],
+        "last": files[-1],
+        "features": final.get("features", {}),
+        "seconds": final.get("seconds"),
+    }
+    write_json(cache_dir / "result.json", result)
+    return result
+
+
+def run_stitch_jobs(
+    project: Project,
+    cfg: SdkConfig,
+    jobs: list[StitchJob],
+    force: bool = False,
+    stream: Streamer = run_streaming,
+    on_progress: Callable[[str, int], None] = lambda key, pct: None,
+) -> list[dict]:
+    probe = load_probe(project)
+    return [stitch_one(project, cfg, j, probe, force, stream, on_progress) for j in jobs]
