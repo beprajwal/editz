@@ -1,0 +1,103 @@
+"""editz probe: ins-probe in the container -> probe.json (one entry per source id)."""
+import math
+from collections.abc import Callable
+from pathlib import Path
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict
+
+from editz.config import SdkConfig
+from editz.ffprobe import VideoInfo, probe_file
+from editz.fsutil import read_json, write_json
+from editz.proc import run_capture
+from editz.project import Project, Source
+from editz.runtime import build_run_cmd
+from editz.sdkrun import SHIM_TIMEOUT, CaptureRunner, explain_exit, last_result, layout_for
+
+
+class MediaType(BaseModel):
+    name: str
+    value: int
+
+
+class SourceProbe(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    kind: Literal["video", "photo"]
+    ok: bool
+    error: str | None = None
+    media_type: MediaType | None = None
+    width: int = 0
+    height: int = 0
+    fps: float = 0.0
+    bitrate: int = 0
+    duration_ms: int = 0
+    frame_count: int = 0
+    via: Literal["sdk", "sdk+ffprobe"] = "sdk"
+
+
+class ProbeFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    sources: dict[str, SourceProbe] = {}
+
+
+class ProbeError(Exception):
+    pass
+
+
+def load_probe(project: Project) -> ProbeFile:
+    if not project.probe_path.exists():
+        return ProbeFile()
+    return ProbeFile.model_validate(read_json(project.probe_path))
+
+
+def frame_count(fps: float, duration_ms: int) -> int:
+    # +0.01 frame tolerance: SDKs report 29.97 for 30000/1001, so 10.010 s gives 299.9997 frames
+    return max(0, math.floor(fps * duration_ms / 1000 + 0.01))
+
+
+def from_shim(source: Source, r: dict, ffprobe: Callable[[], VideoInfo]) -> SourceProbe:
+    """Turn one ins-probe result into a SourceProbe, using ffprobe when the SDK reports nothing."""
+    if not r.get("ok"):
+        return SourceProbe(id=source.id, kind=source.kind, ok=False, error=f"{r.get('error')}: {r.get('message')}")
+    p = SourceProbe(
+        id=source.id, kind=source.kind, ok=True, media_type=MediaType(**r["media_type"]),
+        width=r["width"], height=r["height"], fps=r["fps"], bitrate=r["bitrate"], duration_ms=r["duration_ms"],
+    )
+    if r.get("empty"):
+        info = ffprobe()
+        p.media_type = None  # the SDK's value is meaningless when everything else is zero
+        p.width, p.height, p.via = info.width, info.height, "sdk+ffprobe"
+        if source.kind == "video":
+            p.fps = info.fps or 0.0
+            p.duration_ms = round((info.duration_s or 0.0) * 1000)
+    p.frame_count = 1 if source.kind == "photo" else frame_count(p.fps, p.duration_ms)
+    if source.kind == "video" and p.frame_count == 0:
+        p.ok, p.error = False, "no frames: fps or duration is zero"
+    return p
+
+
+def run_probe(
+    project: Project,
+    cfg: SdkConfig,
+    force: bool = False,
+    capture: CaptureRunner = run_capture,
+    ffprobe: Callable[[Path], VideoInfo] = probe_file,
+) -> tuple[ProbeFile, list[str]]:
+    """Probe sources missing from probe.json (all with force). Returns (probe file, ids probed now)."""
+    current = ProbeFile() if force else load_probe(project)
+    todo = [s for s in project.manifest.sources if force or s.id not in current.sources or not current.sources[s.id].ok]
+    if not todo:
+        return current, []
+    layout = layout_for(project, todo)
+    args = ["ins-probe"] + [",".join(layout.guest(project.host_path(n)) for n in s.files) for s in todo]
+    code, out, err = capture(build_run_cmd(cfg, args, layout.mounts), SHIM_TIMEOUT)
+    result = last_result(out)
+    if result is None or len(result.get("results", [])) != len(todo):
+        raise ProbeError(f"ins-probe gave no usable result ({explain_exit(code)}): {err.strip()[-400:]}")
+    for source, r in zip(todo, result["results"]):
+        current.sources[source.id] = from_shim(source, r, lambda s=source: ffprobe(project.host_path(s.files[0])))
+    write_json(project.probe_path, current.model_dump(mode="json"))
+    return current, [s.id for s in todo]
