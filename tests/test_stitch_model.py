@@ -81,3 +81,20 @@ def test_build_shim_job_shape():
         "direction_lock", "denoise", "deflicker", "defringe", "colorplus", "colorplus_strength", "cooling_shell",
         "stitch_fusion", "accessory", "color", "cpu", "model_root_dir",
     }
+
+
+def test_job_frame_ranges_validation():
+    StitchJob(source="a", frame_ranges=[(50, 54), (300, 302)])
+    for bad in ([(5, 5)], [(10, 20), (15, 30)], [(20, 30), (0, 5)], []):
+        with pytest.raises(ValidationError):
+            StitchJob(source="a", frame_ranges=bad)
+    with pytest.raises(ValidationError, match="not both"):
+        StitchJob(source="a", in_s=1, out_s=2, frame_ranges=[(0, 1)])
+    with pytest.raises(ValidationError, match="in_s and out_s"):
+        StitchJob(source="a")
+
+
+def test_cache_key_multi_range_differs_and_single_matches_seconds():
+    inputs = [("a.insv", 1)]
+    assert cache_key(inputs, [(0, 4), (10, 12)], StitchParams()) != cache_key(inputs, [(0, 4)], StitchParams())
+    assert cache_key(inputs, [(0, 4)], StitchParams()) != cache_key(inputs, [(0, 4), (10, 12)], StitchParams())

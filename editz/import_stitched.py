@@ -95,6 +95,8 @@ def import_stitched(
         if jobs is not None:
             job = jobs[i]
             _, frames, key = resolve_job(project, probe_data, job)
+            if not isinstance(frames, tuple):
+                raise StitchError("an imported clip can stand in for one contiguous range, not several")
             check_matches_job(v, info, frames, probe_data.sources[job.source].fps)
             name = f"clip{v.suffix.lower()}"
             meta = {**base, "key": key, "source": job.source, "frame_range": list(frames), "file": name}

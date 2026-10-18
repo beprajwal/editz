@@ -28,8 +28,9 @@ def _project(tmp_path: Path, probed: bool = True):
 class FakeStream:
     """Pretends to be ins-stitch-frames: reads the shim job via the host path, writes N frames."""
 
-    def __init__(self, project, frames_written=None, code=0, final=None):
+    def __init__(self, project, frames_written=None, code=0, final=None, ranges=False):
         self.project, self.frames_written, self.code, self.final = project, frames_written, code, final
+        self.ranges = ranges
         self.cmds: list[list[str]] = []
 
     def __call__(self, cmd, on_line):
@@ -38,9 +39,15 @@ class FakeStream:
         shim_job = read_json(host(cmd[-1]))
         out = host(shim_job["output_dir"])
         start, end = shim_job["frame_ranges"][0]
-        n = self.frames_written if self.frames_written is not None else end - start
-        for i in range(n):
-            (out / f"{start + i}.jpg").write_bytes(b"jpg")
+        if self.ranges:
+            wanted = [f for s, e in shim_job["frame_ranges"] for f in range(s, e)]
+            n = len(wanted)
+            for f in wanted:
+                (out / f"{f}.jpg").write_bytes(b"jpg")
+        else:
+            n = self.frames_written if self.frames_written is not None else end - start
+            for i in range(n):
+                (out / f"{start + i}.jpg").write_bytes(b"jpg")
         on_line("[1/6] Fetching image")
         on_line(json.dumps({"progress": 50}))
         on_line(json.dumps(self.final or {"ok": True, "frames": n, "features": {"flowstate": "on"}, "seconds": 1.5}))
@@ -115,3 +122,50 @@ def test_stitch_frame_count_mismatch_fails(tmp_path: Path):
     with pytest.raises(StitchError, match="expected 30 frames, found 29"):
         run_stitch_jobs(project, SdkConfig(), [StitchJob(source=SID, in_s=1, out_s=2)],
                         stream=FakeStream(project, frames_written=29))
+
+
+def test_stitch_disjoint_ranges_record_frame_map(tmp_path: Path):
+    project = _project(tmp_path)
+    job = StitchJob(source=SID, frame_ranges=[(50, 54), (100, 102)])
+    (result,) = run_stitch_jobs(project, SdkConfig(), [job], stream=FakeStream(project, ranges=True))
+    assert result["frames"] == 6 and result["mapping"] == "by-name"
+    assert [m["frame"] for m in result["frame_map"]] == [50, 51, 52, 53, 100, 101]
+    assert result["files"] == [m["file"] for m in result["frame_map"]]
+    assert result["frame_ranges"] == [[50, 54], [100, 102]]
+
+
+def test_stitch_range_past_clip_is_an_error(tmp_path: Path):
+    project = _project(tmp_path)
+    with pytest.raises(StitchError, match="past the clip"):
+        run_stitch_jobs(project, SdkConfig(), [StitchJob(source=SID, frame_ranges=[(290, 301)])],
+                        stream=FakeStream(project))
+
+
+def test_stitch_unexpected_file_names_are_rejected(tmp_path: Path):
+    project = _project(tmp_path)
+
+    def stream(cmd, on_line):
+        shim = read_json(project.root / Path(cmd[-1]).relative_to("/project"))
+        out = project.root / Path(shim["output_dir"]).relative_to("/project")
+        for i in range(30):
+            (out / f"{9000 + i}.jpg").write_bytes(b"j")
+        on_line(json.dumps({"ok": True}))
+        return 0
+
+    with pytest.raises(StitchError, match="not the requested frames"):
+        run_stitch_jobs(project, SdkConfig(), [StitchJob(source=SID, in_s=1, out_s=2)], stream=stream)
+
+
+def test_stitch_positional_mapping_when_names_have_no_numbers(tmp_path: Path):
+    project = _project(tmp_path)
+
+    def stream(cmd, on_line):
+        shim = read_json(project.root / Path(cmd[-1]).relative_to("/project"))
+        out = project.root / Path(shim["output_dir"]).relative_to("/project")
+        for i in range(30):
+            (out / f"frame_{i:03d}x.jpg").write_bytes(b"j")
+        on_line(json.dumps({"ok": True}))
+        return 0
+
+    (r,) = run_stitch_jobs(project, SdkConfig(), [StitchJob(source=SID, in_s=1, out_s=2)], stream=stream)
+    assert r["mapping"] == "positional" and r["frame_map"][0] == {"file": "frame_000x.jpg", "frame": 30}
