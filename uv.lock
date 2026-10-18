@@ -463,6 +463,7 @@ name = "editz"
 version = "0.1.0"
 source = { editable = "." }
 dependencies = [
+    { name = "fonttools" },
     { name = "librosa" },
     { name = "numpy" },
     { name = "pyarrow" },
@@ -483,6 +484,7 @@ dev = [
 
 [package.metadata]
 requires-dist = [
+    { name = "fonttools", specifier = ">=4.60" },
     { name = "lap", marker = "extra == 'vision'", specifier = ">=0.5.12" },
     { name = "librosa", specifier = ">=1.0,<1.1" },
     { name = "numpy", specifier = ">=2" },
