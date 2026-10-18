@@ -1,0 +1,21 @@
+editz/agents/cameraman.py
+  s_e84bd860941f2b::t_e57573aeea3122 1-86
+tests/test_agents_cameraman.py
+  s_e84bd860941f2b::t_8ce98bc18ac5ca 1-45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "328b10491ca9e3db8b068c137860713874eb9fd7",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
