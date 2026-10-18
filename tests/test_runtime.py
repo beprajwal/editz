@@ -9,9 +9,9 @@ from editz.runtime import Mount, build_build_cmd, build_run_cmd, parse_mount
 def test_run_cmd_apple_container():
     cfg = SdkConfig()
     mounts = [Mount(Path("/clips"), "/in", readonly=True), Mount(Path("/out"), "/out")]
-    cmd = build_run_cmd(cfg, ["MediaSDKTest", "-help"], mounts)
+    cmd = build_run_cmd(cfg, ["MediaSDKTest", "-help"], mounts, name="editz-t1")
     assert cmd == [
-        "container", "run", "--rm", "--arch", "amd64",
+        "container", "run", "--rm", "--arch", "amd64", "--name", "editz-t1",
         "--cpus", "8", "--memory", "16g",
         "--mount", "type=bind,source=/clips,target=/in,readonly",
         "--mount", "type=bind,source=/out,target=/out",
@@ -22,9 +22,9 @@ def test_run_cmd_apple_container():
 
 def test_run_cmd_docker_uses_platform_flag():
     cfg = SdkConfig(runtime="docker", cpus=4, memory="8g", gl="egl")
-    cmd = build_run_cmd(cfg, ["true"])
+    cmd = build_run_cmd(cfg, ["true"], name="editz-t2")
     assert cmd == [
-        "docker", "run", "--rm", "--platform", "linux/amd64",
+        "docker", "run", "--rm", "--platform", "linux/amd64", "--name", "editz-t2",
         "--cpus", "4", "--memory", "8g",
         "-e", "EDITZ_GL=egl",
         "editz-sdk:3.1.5", "true",
@@ -120,3 +120,13 @@ def test_cleanup_cmds_per_runtime():
         ["container", "image", "prune"],
     ]
     assert build_cleanup_cmds(SdkConfig(runtime="docker")) == [["docker", "image", "prune", "--force"]]
+
+
+def test_run_cmd_always_named_and_unique():
+    from editz.runtime import container_name
+
+    a, b = build_run_cmd(SdkConfig(), ["true"]), build_run_cmd(SdkConfig(runtime="docker"), ["true"])
+    assert container_name(a).startswith("editz-") and container_name(b).startswith("editz-")
+    assert container_name(a) != container_name(build_run_cmd(SdkConfig(), ["true"]))
+    assert container_name(["container", "build", "--name", "x"]) is None
+    assert container_name(["container", "run", "--name"]) is None

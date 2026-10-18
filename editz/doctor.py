@@ -1,3 +1,4 @@
+import re
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -11,6 +12,7 @@ Runner = Callable[[list[str], int], tuple[int, str]]
 
 PROBE_TIMEOUT = 15
 CONTAINER_TIMEOUT = 600
+KNOWN_BAD_CONTAINER = "1.5.0"
 SHIMS = ("ins-probe", "ins-telemetry", "ins-stitch-frames")
 # One container run for all three (each run boots a VM): every shim prints {"name": ..., "version": ...}.
 SHIM_VERSION_SCRIPT = "; ".join(f"{s} --version" for s in SHIMS)
@@ -41,6 +43,15 @@ def run_checks(
     if path is None:
         return [Check(f"{cli} CLI", False, f"`{cli}` not on PATH")]
     checks = [Check(f"{cli} CLI", True, path)]
+
+    code, out = run([cli, "--version"], PROBE_TIMEOUT)
+    m = re.search(r"\d+\.\d+\.\d+", out)
+    version = m.group(0) if m else "unknown"
+    detail = version
+    if cli == "container" and version == KNOWN_BAD_CONTAINER:
+        # informational (ok): editz works around it by signalling containers by name
+        detail += " (known bug: `container run` does not forward SIGINT/SIGTERM, upstream #1941; worked around)"
+    checks.append(Check("runtime version", True, detail))
 
     code, _ = run(["/usr/bin/arch", "-x86_64", "/usr/bin/true"], PROBE_TIMEOUT)
     checks.append(Check("Rosetta", code == 0, "" if code == 0 else "softwareupdate --install-rosetta --agree-to-license"))

@@ -226,3 +226,63 @@ def test_run_capture_keeps_draining_while_child_shuts_down():
     code, out, err = box["value"]
     assert code == 124
     assert len(out) == len("ready\n") + 500_000  # not truncated at the 64 KB pipe buffer, and no stall into SIGKILL
+
+
+# ---- container runs are signalled through the runtime, by name (apple/container bug #1941) ----
+
+def test_runtime_signaller_only_for_named_runs():
+    assert proc.runtime_signaller(["echo", "x"]) is None
+    assert proc.runtime_signaller(["container", "run", "--rm", "img"]) is None  # unnamed
+    assert proc.runtime_signaller(["container", "build", "--name", "x"]) is None
+
+
+def test_runtime_signaller_argv(monkeypatch):
+    seen = []
+    monkeypatch.setattr(proc.subprocess, "run", lambda argv, **kw: seen.append(argv))
+    send = proc.runtime_signaller(["container", "run", "--rm", "--name", "editz-ab", "img"])
+    send("INT"), send("TERM"), send("KILL"), send("CLEANUP")
+    assert seen == [
+        ["container", "kill", "--signal", "INT", "editz-ab"],
+        ["container", "kill", "--signal", "TERM", "editz-ab"],
+        ["container", "kill", "--signal", "KILL", "editz-ab"],
+        ["container", "rm", "-f", "editz-ab"],
+    ]
+    seen.clear()
+    proc.runtime_signaller(["docker", "run", "--name", "n", "i"])("INT")
+    assert seen == [["docker", "kill", "--signal", "INT", "n"]]
+
+
+def test_runtime_signaller_swallows_errors(monkeypatch):
+    def boom(argv, **kw):
+        raise OSError("gone")
+
+    monkeypatch.setattr(proc.subprocess, "run", boom)
+    proc.runtime_signaller(["container", "run", "--name", "n", "i"])("KILL")  # must not raise
+
+
+def test_stop_uses_runtime_signals_in_order_then_cleans_up(monkeypatch):
+    t = subprocess.TimeoutExpired("x", 1)
+    fake = FakeProc([KeyboardInterrupt, t, t, t, 0])  # Ctrl-C, INT waits out, TERM waits out, KILL waits out, reaped
+    _patch(monkeypatch, fake)
+    sent = []
+    monkeypatch.setattr(proc.os, "killpg", lambda pid, sig: sent.append(("killpg", sig)))
+    fake.pid = 123
+    assert proc.run_passthrough(["x"], signaller=sent.append) == 130
+    assert sent == ["INT", "TERM", "KILL", ("killpg", signal.SIGKILL), "CLEANUP"]
+    assert _names(fake) == []  # the client itself was never signalled directly
+
+
+def test_stop_stops_at_int_when_the_container_exits(monkeypatch):
+    fake = FakeProc([KeyboardInterrupt, 0])
+    _patch(monkeypatch, fake)
+    sent = []
+    assert proc.run_passthrough(["x"], signaller=sent.append) == 130
+    assert sent == ["INT"]
+
+
+def test_capture_timeout_signals_through_runtime(monkeypatch):
+    sent = []
+    code, _, err = proc.run_capture(
+        [sys.executable, "-c", "import time; time.sleep(30)"], 1, signaller=lambda s: sent.append(s))
+    # the fake signaller does nothing, so the escalation runs to the end and kills the client's session
+    assert code == 124 and sent == ["INT", "TERM", "KILL", "CLEANUP"]

@@ -6,6 +6,13 @@ import threading
 from collections.abc import Callable
 from typing import IO
 
+from editz.runtime import container_name
+
+# Sends "INT" / "TERM" / "KILL" (or "CLEANUP") to the thing a command started. For container runs this goes
+# through the runtime by container name: apple/container 1.5.0 does not forward signals sent to the client process
+# (upstream bug #1941), so signalling the client alone would leave the container running.
+Signaller = Callable[[str], None]
+
 
 def _wait(proc: subprocess.Popen, timeout: float) -> bool:
     """True if the child exited within timeout. A Ctrl-C counts as 'stop waiting'."""
@@ -16,13 +23,44 @@ def _wait(proc: subprocess.Popen, timeout: float) -> bool:
         return False
 
 
-def _stop(proc: subprocess.Popen) -> int:
-    """After a Ctrl-C: forward SIGINT, then escalate SIGTERM, then SIGKILL. Returns 130."""
-    proc.send_signal(signal.SIGINT)
+def runtime_signaller(cmd: list[str]) -> Signaller | None:
+    """For a named `<runtime> run` command: signal the container through the runtime (`kill --signal`)."""
+    name = container_name(cmd)
+    if name is None:
+        return None
+    runtime = cmd[0]
+
+    def send(action: str) -> None:
+        argv = [runtime, "rm", "-f", name] if action == "CLEANUP" else [runtime, "kill", "--signal", action, name]
+        try:
+            subprocess.run(argv, capture_output=True, timeout=30)
+        except (OSError, subprocess.SubprocessError):
+            pass  # best effort: the container may already be gone
+
+    return send
+
+
+def _stop(proc: subprocess.Popen, signaller: Signaller | None = None) -> int:
+    """After a Ctrl-C: INT, then escalate TERM, then KILL. Returns 130.
+
+    With a signaller the signals go to the container via the runtime, and the client process is only killed
+    (with its whole session) if it still hasn't exited after the container was killed.
+    """
+    def send(sig: str, direct: Callable[[], None]) -> None:
+        if signaller:
+            signaller(sig)
+        else:
+            direct()
+
+    send("INT", lambda: proc.send_signal(signal.SIGINT))
     if not _wait(proc, 10):
-        proc.terminate()
+        send("TERM", lambda: proc.terminate())
         if not _wait(proc, 5):
-            proc.kill()
+            send("KILL", lambda: proc.kill())
+            if signaller:
+                if not _wait(proc, 5):
+                    _kill_group(proc)
+                signaller("CLEANUP")  # --rm may not have run: remove the container if it is still around
             while True:  # reap, even through further Ctrl-Cs
                 try:
                     proc.wait()
@@ -30,6 +68,13 @@ def _stop(proc: subprocess.Popen) -> int:
                 except KeyboardInterrupt:
                     continue
     return 130
+
+
+def _kill_group(proc: subprocess.Popen) -> None:
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except (ProcessLookupError, PermissionError):
+        proc.kill()
 
 
 def _spawn(cmd: list[str], **kwargs) -> subprocess.Popen | None:
@@ -40,7 +85,7 @@ def _spawn(cmd: list[str], **kwargs) -> subprocess.Popen | None:
         return None
 
 
-def run_passthrough(cmd: list[str]) -> int:
+def run_passthrough(cmd: list[str], signaller: Signaller | None = None) -> int:
     """Run cmd with inherited stdio.
 
     The child runs in its own session so the tty's SIGINT reaches only us; on Ctrl-C we
@@ -52,10 +97,11 @@ def run_passthrough(cmd: list[str]) -> int:
     proc = _spawn(cmd)
     if proc is None:
         return 127
+    signaller = signaller or runtime_signaller(cmd)
     try:
         return proc.wait()
     except KeyboardInterrupt:
-        return _stop(proc)
+        return _stop(proc, signaller)
 
 
 CaptureRunner = Callable[[list[str], int], tuple[int, str, str]]
@@ -73,7 +119,7 @@ def _pump(stream: IO[str], on_line: Callable[[str], None], errors: list[BaseExce
                 errors.append(e)
 
 
-def run_streaming(cmd: list[str], on_line: Callable[[str], None]) -> int:
+def run_streaming(cmd: list[str], on_line: Callable[[str], None], signaller: Signaller | None = None) -> int:
     """Like run_passthrough, but stdout is read line by line and handed to on_line (stderr is inherited)."""
     proc = _spawn(cmd, stdout=subprocess.PIPE, bufsize=1, **_TEXT)
     if proc is None:
@@ -81,55 +127,71 @@ def run_streaming(cmd: list[str], on_line: Callable[[str], None]) -> int:
     errors: list[BaseException] = []
     reader = threading.Thread(target=_pump, args=(proc.stdout, on_line, errors), daemon=True)
     reader.start()
+    signaller = signaller or runtime_signaller(cmd)
     try:
         code = proc.wait()
     except KeyboardInterrupt:
-        code = _stop(proc)
+        code = _stop(proc, signaller)
     reader.join(timeout=5)
     if errors:
         raise errors[0]  # after the child is reaped and the pipe drained
     return code
 
 
-def _stop_capture(proc: subprocess.Popen) -> tuple[str, str]:
+def _stop_capture(proc: subprocess.Popen, signaller: Signaller | None = None) -> tuple[str, str]:
     """Like _stop, but keeps draining the pipes with communicate() at every step: a child that writes while
     shutting down must not block on a full pipe, and nothing it wrote is lost (communicate() resumes where a
-    timed-out call stopped)."""
-    proc.send_signal(signal.SIGINT)
-    for step, wait in (("", 10), ("terminate", 5)):
-        if step:
-            getattr(proc, step)()
+    timed-out call stopped). With a signaller, signals go to the container via the runtime."""
+    def send(sig: str, direct: Callable[[], None]) -> None:
+        if signaller:
+            signaller(sig)
+        else:
+            direct()
+
+    send("INT", lambda: proc.send_signal(signal.SIGINT))
+    for sig, direct, wait in (("", None, 10), ("TERM", lambda: proc.terminate(), 5)):
+        if sig:
+            send(sig, direct)
         try:
             return proc.communicate(timeout=wait)
         except (subprocess.TimeoutExpired, KeyboardInterrupt):
             continue  # escalate (a further Ctrl-C skips to the next step)
-    try:  # SIGKILL the whole session: grandchildren holding the pipes open would otherwise stall communicate()
-        os.killpg(proc.pid, signal.SIGKILL)
-    except (ProcessLookupError, PermissionError):
-        proc.kill()
-    for _ in range(3):
+    if signaller:
+        signaller("KILL")
         try:
             return proc.communicate(timeout=5)
         except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            pass
+    _kill_group(proc)  # SIGKILL the whole session: grandchildren holding the pipes open would stall communicate()
+    for _ in range(3):
+        try:
+            result = proc.communicate(timeout=5)
+            break
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
             continue
-    return "", ""  # give up gracefully: the child is dead, its output is not worth hanging for
+    else:
+        result = ("", "")  # give up gracefully: the child is dead, its output is not worth hanging for
+    if signaller:
+        signaller("CLEANUP")
+    return result
 
 
-def run_capture(cmd: list[str], timeout: int) -> tuple[int, str, str]:
+def run_capture(cmd: list[str], timeout: int, signaller: Signaller | None = None) -> tuple[int, str, str]:
     """Run to completion, capturing stdout and stderr separately.
 
     Never raises for a missing binary or timeout (124). The child gets its own session; a timeout or
-    Ctrl-C stops it with SIGINT -> SIGTERM -> SIGKILL escalation (Ctrl-C returns 130), draining output throughout.
+    Ctrl-C stops it with INT -> TERM -> KILL escalation (Ctrl-C returns 130), draining output throughout.
     """
     proc = _spawn(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **_TEXT)
     if proc is None:
         return 127, "", f"`{cmd[0]}` not found on PATH — run `editz doctor`"
+    signaller = signaller or runtime_signaller(cmd)
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        out, err = _stop_capture(proc)
+        out, err = _stop_capture(proc, signaller)
         return 124, out, f"timed out after {timeout}s: {' '.join(cmd)}\n{err}"
     except KeyboardInterrupt:
-        out, err = _stop_capture(proc)
+        out, err = _stop_capture(proc, signaller)
         return 130, out, err
     return proc.returncode, out, err
