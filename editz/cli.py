@@ -9,6 +9,7 @@ from editz import __version__
 from editz import config as config_mod
 from editz.config import Config, SdkConfig, find_config_path, load_config, projects_root
 from editz.doctor import run_checks
+from editz.import_stitched import import_stitched
 from editz.probe import ProbeError, run_probe
 from editz.proc import run_passthrough
 from editz.project import AddReport, Project, ProjectError, add_sources, create_project, load_project, relink as relink_sources
@@ -282,3 +283,22 @@ def stitch_frames(
         failed = [k for k, v in r.get("features", {}).items() if v == "failed"]
         warn = f"  (features failed: {', '.join(failed)})" if failed else ""
         typer.echo(f"{r['key']}: {state} {r['frames']} frame(s) of {r['source']}{warn}")
+
+
+@app.command("import-stitched")
+def import_stitched_cmd(
+    project_name: ProjectArg,
+    videos: Annotated[list[Path], typer.Argument(help="Equirectangular MP4s exported from Insta360 Studio.")],
+    job: Annotated[Path | None, typer.Option("--job", help="Jobs these videos stand in for, in order.")] = None,
+    force: ForceOpt = False,
+) -> None:
+    """Fallback: import Studio-exported 360 MP4s into stitched/."""
+    _, project = _project(project_name)
+    jobs = _read_jobs(job) if job else None
+    try:
+        results = import_stitched(project, videos, jobs=jobs, force=force)
+    except (StitchError, ProjectError, ValueError) as e:
+        raise _fail(str(e)) from e
+    for r in results:
+        v = r["video"]
+        typer.echo(f"imported {r['path']} ({v['width']}x{v['height']}, {v['codec']})")
