@@ -1,0 +1,25 @@
+editz/agents/stills.py
+  s_e84bd860941f2b::t_e0be52fe3c05e4 1-78
+editz/agents/tools.py
+  s_e84bd860941f2b::t_edac5b7ac8ef9a 1-286
+tests/agentfix.py
+  s_e84bd860941f2b::t_7c087c27c85e43 1-236
+tests/test_agents_tools.py
+  s_e84bd860941f2b::t_9c7d26d949a1c2 1-73
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c81301636fe7e2ad4ea162b29e4e3f7452478e91",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
