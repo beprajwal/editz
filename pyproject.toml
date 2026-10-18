@@ -1,0 +1,22 @@
+[project]
+name = "editz"
+version = "0.1.0"
+description = "Agentic 360° footage to Instagram Reels pipeline"
+requires-python = ">=3.12"
+dependencies = [
+    "typer>=0.12",
+    "pydantic>=2.7",
+]
+
+[project.scripts]
+editz = "editz.cli:app"
+
+[dependency-groups]
+dev = ["pytest>=8"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
