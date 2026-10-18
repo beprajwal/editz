@@ -6,7 +6,10 @@ from dataclasses import dataclass
 from editz.config import SdkConfig
 from editz.runtime import build_run_cmd
 
-Runner = Callable[[list[str]], tuple[int, str]]
+Runner = Callable[[list[str], int], tuple[int, str]]
+
+PROBE_TIMEOUT = 15
+CONTAINER_TIMEOUT = 600
 
 
 @dataclass
@@ -16,9 +19,9 @@ class Check:
     detail: str = ""
 
 
-def default_runner(cmd: list[str]) -> tuple[int, str]:
+def default_runner(cmd: list[str], timeout: int) -> tuple[int, str]:
     try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=600)
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
     except (OSError, subprocess.TimeoutExpired) as e:
         return 1, str(e)
     return p.returncode, p.stdout + p.stderr
@@ -35,28 +38,29 @@ def run_checks(
         return [Check(f"{cli} CLI", False, f"`{cli}` not on PATH")]
     checks = [Check(f"{cli} CLI", True, path)]
 
-    code, _ = run(["pgrep", "-q", "oahd"])
+    code, _ = run(["/usr/bin/arch", "-x86_64", "/usr/bin/true"], PROBE_TIMEOUT)
     checks.append(Check("Rosetta", code == 0, "" if code == 0 else "softwareupdate --install-rosetta --agree-to-license"))
 
     if cli == "container":
-        code, _ = run(["container", "system", "status"])
+        code, _ = run(["container", "system", "status"], PROBE_TIMEOUT)
         checks.append(Check("container system", code == 0, "" if code == 0 else "container system start"))
 
-    code, _ = run([cli, "image", "inspect", cfg.image])
+    code, _ = run([cli, "image", "inspect", cfg.image], PROBE_TIMEOUT)
     checks.append(Check("SDK image", code == 0, cfg.image if code == 0 else "missing: run `editz build-image`"))
 
-    checks.append(Check("ffmpeg", which("ffmpeg") is not None, "" if which("ffmpeg") else "brew install ffmpeg"))
+    ffmpeg = which("ffmpeg")
+    checks.append(Check("ffmpeg", ffmpeg is not None, "" if ffmpeg else "brew install ffmpeg"))
 
     if not all(c.ok for c in checks):
         return checks
 
-    _, out = run(build_run_cmd(cfg, ["MediaSDKTest", "-help"]))
+    code, out = run(build_run_cmd(cfg, ["MediaSDKTest", "-help"]), CONTAINER_TIMEOUT)
     ok = "-inputs" in out
-    checks.append(Check("MediaSDK runs", ok, "" if ok else out[-400:]))
+    checks.append(Check("MediaSDK runs", ok, "" if ok else f"exit {code}: {out[-400:]}"))
 
     if cfg.gl == "xvfb":
-        _, out = run(build_run_cmd(cfg, ["glxinfo", "-B"]))
+        code, out = run(build_run_cmd(cfg, ["glxinfo", "-B"]), CONTAINER_TIMEOUT)
         ok = "llvmpipe" in out
-        checks.append(Check("software GL (xvfb)", ok, "" if ok else out[-400:]))
+        checks.append(Check("software GL (xvfb)", ok, "" if ok else f"exit {code}: {out[-400:]}"))
 
     return checks

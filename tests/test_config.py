@@ -3,7 +3,8 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from editz.config import Config, load_config
+import editz.config as config_mod
+from editz.config import Config, find_config_path, load_config
 
 
 def test_defaults_when_file_missing(tmp_path: Path):
@@ -31,3 +32,70 @@ def test_invalid_runtime_rejected(tmp_path: Path):
     p.write_text('[sdk]\nruntime = "podman"\n')
     with pytest.raises(ValidationError):
         load_config(p)
+
+
+@pytest.fixture
+def isolated(monkeypatch, tmp_path: Path):
+    monkeypatch.delenv("EDITZ_CONFIG", raising=False)
+    cwd = tmp_path / "cwd"
+    repo = tmp_path / "repo"
+    cwd.mkdir()
+    repo.mkdir()
+    monkeypatch.chdir(cwd)
+    monkeypatch.setattr(config_mod, "REPO_ROOT", repo)
+    return cwd, repo
+
+
+def test_find_config_none(isolated):
+    assert find_config_path() is None
+    assert load_config() == Config()
+
+
+def test_env_var_wins(isolated, monkeypatch, tmp_path: Path):
+    cwd, repo = isolated
+    (cwd / "config.toml").write_text('[sdk]\ncpus = 2\n')
+    env_cfg = tmp_path / "env.toml"
+    env_cfg.write_text('[sdk]\ncpus = 3\n')
+    monkeypatch.setenv("EDITZ_CONFIG", str(env_cfg))
+    assert find_config_path() == env_cfg
+    assert load_config().sdk.cpus == 3
+
+
+def test_cwd_beats_repo_root(isolated):
+    cwd, repo = isolated
+    (cwd / "config.toml").write_text('[sdk]\ncpus = 2\n')
+    (repo / "config.toml").write_text('[sdk]\ncpus = 5\n')
+    assert load_config().sdk.cpus == 2
+
+
+def test_repo_root_fallback(isolated):
+    cwd, repo = isolated
+    (repo / "config.toml").write_text('[sdk]\ncpus = 5\n')
+    assert load_config().sdk.cpus == 5
+
+
+def test_env_var_missing_file_raises(isolated, monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("EDITZ_CONFIG", str(tmp_path / "missing.toml"))
+    with pytest.raises(FileNotFoundError):
+        find_config_path()
+
+
+@pytest.mark.parametrize("body", [
+    '[sdk]\nbogus = 1\n',
+    '[nope]\nx = 1\n',
+    '[sdk]\ncpus = 0\n',
+    '[sdk]\nmemory = "lots"\n',
+    '[sdk]\nmemory = "16"\n',
+])
+def test_invalid_config_rejected(tmp_path: Path, body: str):
+    p = tmp_path / "config.toml"
+    p.write_text(body)
+    with pytest.raises(ValidationError):
+        load_config(p)
+
+
+def test_rosetta_default_false_and_settable(tmp_path: Path):
+    assert Config().sdk.rosetta is False
+    p = tmp_path / "config.toml"
+    p.write_text('[sdk]\nrosetta = true\n')
+    assert load_config(p).sdk.rosetta is True

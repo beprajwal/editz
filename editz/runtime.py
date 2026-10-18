@@ -11,6 +11,11 @@ class Mount:
     target: str
     readonly: bool = False
 
+    def __post_init__(self) -> None:
+        for value in (str(self.source), self.target):
+            if "," in value or "=" in value:
+                raise ValueError(f"mount paths must not contain ',' or '=': {value!r}")
+
     def arg(self) -> str:
         spec = f"type=bind,source={self.source},target={self.target}"
         return f"{spec},readonly" if self.readonly else spec
@@ -20,18 +25,29 @@ def parse_mount(spec: str) -> Mount:
     """Parse 'HOST:GUEST' or 'HOST:GUEST:ro'."""
     parts = spec.split(":")
     if len(parts) not in (2, 3) or not parts[0]:
-        raise ValueError(f"mount must be HOST:GUEST[:ro], got {spec!r}")
+        raise ValueError(
+            f"mount must be HOST:GUEST[:ro] (host paths containing ':' are not supported), got {spec!r}"
+        )
     if not parts[1].startswith("/"):
         raise ValueError(f"guest path must be absolute, got {parts[1]!r}")
     if len(parts) == 3 and parts[2] != "ro":
-        raise ValueError(f"only ':ro' is allowed as a mount option, got {parts[2]!r}")
-    return Mount(Path(parts[0]).expanduser().resolve(), parts[1], readonly=len(parts) == 3)
+        raise ValueError(
+            f"only ':ro' is allowed as a mount option (host paths containing ':' are not supported), got {parts[2]!r}"
+        )
+    source = Path(parts[0]).expanduser().resolve()
+    if not source.exists():
+        raise ValueError(f"host path does not exist: {source}")
+    return Mount(source, parts[1], readonly=len(parts) == 3)
 
 
 def _base(cfg: SdkConfig, verb: str) -> list[str]:
-    if cfg.runtime == "container":
-        return ["container", verb, "--arch", "amd64"] if verb == "build" else ["container", verb, "--rm", "--arch", "amd64"]
-    return ["docker", verb, "--platform", "linux/amd64"] if verb == "build" else ["docker", verb, "--rm", "--platform", "linux/amd64"]
+    cmd = [cfg.runtime, verb]
+    if verb == "run":
+        cmd.append("--rm")
+    cmd += ["--arch", "amd64"] if cfg.runtime == "container" else ["--platform", "linux/amd64"]
+    if verb == "run" and cfg.runtime == "container" and cfg.rosetta:
+        cmd.append("--rosetta")
+    return cmd
 
 
 def build_run_cmd(
@@ -40,6 +56,7 @@ def build_run_cmd(
     mounts: Sequence[Mount] = (),
     env: Mapping[str, str] | None = None,
 ) -> list[str]:
+    """Build a `run` argv. The config's `gl` always wins over any caller-supplied EDITZ_GL."""
     cmd = _base(cfg, "run") + ["--cpus", str(cfg.cpus), "--memory", cfg.memory]
     for m in mounts:
         cmd += ["--mount", m.arg()]

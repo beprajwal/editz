@@ -69,3 +69,36 @@ def test_parse_mount_readwrite_expands_home():
 def test_parse_mount_rejects_bad_specs(bad: str):
     with pytest.raises(ValueError):
         parse_mount(bad)
+
+
+def test_rosetta_flag_only_for_container_run():
+    cmd = build_run_cmd(SdkConfig(rosetta=True), ["true"])
+    assert cmd[:6] == ["container", "run", "--rm", "--arch", "amd64", "--rosetta"]
+    assert "--rosetta" not in build_run_cmd(SdkConfig(runtime="docker", rosetta=True), ["true"])
+    assert "--rosetta" not in build_build_cmd(SdkConfig(rosetta=True), Path("/ctx"))
+
+
+def test_config_gl_overrides_caller_editz_gl():
+    cmd = build_run_cmd(SdkConfig(gl="egl"), ["true"], env={"EDITZ_GL": "xvfb"})
+    assert cmd.count("EDITZ_GL=egl") == 1
+    assert "EDITZ_GL=xvfb" not in cmd
+
+
+def test_mount_rejects_comma_in_source():
+    with pytest.raises(ValueError):
+        Mount(Path("/a,b"), "/in")
+
+
+def test_mount_rejects_equals_in_target():
+    with pytest.raises(ValueError):
+        Mount(Path("/a"), "/in=x")
+
+
+def test_parse_mount_rejects_missing_host_path(tmp_path: Path):
+    with pytest.raises(ValueError, match="does not exist"):
+        parse_mount(f"{tmp_path / 'nope'}:/in")
+
+
+def test_parse_mount_rejects_colon_in_host_path(tmp_path: Path):
+    with pytest.raises(ValueError, match="':'"):
+        parse_mount(f"{tmp_path}:extra:/in:ro")
