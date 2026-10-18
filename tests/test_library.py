@@ -150,3 +150,21 @@ def test_unreadable_cube_is_reported_broken(tmp_path: Path):
     publish(tmp_path, Look(name="bad"), _table(), "null")
     (tmp_path / "bad.cube").write_bytes(b"\xff\xfe\x00")
     assert any("bad.json" in b for b in list_entries(tmp_path).broken)
+
+
+def test_list_and_load_recover_other_names(tmp_path: Path):
+    old = publish(tmp_path, Look(name="warm", created_at=NOW), _table(), "null")
+    os.link(tmp_path / "warm.cube", tmp_path / ".warm.cube.prev")
+    os.link(tmp_path / "warm.json", tmp_path / ".warm.json.prev")
+    (tmp_path / "warm.cube").unlink()
+    (tmp_path / "warm.cube").write_text("half-swapped")
+    assert [e.look.name for e in list_entries(tmp_path).entries] == ["warm"]  # listing itself rolled it back
+    assert load_entry(tmp_path, "warm") == old
+    assert not list(tmp_path.glob(".*.prev"))
+    # a publish of a different name also recovers
+    os.link(tmp_path / "warm.cube", tmp_path / ".warm.cube.prev")
+    os.link(tmp_path / "warm.json", tmp_path / ".warm.json.prev")
+    (tmp_path / "warm.cube").unlink()
+    (tmp_path / "warm.cube").write_text("half-swapped")
+    publish(tmp_path, Look(name="other"), _table(0.3), "null")
+    assert load_entry(tmp_path, "warm") == old

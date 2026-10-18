@@ -111,23 +111,31 @@ def build(specs: list[TextSpec], frame_rgb, rect: SafeRect, frame: tuple[int, in
         preset = spec.preset if spec.preset != "auto" else ("box" if choice.box else "outline")
         style = ass.style_for(preset, size, choice.text, choice.outline)
         laid = ass.layout(metrics, spec.text, size, style, rect, frame, spec.position, spec.align)
-        fits = laid.inside and not laid.overflow
+        missing = metrics.missing(spec.text)
+        inside = laid.inside
+        if missing:  # a fallback font will draw these: widths are estimates, so demand a 5% margin
+            tight = SafeRect(round(rect.x0 + 0.05 * rect.width), round(rect.y0 + 0.05 * rect.height),
+                             round(rect.x1 - 0.05 * rect.width), round(rect.y1 - 0.05 * rect.height))
+            inside = tight.contains(*laid.box)
+        fits = inside and not laid.overflow
         name = f"{spec.role}{i}"
         styles[name] = (file.ass_name, size, file.ass_bold, style)
         events.append(ass.Event(name, laid, 0.0, duration, spec.animation))
         fonts.append(path)
-        missing = metrics.missing(spec.text)
         report.append({
             "role": spec.role, "text": spec.text, "lines": laid.lines, "family": spec.family.family,
             "font_file": file.path, "ass_fontname": file.ass_name, "bold": file.ass_bold, "weight": file.weight,
-            "size": size, "requested_size": requested, "shrunk": size != requested, "min_size": floor, "style": preset, "box": list(laid.box), "inside_safe_zone": laid.inside,
+            "size": size, "requested_size": requested, "shrunk": size != requested, "min_size": floor, "style": preset, "box": list(laid.box), "inside_safe_zone": inside,
             "overflow": not fits,
             **({} if fits else {"fit_note": "does not fit the safe zone even at the role's minimum size; "
                                             "shorten the text"}),
             **({"substitutions": subs} if (subs := ass.substitutions(spec.text)) else {}),
             "contrast": choice.as_dict(),
             "contrast_ok": choice.contrast_ratio >= min_contrast,
-            **({"missing_glyphs": missing} if missing else {}),
+            **({"missing_glyphs": missing,
+                "fallback_font_note": "the font lacks these characters: libass will use a fallback font, so the "
+                                      "measured size is an estimate (checked with a 5% safe-zone margin)"}
+               if missing else {}),
         })
     return ass.document(frame, styles, events), report, fonts
 
