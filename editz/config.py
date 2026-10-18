@@ -216,6 +216,56 @@ class PlacementConfig(BaseModel):
     hysteresis: float = Field(0.15, ge=0)  # a caption only moves when the new spot is this much better
 
 
+Effort = Literal["low", "medium", "high", "xhigh", "max"]
+
+
+class AgentConfig(BaseModel):
+    """One subagent: its model and the hard limits of one call."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model: Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9.-]{0,63}$")]
+    effort: Effort = "medium"
+    max_turns: int = Field(8, ge=1, le=50)  # agent-loop turns per call (each tool round trip is one)
+    max_images: int = Field(40, ge=0, le=100)  # images per call: prompt images + images returned by tools
+    max_usd: float = Field(1.0, gt=0, le=50)  # per-call cap, passed to the SDK as max_budget_usd
+
+
+class AgentsConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    max_usd_per_run: float = Field(5.0, gt=0, le=500)  # hard stop for one `editz run` (all calls together)
+    timeout_s: int = Field(900, ge=30, le=7200)  # wall clock per call
+    redo_limit: int = Field(2, ge=0, le=5)  # QA send-backs per stage per run (spec: at most 2)
+    scout_keyframes: int = Field(4, ge=1, le=6)  # keyframes per candidate shown to Scout
+    director_candidates: int = Field(40, ge=1, le=100)  # Scout-ranked candidates the Director sees
+    director_images: int = Field(12, ge=0, le=40)  # of those, how many get one keyframe image
+    stills_per_clip: int = Field(3, ge=1, le=6)  # Colorist pass 1: proxy stills per clip
+    look_stills: int = Field(3, ge=1, le=6)  # Colorist pass 2: reframed stills per reel
+    qa_fps: float = Field(2.0, gt=0, le=10)  # draft sampling for QA (lowered to fit qa.max_images)
+    qa_width: int = Field(360, ge=90, le=1080, multiple_of=2)
+    max_overlap: float = Field(0.25, ge=0, le=1)  # share of a reel's source time another reel may reuse
+    max_snap_s: float = Field(0.35, ge=0, le=2)  # how far snapping may move a cut to land on a beat
+    hook_max_s: float = Field(2.5, gt=0, le=10)  # the hook must be over by then (spec eval)
+    length_tolerance_s: float = Field(5.0, ge=0, le=60)  # 30 s target -> 25-35 s (spec eval)
+    scout: AgentConfig = AgentConfig(model="claude-sonnet-5-5", effort="low", max_turns=3, max_images=48,
+                                     max_usd=0.5)
+    director: AgentConfig = AgentConfig(model="claude-opus-5-5", effort="high", max_turns=16, max_images=16,
+                                        max_usd=2.0)
+    colorist: AgentConfig = AgentConfig(model="claude-sonnet-5-5", max_turns=10, max_images=40, max_usd=0.75)
+    cameraman: AgentConfig = AgentConfig(model="claude-sonnet-5-5", max_turns=12, max_images=40, max_usd=0.75)
+    qa: AgentConfig = AgentConfig(model="claude-sonnet-5-5", max_turns=3, max_images=72, max_usd=0.5)
+
+
+class RunConfig(BaseModel):
+    """Defaults for `editz run` (each has a flag)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    length_s: float = Field(30.0, ge=5, le=600)
+    reels: int = Field(1, ge=1, le=20)
+
+
 class Config(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -230,6 +280,8 @@ class Config(BaseModel):
     reframe: ReframeConfig = ReframeConfig()
     compose: ComposeConfig = ComposeConfig()
     placement: PlacementConfig = PlacementConfig()
+    agents: AgentsConfig = AgentsConfig()
+    run: RunConfig = RunConfig()
     platforms: dict[PlatformName, PlatformConfig] = Field(default_factory=dict, validate_default=True)
 
     @field_validator("platforms", mode="before")
