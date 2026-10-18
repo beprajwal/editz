@@ -1,0 +1,225 @@
+"""ASS (Advanced SubStation Alpha) text for libass: styles, layout, events.
+
+Shared by `editz text-preview` (Plan 2c) and `editz compose` (Plan 2d), so a preview is rendered by exactly the
+same ASS + libass path as the final video.
+
+Sizes are in pixels of the output frame (PlayResX/Y = frame size). The spec's minimums (hook >= 72 px,
+captions >= 48 px at 1080x1920) are ASS font sizes, scaled with the frame height. libass sizes fonts the way
+VSFilter does: a font size of S makes the font's Windows ascent + descent (OS/2 usWinAscent + usWinDescent)
+S pixels tall, so one em is S * unitsPerEm / (winAscent + winDescent) pixels and a line is about S tall.
+Text width is measured from the font's advance widths (no kerning: slightly wide, which is the safe side).
+editz breaks lines itself (WrapStyle 2 = no libass wrapping) so the layout here is the layout rendered.
+"""
+from dataclasses import dataclass
+from functools import lru_cache
+from pathlib import Path
+from typing import Literal
+
+from fontTools.ttLib import TTFont
+
+from editz.platforms import SafeRect
+
+Role = Literal["hook", "caption", "cta"]
+Preset = Literal["outline", "shadow", "box"]
+Align = Literal["left", "center", "right"]
+Animation = Literal["none", "pop", "slide", "fade", "typewriter"]
+Position = Literal["top", "middle", "bottom"] | tuple[float, float]
+
+REFERENCE_HEIGHT = 1920
+MIN_SIZE: dict[str, int] = {"hook": 72, "caption": 48, "cta": 48}
+DEFAULT_SIZE: dict[str, int] = {"hook": 96, "caption": 56, "cta": 64}
+BOX_ALPHA = 0x40  # ASS alpha: 0x00 opaque .. 0xFF invisible; 0x40 = 75% opaque (contrast.BOX_OPACITY)
+ANIMATION_MS = 240
+
+
+def min_size(role: str, frame_height: int) -> int:
+    return round(MIN_SIZE[role] * frame_height / REFERENCE_HEIGHT)
+
+
+def default_size(role: str, frame_height: int) -> int:
+    return round(DEFAULT_SIZE[role] * frame_height / REFERENCE_HEIGHT)
+
+
+@dataclass(frozen=True)
+class Metrics:
+    upem: int
+    win_height: int  # usWinAscent + usWinDescent
+    advances: dict[int, int]  # codepoint -> advance width (font units)
+    fallback: int  # advance used for characters the font lacks
+
+    def em_px(self, size: float) -> float:
+        return size * self.upem / self.win_height
+
+    def width(self, text: str, size: float) -> float:
+        units = sum(self.advances.get(ord(c), self.fallback) for c in text)
+        return units * self.em_px(size) / self.upem
+
+    def missing(self, text: str) -> list[str]:
+        return sorted({c for c in text if ord(c) not in self.advances and not c.isspace()})
+
+
+@lru_cache(maxsize=64)
+def load_metrics(path: Path) -> Metrics:
+    font = TTFont(str(path), lazy=True)
+    upem = font["head"].unitsPerEm
+    os2 = font["OS/2"]
+    win = os2.usWinAscent + os2.usWinDescent
+    if win <= 0:
+        win = font["hhea"].ascent - font["hhea"].descent
+    hmtx = font["hmtx"]
+    advances = {cp: hmtx[name][0] for cp, name in font.getBestCmap().items()}
+    fallback = hmtx[".notdef"][0] if ".notdef" in hmtx.metrics else upem // 2
+    return Metrics(upem, win, advances, fallback)
+
+
+def wrap(metrics: Metrics, text: str, size: float, max_width: float) -> list[str]:
+    """Greedy word wrap; explicit newlines are kept. A word wider than max_width gets a line of its own."""
+    lines: list[str] = []
+    for para in text.splitlines() or [""]:
+        line = ""
+        for word in para.split():
+            trial = f"{line} {word}" if line else word
+            if line and metrics.width(trial, size) > max_width:
+                lines.append(line)
+                line = word
+            else:
+                line = trial
+        lines.append(line)
+    return lines
+
+
+@dataclass(frozen=True)
+class TextStyle:
+    """How a text item is drawn (colours are '#RRGGBB')."""
+
+    preset: Preset
+    text_colour: str
+    outline_colour: str
+    outline: float  # px: outline thickness, or the box padding for the box preset
+    shadow: float  # px
+
+
+def style_for(preset: Preset, size: float, text_colour: str, outline_colour: str) -> TextStyle:
+    if preset == "outline":
+        return TextStyle(preset, text_colour, outline_colour, max(2.0, round(size * 0.07, 1)), 0.0)
+    if preset == "shadow":
+        return TextStyle(preset, text_colour, outline_colour, max(1.0, round(size * 0.025, 1)),
+                    max(2.0, round(size * 0.06, 1)))
+    return TextStyle(preset, text_colour, outline_colour, max(8.0, round(size * 0.22, 1)), 0.0)
+
+
+@dataclass(frozen=True)
+class Laid:
+    lines: list[str]
+    an: int  # ASS \an alignment (numpad layout)
+    x: float
+    y: float
+    box: tuple[float, float, float, float]  # visible extent incl. outline/box/shadow: x0, y0, x1, y1
+    inside: bool  # whether the box fits inside the safe rect
+    overflow: bool  # a line is wider than the allowed width
+
+
+def layout(metrics: Metrics, text: str, size: float, style: TextStyle, rect: SafeRect, frame: tuple[int, int],
+           position: Position = "middle", align: Align = "center", max_width: float = 1.0) -> Laid:
+    """Wrap and place a text block inside the safe rect (see the module docstring for the size model)."""
+    width, height = frame
+    pad = style.outline + style.shadow
+    allowed = (rect.width - 2 * pad) * max_width
+    lines = wrap(metrics, text, size, allowed)
+    block_w = max((metrics.width(line, size) for line in lines), default=0.0)
+    block_h = size * len(lines)
+    half_w, half_h = block_w / 2 + pad, block_h / 2 + pad
+    if isinstance(position, tuple):
+        cx = min(max(position[0] * width, rect.x0 + half_w), rect.x1 - half_w)
+        cy = min(max(position[1] * height, rect.y0 + half_h), rect.y1 - half_h)
+    else:
+        cy = {"top": rect.y0 + half_h, "middle": (rect.y0 + rect.y1) / 2, "bottom": rect.y1 - half_h}[position]
+        cx = (rect.x0 + rect.x1) / 2
+    if align == "left":
+        cx = rect.x0 + half_w if not isinstance(position, tuple) else cx
+    elif align == "right":
+        cx = rect.x1 - half_w if not isinstance(position, tuple) else cx
+    box = (cx - half_w, cy - half_h, cx + half_w, cy + half_h)
+    col = {"left": 0, "center": 1, "right": 2}[align]
+    an = 4 + col  # middle row: \an4/5/6, anchored at the block's vertical centre
+    x = {"left": box[0] + pad, "center": cx, "right": box[2] - pad}[align]
+    return Laid(lines, an, round(x, 1), round(cy, 1), tuple(round(v, 1) for v in box),
+                rect.contains(*box), any(metrics.width(line, size) > allowed + 0.5 for line in lines))
+
+
+def ass_colour(hex_rgb: str, alpha: int = 0) -> str:
+    """'#RRGGBB' -> '&HAABBGGRR' (ASS stores blue first; alpha 0 = opaque)."""
+    h = hex_rgb.lstrip("#")
+    if len(h) != 6:
+        raise ValueError(f"colour must be #RRGGBB, got {hex_rgb!r}")
+    r, g, b = h[0:2], h[2:4], h[4:6]
+    return f"&H{alpha:02X}{b}{g}{r}".upper()
+
+
+def escape(text: str) -> str:
+    """Make user text literal for ASS: braces would start override blocks and '\\' would start tags."""
+    return text.replace("\\", "⧵").replace("{", "(").replace("}", ")")
+
+
+def ass_time(seconds: float) -> str:
+    cs = max(0, round(seconds * 100))
+    h, rem = divmod(cs, 360000)
+    m, rem = divmod(rem, 6000)
+    s, cs = divmod(rem, 100)
+    return f"{h}:{m:02d}:{s:02d}.{cs:02d}"
+
+
+@dataclass(frozen=True)
+class Event:
+    style: str  # style name
+    laid: Laid
+    start: float
+    end: float
+    animation: Animation = "none"
+
+
+def _entry_tags(ev: Event) -> tuple[str, list[str]]:
+    """Override tags for the entry animation, and the (possibly per-character) text."""
+    x, y = ev.laid.x, ev.laid.y
+    text = r"\N".join(escape(line) for line in ev.laid.lines)
+    ms = ANIMATION_MS
+    if ev.animation == "slide":
+        return rf"\move({x:g},{y + 60:g},{x:g},{y:g},0,{ms})\fad({ms // 2},0)", [text]
+    tags = rf"\pos({x:g},{y:g})"
+    if ev.animation == "fade":
+        return tags + rf"\fad({ms},0)", [text]
+    if ev.animation == "pop":
+        return tags + rf"\fscx70\fscy70\t(0,{ms * 2 // 3},\fscx108\fscy108)\t({ms * 2 // 3},{ms},\fscx100\fscy100)", [text]
+    if ev.animation == "typewriter":
+        chars = [c for line in ev.laid.lines for c in line] or [""]
+        per_cs = max(1, round(ms * 2 / 10 / len(chars)))  # whole text revealed in ~2x the entry time
+        parts = []
+        for i, line in enumerate(ev.laid.lines):
+            if i:
+                parts.append(r"\N")
+            parts += [rf"{{\ko{per_cs}}}{escape(c)}" for c in line]
+        return tags + r"\2a&HFF&", ["".join(parts)]
+    return tags, [text]
+
+
+def document(frame: tuple[int, int], styles: dict[str, tuple[str, float, bool, TextStyle]], events: list[Event]) -> str:
+    """A complete .ass file. styles: name -> (Fontname, size, bold, TextStyle)."""
+    w, h = frame
+    out = ["[Script Info]", "; written by editz", "ScriptType: v4.00+", f"PlayResX: {w}", f"PlayResY: {h}",
+           "WrapStyle: 2", "ScaledBorderAndShadow: yes", "YCbCr Matrix: None", "", "[V4+ Styles]",
+           "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "
+           "Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, "
+           "MarginL, MarginR, MarginV, Encoding"]
+    for name, (fontname, size, bold, st) in styles.items():
+        boxed = st.preset == "box"
+        back = ass_colour(st.outline_colour, 0x80)
+        outline_c = ass_colour(st.outline_colour, BOX_ALPHA if boxed else 0)
+        out.append(f"Style: {name},{fontname},{size:g},{ass_colour(st.text_colour)},{ass_colour(st.text_colour)},"
+                   f"{outline_c},{back},{-1 if bold else 0},0,0,0,100,100,0,0,{3 if boxed else 1},"
+                   f"{st.outline:g},{st.shadow:g},5,0,0,0,1")
+    out += ["", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
+    for ev in events:
+        tags, (text,) = _entry_tags(ev)
+        out.append(f"Dialogue: 0,{ass_time(ev.start)},{ass_time(ev.end)},{ev.style},,0,0,0,,"
+                   f"{{\\an{ev.laid.an}{tags}}}{text}")
+    return "\n".join(out) + "\n"

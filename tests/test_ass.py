@@ -1,0 +1,119 @@
+"""ASS output: structure checks (not pixels), plus layout maths on a font with known metrics."""
+from pathlib import Path
+
+import pytest
+from fontfix import make_font
+
+from editz.ass import (
+    Event, Laid, ass_colour, ass_time, default_size, document, escape, layout, load_metrics, min_size, style_for,
+    wrap,
+)
+from editz.config import SafeZone
+from editz.platforms import safe_rect
+
+FRAME = (1080, 1920)
+RECT = safe_rect(SafeZone(top=0.14, bottom=0.22, left=0.06, right=0.15), *FRAME)  # x 65..918, y 269..1498
+
+
+@pytest.fixture
+def metrics(tmp_path: Path):
+    # every glyph 600 units wide, upem 1000, win ascent+descent 1200 -> at size 120 an em is 100 px
+    return load_metrics(make_font(tmp_path / "t.ttf"))
+
+
+def test_sizes_scale_with_frame_height():
+    assert (min_size("hook", 1920), min_size("caption", 1920), default_size("hook", 1920)) == (72, 48, 96)
+    assert (min_size("hook", 960), default_size("caption", 960)) == (36, 28)
+
+
+def test_metrics_follow_vsfilter_sizing(metrics):
+    assert metrics.em_px(120) == 100
+    assert metrics.width("AB", 120) == 120  # 2 x 600 units at 0.1 px/unit
+    assert metrics.missing("ABé Z") == ["é"]
+
+
+def test_wrap(metrics):
+    assert wrap(metrics, "AAAA BBBB CC", 120, 500) == ["AAAA", "BBBB CC"]  # 60 px a char: 9 chars = 540
+    assert wrap(metrics, "AAAA BBBB CC", 120, 540) == ["AAAA BBBB", "CC"]
+    assert wrap(metrics, "AA BB CC", 120, 1000) == ["AA BB CC"]
+    assert wrap(metrics, "one\ntwo", 120, 1000) == ["one", "two"]
+    assert wrap(metrics, "AAAAAAAAAAAA", 120, 300) == ["AAAAAAAAAAAA"]  # an over-long word keeps its own line
+
+
+def test_layout_positions_inside_safe_rect(metrics):
+    style = style_for("outline", 96, "#FFFFFF", "#101010")
+    assert style.outline == 6.7
+    top = layout(metrics, "HELLO", 96, style, RECT, FRAME, "top")
+    assert top.an == 5 and top.inside and not top.overflow
+    assert top.box[1] == pytest.approx(RECT.y0)  # touches the safe top edge
+    assert top.x == pytest.approx((RECT.x0 + RECT.x1) / 2)
+    bottom = layout(metrics, "HELLO", 96, style, RECT, FRAME, "bottom")
+    assert bottom.box[3] == pytest.approx(RECT.y1)
+    middle = layout(metrics, "HELLO", 96, style, RECT, FRAME, "middle")
+    assert middle.y == pytest.approx((RECT.y0 + RECT.y1) / 2)
+
+
+def test_layout_clamps_free_positions_and_aligns(metrics):
+    style = style_for("box", 56, "#FFFFFF", "#101010")
+    laid = layout(metrics, "HI", 56, style, RECT, FRAME, (0.99, 0.01))
+    assert laid.inside and laid.box[2] == pytest.approx(RECT.x1) and laid.box[1] == pytest.approx(RECT.y0)
+    left = layout(metrics, "HI", 56, style, RECT, FRAME, "top", align="left")
+    assert left.an == 4 and left.box[0] == pytest.approx(RECT.x0) and left.x == pytest.approx(RECT.x0 + style.outline)
+    right = layout(metrics, "HI", 56, style, RECT, FRAME, "top", align="right")
+    assert right.an == 6 and right.box[2] == pytest.approx(RECT.x1)
+
+
+def test_layout_reports_overflow(metrics):
+    style = style_for("outline", 200, "#FFFFFF", "#101010")
+    laid = layout(metrics, "WWWWWWWWWWWWWWW", 200, style, RECT, FRAME, "middle")
+    assert laid.overflow and not laid.inside
+
+
+def test_colours_times_escaping():
+    assert ass_colour("#FF8000") == "&H000080FF"
+    assert ass_colour("#101010", 0x40) == "&H40101010"
+    with pytest.raises(ValueError):
+        ass_colour("red")
+    assert ass_time(0) == "0:00:00.00" and ass_time(83.456) == "0:01:23.46" and ass_time(3600) == "1:00:00.00"
+    assert escape(r"{\b1}50% off\N") == "(⧵b1)50% off⧵N"
+
+
+def _laid(lines=("HELLO", "WORLD")) -> Laid:
+    return Laid(list(lines), 5, 540.0, 960.0, (100.0, 900.0, 980.0, 1020.0), True, False)
+
+
+def test_document_structure():
+    style = style_for("outline", 96, "#FFFFFF", "#101010")
+    box = style_for("box", 56, "#101010", "#FFFFFF")
+    doc = document(FRAME, {"hook": ("Anton", 96, False, style), "caption": ("Inter", 56, True, box)},
+                   [Event("hook", _laid(), 0, 2.5), Event("caption", _laid(["x"]), 2.5, 5)])
+    lines = doc.splitlines()
+    assert lines[0] == "[Script Info]"
+    for key in ("ScriptType: v4.00+", "PlayResX: 1080", "PlayResY: 1920", "WrapStyle: 2",
+                "ScaledBorderAndShadow: yes"):
+        assert key in lines
+    fmt = next(line for line in lines if line.startswith("Format: Name,")).removeprefix("Format: ").split(", ")
+    styles = [line.removeprefix("Style: ").split(",") for line in lines if line.startswith("Style: ")]
+    assert len(fmt) == 23 and all(len(s) == 23 for s in styles)
+    hook = dict(zip(fmt, styles[0]))
+    assert (hook["Name"], hook["Fontname"], hook["Fontsize"], hook["Bold"], hook["BorderStyle"]) == (
+        "hook", "Anton", "96", "0", "1")
+    assert (hook["PrimaryColour"], hook["OutlineColour"], hook["Outline"]) == ("&H00FFFFFF", "&H00101010", "6.7")
+    cap = dict(zip(fmt, styles[1]))
+    assert (cap["Bold"], cap["BorderStyle"], cap["OutlineColour"]) == ("-1", "3", "&H40FFFFFF")
+    events = [line for line in lines if line.startswith("Dialogue: ")]
+    assert events[0] == r"Dialogue: 0,0:00:00.00,0:00:02.50,hook,,0,0,0,,{\an5\pos(540,960)}HELLO\NWORLD"
+    efmt = next(line for line in lines if line.startswith("Format: Layer")).removeprefix("Format: ").split(", ")
+    assert len(efmt) == 10 and all(len(e.removeprefix("Dialogue: ").split(",", 9)) == 10 for e in events)
+
+
+@pytest.mark.parametrize(("animation", "expect"), [
+    ("fade", r"{\an5\pos(540,960)\fad(240,0)}HI"),
+    ("pop", r"{\an5\pos(540,960)\fscx70\fscy70\t(0,160,\fscx108\fscy108)\t(160,240,\fscx100\fscy100)}HI"),
+    ("slide", r"{\an5\move(540,1020,540,960,0,240)\fad(120,0)}HI"),
+    ("typewriter", r"{\an5\pos(540,960)\2a&HFF&}{\ko24}H{\ko24}I"),
+])
+def test_entry_animations(animation, expect):
+    style = style_for("outline", 96, "#FFFFFF", "#101010")
+    doc = document(FRAME, {"hook": ("Anton", 96, False, style)}, [Event("hook", _laid(["HI"]), 0, 2, animation)])
+    assert doc.splitlines()[-1].endswith(",," + expect)
