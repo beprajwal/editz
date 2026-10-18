@@ -1,6 +1,9 @@
 import signal
 import subprocess
 import sys
+import threading
+from collections.abc import Callable
+from typing import IO
 
 
 def _wait(proc: subprocess.Popen, timeout: float) -> bool:
@@ -12,24 +15,8 @@ def _wait(proc: subprocess.Popen, timeout: float) -> bool:
         return False
 
 
-def run_passthrough(cmd: list[str]) -> int:
-    """Run cmd with inherited stdio.
-
-    The child runs in its own session so the tty's SIGINT reaches only us; on Ctrl-C we
-    forward SIGINT, then escalate SIGTERM, then SIGKILL (a further Ctrl-C skips to the next
-    step). Returns 130 after an interrupt, 127 if the binary is missing.
-    """
-    # Own session: only our forwarded SIGINT reaches the child. Consequence: terminal
-    # SIGHUP / Ctrl-Z don't reach it, and interactive `-it` use would need a non-session mode.
-    try:
-        proc = subprocess.Popen(cmd, start_new_session=True)
-    except FileNotFoundError:
-        print(f"`{cmd[0]}` not found on PATH — run `editz doctor`", file=sys.stderr)
-        return 127
-    try:
-        return proc.wait()
-    except KeyboardInterrupt:
-        pass
+def _stop(proc: subprocess.Popen) -> int:
+    """After a Ctrl-C: forward SIGINT, then escalate SIGTERM, then SIGKILL. Returns 130."""
     proc.send_signal(signal.SIGINT)
     if not _wait(proc, 10):
         proc.terminate()
@@ -42,3 +29,60 @@ def run_passthrough(cmd: list[str]) -> int:
                 except KeyboardInterrupt:
                     continue
     return 130
+
+
+def _spawn(cmd: list[str], **kwargs) -> subprocess.Popen | None:
+    try:
+        return subprocess.Popen(cmd, start_new_session=True, **kwargs)
+    except FileNotFoundError:
+        print(f"`{cmd[0]}` not found on PATH — run `editz doctor`", file=sys.stderr)
+        return None
+
+
+def run_passthrough(cmd: list[str]) -> int:
+    """Run cmd with inherited stdio.
+
+    The child runs in its own session so the tty's SIGINT reaches only us; on Ctrl-C we
+    forward SIGINT, then escalate SIGTERM, then SIGKILL (a further Ctrl-C skips to the next
+    step). Returns 130 after an interrupt, 127 if the binary is missing.
+    """
+    # Own session: only our forwarded SIGINT reaches the child. Consequence: terminal
+    # SIGHUP / Ctrl-Z don't reach it, and interactive `-it` use would need a non-session mode.
+    proc = _spawn(cmd)
+    if proc is None:
+        return 127
+    try:
+        return proc.wait()
+    except KeyboardInterrupt:
+        return _stop(proc)
+
+
+def _pump(stream: IO[str], on_line: Callable[[str], None]) -> None:
+    for line in stream:
+        on_line(line.rstrip("\n"))
+
+
+def run_streaming(cmd: list[str], on_line: Callable[[str], None]) -> int:
+    """Like run_passthrough, but stdout is read line by line and handed to on_line (stderr is inherited)."""
+    proc = _spawn(cmd, stdout=subprocess.PIPE, text=True, bufsize=1)
+    if proc is None:
+        return 127
+    reader = threading.Thread(target=_pump, args=(proc.stdout, on_line), daemon=True)
+    reader.start()
+    try:
+        code = proc.wait()
+    except KeyboardInterrupt:
+        code = _stop(proc)
+    reader.join(timeout=5)
+    return code
+
+
+def run_capture(cmd: list[str], timeout: int) -> tuple[int, str, str]:
+    """Run to completion, capturing stdout and stderr separately. Never raises for a missing binary or timeout."""
+    try:
+        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError:
+        return 127, "", f"`{cmd[0]}` not found on PATH — run `editz doctor`"
+    except subprocess.TimeoutExpired:
+        return 124, "", f"timed out after {timeout}s: {' '.join(cmd)}"
+    return p.returncode, p.stdout, p.stderr

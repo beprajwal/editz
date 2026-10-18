@@ -82,3 +82,46 @@ def test_missing_binary_returns_127(monkeypatch, capsys):
     assert proc.run_passthrough(["container", "run"]) == 127
     err = capsys.readouterr().err
     assert "`container` not found on PATH" in err and "editz doctor" in err
+
+
+def test_run_streaming_hands_over_lines_in_order():
+    lines: list[str] = []
+    code = proc.run_streaming(
+        [sys.executable, "-c", "import sys; print('a'); print('{\"progress\": 5}'); sys.exit(3)"], lines.append
+    )
+    assert code == 3
+    assert lines == ["a", '{"progress": 5}']
+
+
+def test_run_streaming_ctrl_c_forwards_sigint(monkeypatch):
+    import io
+
+    fake = FakeProc([KeyboardInterrupt, 0])
+    fake.stdout = io.StringIO("x\n")
+    seen = _patch(monkeypatch, fake)
+    got: list[str] = []
+    assert proc.run_streaming(["x"], got.append) == 130
+    assert seen["kwargs"]["start_new_session"] is True
+    assert _names(fake) == [signal.SIGINT]
+    assert got == ["x"]
+
+
+def test_run_streaming_missing_binary(monkeypatch):
+    def popen(cmd, **kwargs):
+        raise FileNotFoundError(cmd[0])
+
+    monkeypatch.setattr(proc.subprocess, "Popen", popen)
+    assert proc.run_streaming(["nope"], print) == 127
+
+
+def test_run_capture_separates_streams():
+    code, out, err = proc.run_capture(
+        [sys.executable, "-c", "import sys; print('out'); print('err', file=sys.stderr)"], 30
+    )
+    assert (code, out, err) == (0, "out\n", "err\n")
+
+
+def test_run_capture_missing_binary_and_timeout():
+    assert proc.run_capture(["/nonexistent/bin"], 5)[0] == 127
+    code, _, err = proc.run_capture([sys.executable, "-c", "import time; time.sleep(5)"], 1)
+    assert code == 124 and "timed out" in err
