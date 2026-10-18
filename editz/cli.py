@@ -908,3 +908,5 @@ def text_preview_cmd(
 
 
 from editz import cli_reel  # noqa: E402,F401  (registers schema, reframe, compose, export)
+
+from editz import cli_agents  # noqa: E402,F401  (registers run and agents)
