@@ -99,3 +99,27 @@ def test_rosetta_default_false_and_settable(tmp_path: Path):
     p = tmp_path / "config.toml"
     p.write_text('[sdk]\nrosetta = true\n')
     assert load_config(p).sdk.rosetta is True
+
+
+def test_projects_root_default_under_repo(isolated):
+    cwd, repo = isolated
+    assert config_mod.projects_root(Config()) == repo / "projects"
+
+
+def test_projects_root_from_config(isolated, tmp_path: Path):
+    cwd, repo = isolated
+    (repo / "config.toml").write_text(f'[paths]\nprojects_dir = "{tmp_path / "elsewhere"}"\n')
+    assert config_mod.projects_root(load_config()) == tmp_path / "elsewhere"
+
+
+def test_projects_root_relative_is_under_repo(isolated):
+    cwd, repo = isolated
+    (repo / "config.toml").write_text('[paths]\nprojects_dir = "work/projects"\n')
+    assert config_mod.projects_root(load_config()) == repo / "work" / "projects"
+
+
+def test_paths_rejects_unknown_key(tmp_path: Path):
+    p = tmp_path / "config.toml"
+    p.write_text('[paths]\nprojectsdir = "x"\n')
+    with pytest.raises(ValidationError):
+        load_config(p)
