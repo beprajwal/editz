@@ -20,7 +20,7 @@ from editz.fsutil import read_json, write_json
 from editz.import_stitched import import_stitched
 from editz.probe import ProbeFile, SourceProbe
 from editz.proc import run_capture
-from editz.project import ProjectError, Source, create_project, source_dir
+from editz.project import ProjectError, Source, add_sources, create_project, source_dir
 from editz.stitch import (
     SHIM_VERSION, StitchError, StitchJob, cached_result, frame_files, frame_range, resolve_job, run_stitch_jobs,
 )
@@ -332,7 +332,7 @@ def test_source_dir_rejects_symlink_escape(tmp_path):
     outside = tmp_path / "outside"
     outside.mkdir()
     (tmp_path / "telemetry" / "evil").symlink_to(outside)
-    with pytest.raises(ProjectError, match="outside"):
+    with pytest.raises(ProjectError, match="symlink"):
         source_dir(tmp_path, "telemetry", "evil")
     assert source_dir(tmp_path, "telemetry", "fine") == (tmp_path / "telemetry").resolve() / "fine"
 
@@ -352,6 +352,53 @@ def test_photo_and_video_with_same_unknown_stem_are_both_kept(tmp_path):
     assert {(s.kind, s.id) for s in project.manifest.sources} == {("video", "clip"), ("photo", "clip_photo")}
 
 
-def test_two_names_sanitising_to_the_same_id_are_rejected(tmp_path):
-    with pytest.raises(ProjectError, match="rename one"):
-        _make_project(tmp_path, ["a b.insv", "a_b.insv"])
+def test_two_names_sanitising_to_the_same_id_both_survive(tmp_path):
+    project = _make_project(tmp_path, ["a b.insv", "a_b.insv"])
+    assert sorted(s.id for s in project.manifest.sources) == ["a_b", "a_b_2"]
+    assert len({s.key for s in project.manifest.sources}) == 2
+
+
+def test_leaf_symlink_alias_cannot_delete_another_source(tmp_path):
+    project = _make_project(tmp_path, ["a.insv", "b.insv"])
+    other = project.telemetry_dir / "b"
+    other.mkdir(parents=True)
+    sentinel = other / "gyro.parquet"
+    sentinel.write_bytes(b"belongs to b")
+    (project.telemetry_dir / "a").symlink_to(other)
+    with pytest.raises(ProjectError, match="symlink"):
+        extract_one(project, project.source("a"), SdkConfig(), capture=lambda *_: (1, "", ""))
+    assert sentinel.read_bytes() == b"belongs to b"
+
+
+def test_orphan_lrv_matches_original_key_not_sanitised_id(tmp_path):
+    project = _make_project(tmp_path, ["a.b.insv"])
+    stray = tmp_path / "card" / "a b.lrv"
+    stray.write_bytes(b"proxy of another recording")
+    report = add_sources(project, [stray])
+    assert project.manifest.sources[0].lrv is None
+    assert report.lrv_attached == [] and "no matching .insv" in report.warnings[0]
+    same = tmp_path / "card" / "a.b.lrv"
+    same.write_bytes(b"its own proxy")
+    assert add_sources(project, [same]).lrv_attached == ["a_b"]
+
+
+def test_add_distinct_recording_with_colliding_id_gets_new_id(tmp_path):
+    project = _make_project(tmp_path, ["a.b.insv"])
+    (tmp_path / "card" / "a b.insv").write_bytes(b"x")
+    report = add_sources(project, [tmp_path / "card" / "a b.insv"])
+    assert report.added == ["a_b_2"]
+    assert add_sources(project, [tmp_path / "card" / "a b.insv"]).unchanged == ["a_b_2"]
+
+
+def test_old_manifest_without_keys_still_matches(tmp_path):
+    project = _make_project(tmp_path, ["VID_20261012_101500_00_007.insv"])
+    data = json.loads(project.manifest_path.read_text())
+    for s in data["sources"]:
+        del s["key"]
+    project.manifest_path.write_text(json.dumps(data))
+    from editz.project import load_project
+
+    reloaded = load_project(tmp_path / "projects", "trip")
+    lrv = tmp_path / "card" / "LRV_20261012_101500_01_007.lrv"
+    lrv.write_bytes(b"x")
+    assert add_sources(reloaded, [lrv]).lrv_attached == ["VID_20261012_101500_007"]

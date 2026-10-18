@@ -6,6 +6,7 @@ Insta360 file naming (assumed; see the plan's "Assumptions"):
   IMG_<YYYYMMDD>_<HHMMSS>_<LL>_<NNN>.insp   photo
 Files sharing (date, time, NNN) are one recording. Extensions are matched case-insensitively.
 """
+import os
 import re
 import shutil
 from collections.abc import Callable, Sequence
@@ -57,9 +58,11 @@ def source_dir(root: Path, kind: str, source_id: str) -> Path:
     """
     validate_source_id(source_id)
     base = (root / kind).resolve()
-    path = (base / source_id).resolve()
-    if path.parent != base:
-        raise ProjectError(f"{path} is outside {base}; refusing to use source id {source_id!r}")
+    path = base / source_id  # the leaf is never resolved: a symlink there could alias another source's folder
+    if os.path.islink(path):
+        raise ProjectError(f"{path} is a symlink; refusing to use it (it could point at another source's data)")
+    if path.exists() and (not path.is_dir() or path.resolve() != path):
+        raise ProjectError(f"{path} is not a plain folder inside {base}; refusing to use source id {source_id!r}")
     return path
 
 
@@ -96,6 +99,7 @@ def collect_files(srcs: Sequence[Path]) -> list[Path]:
 @dataclass
 class SourceGroup:
     id: str
+    key: str  # original recording identity (not sanitised): what `add` and LRV attachment match on
     kind: Literal["video", "photo"]
     files: list[Path]
     lrv: Path | None = None
@@ -115,6 +119,32 @@ def _safe_stem(stem: str) -> str:
     """File stem -> safe id: other characters become '_', and the id never starts with a non-alphanumeric."""
     s = re.sub(r"[^A-Za-z0-9_-]", "_", stem)[:120]
     return s if s and s[0].isalnum() else f"src_{s}"[:128]
+
+
+def _rec_key(kind: str, rec: tuple[str, ...]) -> str:
+    """Identity of a recording as the camera/filename gave it: date_time_seq, or the exact original stem."""
+    return f"{kind}:stem:{rec[1]}" if rec[0] == "stem" else f"{kind}:{rec[0]}_{rec[1]}_{rec[2]}"
+
+
+_LEGACY_ID_RE = re.compile(r"^(?:VID|IMG)_(\d{8})_(\d{6})_(\d{3})$")
+
+
+def source_key(source: "Source") -> str:
+    """The recording key of a source; manifests written before keys existed derive it from the id."""
+    if source.key:
+        return source.key
+    m = _LEGACY_ID_RE.match(source.id)
+    return f"{source.kind}:{m[1]}_{m[2]}_{m[3]}" if m else f"{source.kind}:stem:{source.id}"
+
+
+def _unique_id(base: str, taken: set[str]) -> str:
+    """base, or base_2, base_3... when distinct recordings sanitise to the same id."""
+    if base not in taken:
+        return base
+    n = 2
+    while f"{base}_{n}" in taken:
+        n += 1
+    return f"{base}_{n}"[:128]
 
 
 def _group_id(kind: str, rec: tuple[str, ...]) -> str:
@@ -152,13 +182,14 @@ def _group(files: Sequence[Path]) -> tuple[list[SourceGroup], list[tuple[str, Pa
         if len(lrv_list) > 1:
             warnings.append(f"several LRVs for {_group_id(kind, rec)}; using {lrv_list[0].name}")
         groups.append(SourceGroup(
-            id=_group_id(kind, rec), kind=kind, files=[f for _, f in members], lrv=lrv_list[0] if lrv_list else None,
+            id=_group_id(kind, rec), key=_rec_key(kind, rec), kind=kind, files=[f for _, f in members], lrv=lrv_list[0] if lrv_list else None,
         ))
-    orphans = [(_group_id(kind, rec), f) for (kind, rec), fl in lrvs.items() for f in fl]
-    groups.sort(key=lambda g: g.id)
-    for a, b in zip(groups, groups[1:]):
-        if a.id == b.id:
-            raise ProjectError(f"{a.files[0]} and {b.files[0]} would both become source {a.id!r}; rename one")
+    orphans = [(_rec_key(kind, rec), f) for (kind, rec), fl in lrvs.items() for f in fl]
+    groups.sort(key=lambda g: (g.id, g.key))
+    taken: set[str] = set()
+    for g in groups:  # distinct recordings that sanitise alike (a.b / a b) both survive, as a_b and a_b_2
+        g.id = _unique_id(g.id, taken)
+        taken.add(g.id)
     return groups, orphans, warnings
 
 
@@ -176,6 +207,7 @@ class Source(BaseModel):
     kind: Literal["video", "photo"]
     files: list[str]  # names inside sources/, stitch inputs in order (lens 00 first)
     lrv: str | None = None  # name inside sources/
+    key: str | None = None  # original recording identity; None in manifests from before keys existed
     added_at: datetime
     sizes: dict[str, int] = {}  # file name -> bytes when linked; lets `relink` refuse a different file
 
@@ -279,18 +311,21 @@ def _link(project: Project, target: Path, sizes: dict[str, int] | None = None) -
 
 
 def _apply(project: Project, groups: Sequence[SourceGroup], now: datetime, report: AddReport) -> None:
-    by_id = {s.id: s for s in project.manifest.sources}
+    by_key = {source_key(s): s for s in project.manifest.sources}
+    taken = {s.id for s in project.manifest.sources}
     for g in groups:
-        existing = by_id.get(g.id)
+        existing = by_key.get(g.key)
         if existing is None:
             sizes: dict[str, int] = {}
+            new_id = _unique_id(g.id, taken)
+            taken.add(new_id)
             src = Source(
-                id=g.id, kind=g.kind, files=[_link(project, f, sizes) for f in g.files],
+                id=new_id, key=g.key, kind=g.kind, files=[_link(project, f, sizes) for f in g.files],
                 lrv=_link(project, g.lrv, sizes) if g.lrv else None, added_at=now, sizes=sizes,
             )
             project.manifest.sources.append(src)
-            by_id[g.id] = src
-            report.added.append(g.id)
+            by_key[g.key] = src
+            report.added.append(new_id)
             continue
         try:
             current = [project.host_path(n) for n in existing.files]
@@ -300,18 +335,18 @@ def _apply(project: Project, groups: Sequence[SourceGroup], now: datetime, repor
         if current != g.files:
             if set(current) < set(g.files):  # strict subset: the recording gained streams
                 existing.files = [_link(project, f, existing.sizes) for f in g.files]
-                report.extended.append(g.id)
+                report.extended.append(existing.id)
                 if g.lrv and existing.lrv is None:
                     existing.lrv = _link(project, g.lrv, existing.sizes)
-                    report.lrv_attached.append(g.id)
+                    report.lrv_attached.append(existing.id)
                 continue
             report.warnings.append(f"{g.id} is already in the project with different files; skipped")
             continue
         if g.lrv and existing.lrv is None:
             existing.lrv = _link(project, g.lrv, existing.sizes)
-            report.lrv_attached.append(g.id)
+            report.lrv_attached.append(existing.id)
         else:
-            report.unchanged.append(g.id)
+            report.unchanged.append(existing.id)
 
 
 def create_project(
@@ -343,16 +378,16 @@ def add_sources(
     groups, orphans, warnings = _group(collect_files(srcs))
     report = AddReport(warnings=warnings)
     project.sources_dir.mkdir(exist_ok=True)
-    by_id = {s.id: s for s in project.manifest.sources}
-    for sid, lrv in orphans:  # an LRV alone can complete a recording that is already in the project
-        existing = by_id.get(sid)
+    by_key = {source_key(s): s for s in project.manifest.sources}
+    for rec_key, lrv in orphans:  # an LRV alone can complete a recording that is already in the project
+        existing = by_key.get(rec_key)  # matched on the original recording key, never the sanitised id
         if existing is None:
             report.warnings.append(f"skipping {lrv.name}: no matching .insv")
         elif existing.lrv is None:
             existing.lrv = _link(project, lrv, existing.sizes)
-            report.lrv_attached.append(sid)
+            report.lrv_attached.append(existing.id)
         else:
-            report.unchanged.append(sid)
+            report.unchanged.append(existing.id)
     _apply(project, groups, now(), report)
     project.save()
     return report
