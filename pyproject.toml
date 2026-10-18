@@ -14,6 +14,12 @@ dependencies = [
 [project.scripts]
 editz = "editz.cli:app"
 
+[project.optional-dependencies]
+vision = [
+    "lap>=0.5.12",
+    "ultralytics==8.4.182",
+]
+
 [dependency-groups]
 dev = ["pytest>=8"]
 
@@ -26,4 +32,5 @@ testpaths = ["tests"]
 markers = [
     "container: runs the real SDK image (set EDITZ_CONTAINER_TESTS=1; needs `editz build-image`)",
     "needs_video: needs a real X5 .insv clip in EDITZ_SAMPLE_INSV",
+    "vision: real YOLO + ByteTrack (set EDITZ_VISION_TESTS=1; needs `uv sync --extra vision`)",
 ]

@@ -26,7 +26,9 @@ from editz.runtime import build_build_cmd, build_builder_start_cmd, build_cleanu
 from editz.status import stage
 from editz.stitch import StitchError, StitchJob, parse_jobs, run_stitch_jobs
 from editz.telemetry import TelemetryError, run_telemetry
+from editz.track import TrackError, proxy_input, run_track, stitched_input
 from editz.views import View, parse_size, wrap_yaw
+from editz.vision import VisionMissing
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
@@ -480,3 +482,33 @@ def beats(track: Annotated[str, typer.Argument(help="Catalogue id, path under mu
     except (BeatsError, MusicError) as e:
         raise _fail(str(e)) from e
     typer.echo(info.model_dump_json(indent=2))
+
+
+@app.command()
+def track(
+    project_name: ProjectArg,
+    source_id: Annotated[str | None, typer.Argument(help="Source id: track on its proxy (scouting hints).")] = None,
+    stitched: Annotated[str | None, typer.Option(help="stitched/<key>: track on final stitched frames.")] = None,
+    from_s: Annotated[float | None, typer.Option("--from", min=0, help="Start, source seconds.")] = None,
+    to_s: Annotated[float | None, typer.Option("--to", min=0, help="End, source seconds.")] = None,
+) -> None:
+    """Track subjects (YOLO + ByteTrack) on flat views of a proxy or a stitched range -> tracks/<id>/*.json.
+
+    Proxy angles are camera-frame scouting hints; camera paths must come from --stitched (FlowState) frames.
+    """
+    cfg, project = _project(project_name)
+    if (source_id is None) == (stitched is None):
+        raise _fail("give either a source id (proxy) or --stitched <key>, not both")
+    try:
+        inp = proxy_input(project, source_id) if stitched is None else stitched_input(project, stitched)
+        result, path = run_track(project, inp, cfg, from_s, to_s)
+    except (TrackError, ProxyError, ProjectError, FFmpegError, VisionMissing) as e:
+        raise _fail(str(e)) from e
+    typer.echo(str(path))
+    main = next((t for t in result.tracks if t.id == result.primary), None)
+    if main is None:
+        typer.echo(f"no subject followed for 3+ samples in {result.from_s:g}-{result.to_s:g} s ({result.space})")
+    else:
+        yaws = [s.yaw for s in main.samples]
+        typer.echo(f"primary #{main.id} {main.label}: {len(main.samples)} samples, yaw {min(yaws):g}..{max(yaws):g} "
+                   f"({result.space})")
