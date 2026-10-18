@@ -2,35 +2,114 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Give every project the analysis stages the agents work from: `editz proxy` (1920×960 equirect proxies), `editz preview-view` (a flat still at any yaw/pitch/fov), `editz candidates` (the top 40 scored 2–8 s windows across all sources, with 4–6 keyframes each), the music library (`editz music scan|fetch|add`, `editz beats`) and `editz track` (YOLO + ByteTrack subject yaw/pitch over time).
+**Goal:** Give every project the analysis stages the agents work from:
+- `editz proxy`: 1920×960 equirect proxies.
+- `editz preview-view`: a flat still at any yaw/pitch/fov.
+- `editz candidates`: the top 40 scored 2–8 s windows across all sources, with 4–6 keyframes each.
+- The music library: `editz music scan|fetch|add` and `editz beats`.
+- `editz track`: subject yaw/pitch over time, from YOLO + ByteTrack, on a proxy or on final stitched frames.
 
-**Architecture:** Everything here runs on the Mac and builds on Plan 2a's project folder, manifest, status files, telemetry parquet and shims. ffmpeg does all pixel work (`v360` for every projection, `scdet` + `signalstats` for frame statistics); a pure-numpy scoring module turns telemetry and frame statistics into per-second scores and windows; librosa analyses audio; ultralytics YOLO + ByteTrack (an optional `vision` extra) tracks subjects on four flat views of the proxy. Every subprocess and network call goes through an injected runner, and synthetic footage made with ffmpeg (`tests/media.py`) stands in for X5 clips, so the whole suite runs without real footage, a container or the network.
+**Architecture:** Everything here runs on the Mac and builds on Plan 2a: the project folder, manifest, `source_dir()` paths, status files, telemetry parquet, probe, stitch cache and shims.
+- ffmpeg does all pixel work: `v360` for every projection, `scdet` and `signalstats` for frame statistics.
+- A pure-numpy scoring module turns telemetry and frame statistics into per-second scores and windows.
+- librosa analyses audio.
+- ultralytics YOLO + ByteTrack (an optional `vision` extra) tracks subjects on four flat views.
+- Outputs that later stages read (proxies, candidates) are published as immutable generations behind one atomically written manifest, and they carry provenance fingerprints, so a re-run reuses only what is still valid.
+- Every subprocess and network call goes through an injected runner. Synthetic footage made with ffmpeg (`tests/media.py`) stands in for X5 clips, so the whole suite runs without real footage, a container or the network.
 
-**Tech Stack:** Python 3.12, typer, pydantic v2, numpy 2.x, pyarrow, librosa 1.0.0 (numba 0.68 / llvmlite 0.50), ffmpeg 9.0.1 (Homebrew), ultralytics 8.4.182 + torch 2.14.1 + lap 0.5.13 (optional `vision` extra, CPU), Jamendo API v3.0, pytest.
+**Tech Stack:** Python 3.12, typer, pydantic v2, numpy 2.x, pyarrow, librosa 1.0.0 (numba 0.68 / llvmlite 0.50), ffmpeg 9.0.1 (Homebrew, VideoToolbox), ultralytics 8.4.182 + torch 2.14.1 + lap 0.5.13 (optional `vision` extra, CPU), Jamendo API v3.0, pytest.
 
 ---
 
-**Facts this plan relies on (checked on this Mac on 2026-10-18):**
-- **ffmpeg `v360` conventions** (ffmpeg 9.0.1): in `v360=e:flat`, yaw 0 is the centre column of the equirect, **+yaw looks right** (towards larger x) and **+pitch looks up**. A 4 px dot drawn at a known yaw/pitch lands within 0.5° of where the rectilinear maths in Task 3 predicts, including across the ±180° seam. `h_fov`/`v_fov` are independent, so `views.py` derives `v_fov` from the output aspect.
-- **Dual fisheye.** `v360=e:dfisheye:h_fov=193:v_fov=193` followed by `v360=dfisheye:e:ih_fov=193:iv_fov=193` reproduces the horizon band of a test pattern (mean absolute luma difference 1.2/255). ffmpeg's `dfisheye` output fills the corners outside the circles (`alpha_mask` doesn't blank them), so the synthetic "LRV" masks them black with `geq`, as a real fisheye sensor would.
-- **Frame statistics.** `scdet=t=0,signalstats,metadata=print:file=-` prints per frame `lavfi.scd.score` (0–100; 32 at a hard cut in the fixture, 0 on a static shot) and `lavfi.signalstats.YAVG/YLOW/YHIGH/SATAVG/UAVG/VAVG`, after a `frame:N pts:P pts_time:T` line. `-loglevel error` doesn't hide it.
-- **`drawbox` can't move over time** (`t` in its expressions is the thickness); a moving fixture box uses `overlay=x='…t…'`.
-- **librosa 1.0.0** is the current release and installs on Python 3.12. On a 120 BPM click track `beat_track` puts beats 0.49–0.51 s apart, but its tempo estimate is 117.45 (tempogram bins), and beat times are quantised to the 512-sample hop (23 ms), so single intervals give 117.5 or 123. A median over 8-beat spans gives 120.2.
-- **ultralytics 8.4.182** (torch 2.14.1, CPU on arm64) defaults to `yolo26n.pt` (5.3 MB, fetched from GitHub into whatever path `YOLO()` is given). `ultralytics.trackers.byte_tracker.BYTETracker(args).update(results)` accepts any object with `xywh`, `conf`, `cls` arrays and boolean indexing and returns `(N, 8)` rows `[x1, y1, x2, y2, track_id, score, cls, idx]` (`idx` = row of the input), or shape `(0,)` when empty. Importing the trackers needs `lap`. ultralytics writes `~/Library/Application Support/Ultralytics/settings.json` on first import unless `YOLO_CONFIG_DIR` is set before the import. ultralytics is AGPL-3.0.
-- **Jamendo** `GET https://api.jamendo.com/v3.0/tracks/` takes `client_id`, `format`, `limit` (≤ 200), `order` (e.g. `popularity_total`), `fuzzytags` (OR match), `tags` (AND), `speed` (`verylow|low|medium|high|veryhigh`), `include` (`musicinfo`, `licenses`, …), `audiodlformat` (`mp31|mp32|ogg|flac`), `vocalinstrumental`, `durationbetween`, `ccsa/ccnd/ccnc`. Results carry `id`, `name`, `duration`, `artist_name`, `audiodownload` (empty when `audiodownload_allowed` is false), `license_ccurl`, `musicinfo.tags.{genres,vartags}`; the envelope is `{"headers": {"status", "error_message", …}, "results": […]}` (developer.jamendo.com). There is no BPM filter.
-- **Sun elevation.** The almanac formulas in Task 6 match `astral` 3.2 (`elevation(..., with_refraction=False)`) to 0.01° at four places and times; astral is only used to get the reference numbers, not as a dependency.
-- **Plan 2a facts used here:** `ins-stitch-frames` writes only image sequences (no video output) with unknown file names; `ShimJob.frame_ranges` takes any list of `[start, end)` ranges; telemetry is stored per source as `telemetry/<id>/{gyro,gps,exposure,timelapse}.parquet` + `summary.json` with raw SDK timestamps and no GPS speed column; X5 gyro timestamps step by 1000 (µs at 1 kHz).
+## Coordinate contract (decided; binding for Plans 2d and 3)
 
-**How this plan was checked:** on a copy of the repo with Plan 2a applied exactly as its plan specifies (its 165 tests passing), every task below was replayed in order: each "verify it fails" step failed as shown, each "verify it passes" step passed, and the counts are the real ones (279 passed, 5 skipped at the end). The opt-in real YOLO + ByteTrack test (Task 16) passed with the `vision` extra installed, and Task 18's end-to-end CLI run on synthetic footage printed what it shows. Nothing was run against a real X5 clip or LRV, since there is none on this machine.
+> **Angles measured on a proxy are scouting hints only.** Proxies (LRV, `.insv` or SDK TEMPLATE) are unstabilised camera-frame views. Final frames are stitched by MediaSDK with FlowState (horizon levelling, smoothed heading; Plan 2a's default), so proxy yaw/pitch do **not** carry over to them: roll and pitch differ by the camera's tilt, and yaw by shake.
+> - **Scouting** (Scout, candidate keyframes, Director intent, rough Cameraman hints) may use proxy-space angles: `editz track <project> <source-id>` writes `"space": "proxy"`.
+> - **Authoritative camera paths** are computed by the Cameraman on low-res samples of the **final stitched range**: `editz track <project> --stitched <key>` reads a Plan 2a `stitched/<key>/` entry (SDK frames, or an imported Studio clip) and writes `"space": "stitched"` plus the stabilisation that produced those pixels (`{"by": "mediasdk", "stitch_type", "flowstate", "direction_lock"}`, or the import's provenance). Times are always source seconds.
+> - **Plan 2d's reframe must only consume `space: "stitched"` angles.** Plan 3's Cameraman stitches a low-res FlowState preview of the chosen range first (Plan 2a `stitch-frames` with small `output_width`), tracks on it, and writes camera.json from that.
+> - Still to do once a real clip exists: an acceptance test on a tilted, rotating real clip that checks a subject tracked on the stitched range stays framed after reframing. It is in Task 20's checklist.
+
+---
+
+**Facts this plan relies on.** Checked on this Mac on 2026-10-18. "Real X5 file" means `~/Movies/editz/samples/downloaded/VID_20250416_143628_00_005.insv` (never copied into a repo).
+
+**Real X5 file, main `.insv`** (it is NOT an LRV):
+- One file holds **two HEVC 3840×3840 @ 25 fps video streams (611 frames each), one per lens, plus AAC**, 24.44 s long. Each stream is one fisheye circle filling its square: stream 0 faces the bike's dash and stream 1 faces the rider. There is no LRV for this file.
+- `ffmpeg [0:v:0][0:v:1]hstack,v360=input=dfisheye:output=e:ih_fov=193:iv_fov=193` produces a coherent equirect: the sun, the road and the grass continue across both seams. Mirroring stream 1 first (`hflip`) makes it clearly worse, so ffmpeg's `dfisheye` already expects the back lens as the X5 stores it. This is a **visual sanity check, not a FOV calibration**: 193° and the yaw offset stay assumptions.
+- Host ffmpeg makes the 1920×960 proxy straight from this file in **11 s with `-hwaccel videotoolbox`** (30 s in software) for 24.44 s of footage.
+- **SDK TEMPLATE through 2a's `ins-stitch-frames`:**
+  - A job with many single-frame ranges (`[[0,1],[3,4],…]`) works, and outputs 1920×960 JPGs **named by unpadded frame index** (`0.jpg`, `3.jpg`, `6.jpg`; 2a's `frame_files()` natural-sorts them).
+  - It costs **~1 s per source frame decoded, whatever the stride**: 50 kept frames out of 150 took 146 s, and 3 out of 7 took 5.6 s. A no-LRV SDK proxy is therefore ~25× slower than real time.
+- **Telemetry (2a's `ins-telemetry`):**
+  - Camera `Insta360 X5`, firmware `v0.8.50_build1`, no GPS.
+  - Gyro: 24,816 samples at 1 kHz, timestamps 1823976 … 26547507. Exposure: 618 samples at 25 Hz from 1833394. `first_timestamp` = 2033409.
+  - So **gyro, exposure and `first_timestamp` share one microsecond clock**, with 0.209 s of gyro pre-roll before video t = 0, **despite metaData.h's "return ms"** for `GetFirstTimeStamp` and common.h's "in milliseconds" for exposure.
+  - Gyro magnitudes on a motorbike ride: p50 0.55, p99 1.91, max 2.43 (rad/s scale). Per-second RMS from `load_telemetry`: 0.36–1.21; variance 0.15.
+  - The `.insp` photo from the spike (fw `v1.1.22_build1`) is consistent with this: `first_timestamp` 6098934 lies inside its µs gyro span.
+
+**InsMetaDataSDK 2.0.2 headers** (read from the `editz-sdk:3.1.5` image):
+- `ExposureDataItem.timestamp` is "in milliseconds".
+- `GpsDataItem.timestampMs` has the comment "in seconds" (contradictory).
+- `GyroDataItem.timestamp` has no unit.
+- `RawTimelapseItem.timestamp` is "in milliseconds".
+- `GetFirstTimeStamp()` is "used for GyroData", "\return ms".
+- Where these disagree with the real file, the real file wins for the X5 (Task 2).
+
+**ffmpeg `v360` conventions** (ffmpeg 9.0.1):
+- In `v360=e:flat`, yaw 0 is the equirect's centre column, **+yaw looks right** and **+pitch looks up**.
+- A 4 px dot drawn at a known yaw/pitch lands within 0.5° of where Task 4's maths predicts, including across the ±180° seam.
+- `h_fov` and `v_fov` are independent, so `views.py` derives `v_fov` from the aspect.
+- `v360=e:dfisheye` followed by `v360=dfisheye:e` at the same FOV reproduces the horizon band (mean abs luma difference 1.2/255).
+- `dfisheye` output fills the corners outside the circles, and `alpha_mask` doesn't help, so synthetic fisheyes are masked with `geq`.
+- `scdet=t=0,signalstats,metadata=print:file=-` prints per-frame `lavfi.scd.score` (0–100; 32 at a hard cut) and `lavfi.signalstats.*`, even at `-loglevel error`.
+- In `drawbox`, `t` is the thickness, not time (moving boxes use `overlay`).
+- The image2 demuxer with `-framerate` gives exact frame times, while the concat demuxer quantises image durations to 1/25 s (0.08/0.12 jitter at 10 fps). Stitched frames are therefore fed through numbered symlinks.
+
+**Libraries and services:**
+- **librosa 1.0.0** installs on Python 3.12. On a 120 BPM click, `beat_track` gives beats 0.49–0.51 s apart but a tempo of 117.45, and beat times are quantised to the 23 ms hop. A median over 8-beat spans gives 120.2.
+- **ultralytics 8.4.182:**
+  - Defaults to `yolo26n.pt` (5.3 MB, fetched into the path given to `YOLO()`).
+  - `BYTETracker(args).update(results)` takes any object with `xywh`, `conf` and `cls` arrays and boolean indexing. It returns `[x1, y1, x2, y2, id, score, cls, idx]` rows, or shape `(0,)` when empty.
+  - It needs `lap`.
+  - It writes `~/Library/Application Support/Ultralytics/` unless `YOLO_CONFIG_DIR` is set before the import.
+  - It is AGPL-3.0.
+- **Jamendo** `GET https://api.jamendo.com/v3.0/tracks/` (developer.jamendo.com):
+  - Request: `client_id`, `format`, `limit` (≤ 200), `order`, `fuzzytags`/`tags`, `speed` (`verylow…veryhigh`), `include=musicinfo`, `audiodlformat=mp32`. There is no BPM filter.
+  - Each result: `id`, `name`, `artist_name`, `audiodownload` (empty if not allowed), `audiodownload_allowed`, `license_ccurl`, `musicinfo.tags`. The envelope is `{"headers": {"status", "error_message"}, "results"}`.
+- **Sun elevation:** Task 8's almanac formulas match `astral` 3.2 to 0.01° at four places and times (astral is not a dependency).
+
+**Plan 2a, as merged on `main` @ 3dd1b8b:**
+- `project.source_dir(root, kind, id)`: every per-source path. Ids match `^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`. The base is resolved but the leaf is not (a symlinked leaf is refused), so paths under it start with the resolved base (`/private/tmp/...` on macOS).
+- `require_probe()` needs `probe.inputs == sorted(source.files)`.
+- Stitch jobs take explicit `frame_ranges`, and `build_shim_job()` accepts several ranges.
+- Stitched `result.json` carries `kind: "frames" | "video"`, `files`, `frame_ranges` and `frame_map` (`[{"file", "frame"}]`, `mapping: by-name`), and `cached_result()` checks that the artifacts exist.
+- `telemetry.py` writes per-source parquet plus `summary.json` (with `inputs` and `warnings`). Task 2 replaces its `PARQUET_METADATA = {"unit": "raw-sdk"}`.
+- Containers are only ever started through 2a's runners: `build_run_cmd` (always `--name editz-<id>`) and `run_streaming` (runtime-level signal escalation, because apple/container 1.5.0 doesn't forward client signals, upstream #1941). No code here calls `container`/`docker` directly.
+
+**How this plan was checked:**
+- On a copy of `main` @ 3dd1b8b, i.e. Plan 2a as merged (257 passed, 10 skipped), every task was replayed in order. Each "verify it fails" step failed as shown, each "verify it passes" step passed, and the counts are the real ones (406 passed, 12 skipped at the end).
+- The reviewer's adversarial tests are ported into the plan's tests (B1–B6, B3b–B3d).
+- The opt-in real-YOLO test and the opt-in real-sample test (`EDITZ_SAMPLE_INSV`, the X5 file) passed, and Task 20's CLI walk-through printed what it shows.
+- If `main` moves before execution, re-check the `replace:` anchors in Tasks 1, 2, 7, 12, 16, 18 and 19: they quote its current text.
 
 **Assumptions (flagged; change them here if wrong):**
-1. **LRV layout.** No X5 LRV was available. The default `[proxy] lrv_layout = "auto"` decides from ffprobe: two equal video streams → `two_streams` (one fisheye each, stacked side by side); one 2:1 stream with black corners → `dfisheye` (two circles side by side, the most likely X5 layout); one 2:1 stream without black corners → `equirect` (already stitched); one 1:2 stream → `dfisheye_tb` (circles stacked). Anything else asks for the config key. Per-lens FOV is assumed to be **193°** (`fisheye_fov`), the left circle is assumed to be the front lens (`lrv_yaw = 0`), and `lrv_v360_extra` passes extra `v360` options (`in_trans=1`, `ih_flip=1`, …) for rotated or mirrored circles. Check with `editz preview-view` at yaw ±90 (the seams) on the first real LRV.
-2. **Telemetry time base.** For each stream, the unit (µs, ms or s) is the one that makes the stream's span closest to the clip's duration; t = 0 is `summary.json`'s `first_timestamp` when it falls inside the stream, else the first sample. GPS timestamps that read as Unix epoch time (ms or s) also give UTC. Gyro is assumed rad/s; a 99th-percentile angular speed above 35 (2000 °/s in rad/s, the sensor's limit) means deg/s and is converted.
-3. **Proxy time = source time.** The LRV covers the same time span as the `.insv`; SDK proxies keep every n-th frame at `fps / n`.
-4. **Proxy orientation is the camera's.** Neither LRV proxies nor SDK proxies (TEMPLATE, FlowState off) are stabilised, so yaw/pitch measured on a proxy is in the camera frame. Plan 2a stitches final frames with FlowState on by default. See spec gap 1.
-5. **Golden hour** is a sun elevation of −4° to +6° when GPS gives a position and UTC time. Without that, it is warm light (mean V−U ≥ 0.03) at moderate exposure (mean luma 15–65%) over the window. The telemetry exposure stream (shutter speed) is not used.
+1. **LRV layout (unverified: no LRV exists here).** `[proxy] layout = "auto"` samples frames at 10/30/50/70/90% of the clip. Black or blank frames abstain, and the rest must agree. Otherwise the error asks for `[proxy] layout`.
+   - Two equal streams → `two_streams`. This is how the real X5 *main* file stores its lenses; an LRV may or may not do the same.
+   - 2:1 with black corners → `dfisheye`.
+   - 2:1 without black corners → `equirect`.
+   - 1:2 → `dfisheye_tb`.
+   - Per-lens FOV 193° (`fisheye_fov`) and yaw offset 0 (`yaw`) are assumptions; `v360_extra` handles rotated or mirrored circles.
+2. **Non-X5 telemetry.** For other cameras or firmware, the header units apply, with inference only where the headers are silent or contradictory (cadence, never coverage), and an alignment check of `first_timestamp` against the gyro clock (Task 8). X5 GPS units are unverified (the real file has no GPS).
+3. **Proxy time = source time.** True for `.insv` proxies (same file). For LRV proxies it is assumed. SDK proxies keep every n-th frame at `fps / n`.
+4. **No-LRV proxies come from the `.insv` by default.** This uses ffmpeg geometry, not the SDK's calibration. That is fine for scouting under the coordinate contract; `[proxy] no_lrv = "sdk"` restores the spec's TEMPLATE stitch.
+5. **Golden hour** = sun elevation between −4° and +6° at the clip's GPS fix, when GPS gives UTC. Otherwise it is warm light (mean V−U ≥ 0.03) at moderate exposure (luma 15–65%) over the window.
 
-**Out of scope (later plans):** looks, LUTs, fonts and text (2c); reframe, grade, compose and export (2d); Scout/Director/Colorist/Cameraman/QA agents and `editz run` (3). Not here either: camera.json, plan.json, beat snapping of cuts (the Director's job, using `editz beats`).
+**Out of scope (later plans):**
+- Plan 2c: looks, LUTs, fonts, text.
+- Plan 2d: reframe, grade, compose, export, and `[platforms.<name>]` tables (safe zones, durations, export presets).
+- Plan 3: the agents and `editz run`.
+
+editz targets short-form vertical video in general (Reels, Shorts, TikTok); nothing here is platform-specific except the music catalogue's optional `platforms` list.
 
 ---
 
@@ -39,59 +118,73 @@
 ```
 editz/
   config.py       # MODIFY: [paths] music_dir/models_dir, [proxy], [candidates] (+ travel/action weights), [music], [track]
+  telemetry.py    # MODIFY (Plan 2a's): timestamp units with provenance (verified X5 table, else SDK headers)
   cli.py          # MODIFY: proxy, preview-view, candidates, music scan|fetch|add, beats, track; doctor gains analysis checks
   doctor.py       # MODIFY: analysis_checks() (librosa, vision extra, YOLO weights)
   ff.py           # NEW: ffmpeg argv/runner helpers, binary-stdout runner, ffprobe video streams, grey frames, raw frame streaming
   views.py        # NEW: View (yaw/pitch/fov/size) -> v360 filter; exact flat <-> sphere <-> equirect maths
-  proxy.py        # NEW: LRV layout detection + v360 re-projection, or SDK TEMPLATE frames -> proxy/<id>.mp4 + .json
-  preview.py      # NEW: preview-view: one flat view of a proxy at time t -> previews/*.png
-  timebase.py     # NEW: telemetry timestamp unit inference, video-relative seconds, epoch detection
+  generations.py  # NEW: gen-<n>/ + current.json publishing (the one commit point), safe discard and cleanup
+  proxy.py        # NEW: LRV/.insv layout detection + v360, or SDK TEMPLATE frames; provenance fingerprint; generations
+  preview.py      # NEW: preview-view: one flat view of a proxy at time t -> previews/<id>/*.png
+  timebase.py     # NEW: unit resolution (verified/declared/cadence), origin validation, video-relative seconds
   sun.py          # NEW: solar elevation from lat/lon/UTC
-  signals.py      # NEW: per-second gyro energy, GPS speed peak (telemetry); scene change, look appeal, warmth, luma (proxy)
+  signals.py      # NEW: per-second gyro energy, GPS speed peak (aligned only); scene change, look appeal, warmth, luma
   scoring.py      # NEW: content type, weight renormalisation, smoothing, peak-picked windows (pure numpy)
-  candidates.py   # NEW: CandidatesFile model, golden hour, active yaw, keyframes, run_candidates -> candidates.json
+  candidates.py   # NEW: CandidatesFile + fingerprint, per-source signal cache, golden hour, active yaw, keyframes, generations
   beats.py        # NEW: ffmpeg decode + librosa: bpm, beats, downbeats, phrases, drops, energy; cache by sha256
-  music.py        # NEW: music/music.json catalog: scan, add, mood heuristic, track lookup
+  music.py        # NEW: music/music.json catalog: scan, add, platforms, mood heuristic, track lookup
   jamendo.py      # NEW: Jamendo v3.0 search + download + BPM filter into music/jamendo/
-  track.py        # NEW: 4 flat views per frame -> detections -> yaw/pitch -> tracker -> tracks/<id>_<from>-<to>.json
+  track.py        # NEW: coordinate contract; proxy or stitched input; 4 flat views -> yaw/pitch -> tracker -> tracks/<id>/
   vision.py       # NEW: YoloDetector + ByteTracker adapters over ultralytics (optional `vision` extra)
 tests/
-  media.py        # NEW: synthetic equirect/dual-fisheye/moving-box clips, click track, telemetry/probe files, project helpers
+  media.py        # NEW: synthetic equirect/dual-fisheye/two-stream .insv/moving-box clips, click track, X5-like telemetry, helpers
   fakes.py        # NEW: fake beat analyser for music tests
-  test_ff.py test_views.py test_proxy.py test_preview.py test_cli_proxy.py test_timebase_sun.py test_signals.py
-  test_scoring.py test_candidates.py test_cli_candidates.py test_beats.py test_music.py test_jamendo.py
+  test_ff.py test_views.py test_generations.py test_proxy.py test_preview.py test_cli_proxy.py test_timebase_sun.py
+  test_signals.py test_scoring.py test_candidates.py test_cli_candidates.py test_beats.py test_music.py test_jamendo.py
   test_cli_music.py test_track.py test_cli_track.py           # NEW
-  test_vision.py  # NEW (opt-in: EDITZ_VISION_TESTS=1, real YOLO + ByteTrack)
-  test_config.py test_doctor.py                               # MODIFY
+  test_vision.py test_real_sample.py                          # NEW (opt-in: EDITZ_VISION_TESTS=1 / EDITZ_SAMPLE_INSV)
+  test_config.py test_telemetry.py test_doctor.py             # MODIFY
 pyproject.toml    # MODIFY: numpy, librosa; optional extra `vision` (ultralytics, lap); pytest marker `vision`
 config.toml       # MODIFY: commented [paths]/[proxy]/[candidates]/[music]/[track] keys
 .gitignore        # MODIFY: models/
-docs/spike/2026-10-18-results.md  # MODIFY: what to verify on the first real clip
+docs/spike/2026-10-18-results.md  # MODIFY: Plan 2b's verified facts and what still needs a real clip
 ```
 
-Boundaries: `views.py` is the only place that knows projection maths, and every module renders through `View.v360()`, so Plan 2d's reframe can reuse the same yaw/pitch/fov meaning. `scoring.py` is pure numpy (no files, no ffmpeg). `signals.py` reads files and runs one ffmpeg pass. `candidates.py`, `proxy.py`, `track.py`, `music.py` and `jamendo.py` take injected runners (`run`, `stream`, `frames`, `reader`, `get`, `fetch_file`, `analyse`, `detector`, `tracker`) and return data; `cli.py` only wires and prints. ultralytics is imported only inside `vision.py`, and only when `editz track` runs without injected fakes.
+**Boundaries:**
+- `views.py` is the only place that knows projection maths. Every flat render goes through `View.v360()`, so Plan 2d's reframe can reuse the same yaw/pitch/fov meaning.
+- `timebase.py` is the only place that turns telemetry timestamps into video time.
+- `generations.py` is the only place that publishes outputs.
+- `scoring.py` is pure numpy.
+- `candidates.py`, `proxy.py`, `track.py`, `music.py` and `jamendo.py` take injected runners and return data. `cli.py` only wires and prints.
+- ultralytics is imported only inside `vision.py`, and only when `editz track` runs without injected fakes.
 
-**Project layout added by this plan:**
+**Project layout added by this plan** (every `<id>` path goes through Plan 2a's `source_dir()`):
 
 ```
 projects/<name>/
-  proxy/<id>.mp4 + <id>.json     # 2:1 equirect proxy; {"source","via":"lrv|sdk","layout","width","height","fps","duration_s","stride"}
-  proxy/.work/<id>/              # SDK proxies only, while stitching (removed after encoding)
-  analysis/<id>.frames.json      # cached per-frame scdet/signalstats of the proxy (keyed by proxy size+mtime+fps)
-  analysis/<id>.signals.json     # per-second signals, score and smoothed score (for tuning)
-  candidates.json                # {"version":1,"sources":[...],"candidates":[{id, rank, source, in_s, out_s, peak_s, score,
-                                 #   content_type, signals, golden_hour, golden_basis, sun_elevation, active_yaw, keyframes}]}
-  keyframes/<candidate id>/k1..k6.jpg
-  previews/<id>_t<t>_y<yaw>_p<pitch>_f<fov>_<W>x<H>.png
-  tracks/<id>_<from>-<to>.json   # {"version":1,"source","from_s","to_s","fps","model","views","tracks":[...],"primary"}
+  proxy/<id>/current.json + gen-<n>/{proxy.mp4,meta.json}   # meta: source, via (lrv|insv|sdk), layout, size, fps,
+                                                            #   duration_s, stride, fingerprint (provenance)
+  analysis/<id>/frames.json      # cached per-frame scdet/signalstats of the proxy (keyed by proxy size+mtime+fps)
+  analysis/<id>/signals.json     # cached per-source signals, own fingerprint (proxy + telemetry + analysis config)
+  analysis/<id>/scores.json      # per-second signals, score and smoothed score of the last run (for tuning)
+  candidates/current.json + gen-<n>/{candidates.json, keyframes/<candidate id>/k1..k6.jpg}
+                                 # candidates.json: {"version":2,"fingerprint","sources":[...],"candidates":[...]};
+                                 #   keyframe paths are relative to the project folder; read via load_candidates()
+  previews/<id>/<id>_t<t>_y<yaw>_p<pitch>_f<fov>_<W>x<H>.png
+  tracks/<id>/{proxy-proxy|stitched-<key>}_<from>-<to>.json   # {"version":2,"space","input","input_fingerprint",
+                                                             #   "stabilization","source","from_s","to_s",...}
   status/{proxy,candidates}.status.json
 music/
-  music.json                     # {"version":1,"tracks":[{id, path, title, artist, tags, mood, genre, source, ...}]}
+  music.json                     # {"version":1,"tracks":[{id, path, title, artist, tags, platforms, mood, genre, ...}]}
   trending/  jamendo/  .cache/beats/<sha256[:16]>.json
 models/yolo26n.pt  models/ultralytics/   # YOLO weights and ultralytics' settings (gitignored)
 ```
 
-**Commands to know:** `uv run pytest -q` (everything that needs no container, network or YOLO), `EDITZ_VISION_TESTS=1 uv run --extra vision pytest -m vision -v` (real YOLO + ByteTrack), `uv sync --extra vision` (install torch/ultralytics for `editz track`).
+**Commands to know:**
+- `uv run pytest -q`: everything that needs no container, network, YOLO or real footage.
+- `EDITZ_VISION_TESTS=1 uv run --extra vision pytest -m vision -v`: real YOLO + ByteTrack.
+- `EDITZ_SAMPLE_INSV=<clip.insv> uv run pytest tests/test_real_sample.py -v`: a real `.insv`.
+- `uv sync --extra vision`: install torch/ultralytics for `editz track`.
 
 ---
 
@@ -119,7 +212,8 @@ Append to the end of `tests/test_config.py`:
 
 def test_analysis_sections_defaults():
     cfg = Config()
-    assert (cfg.proxy.width, cfg.proxy.lrv_layout, cfg.proxy.fisheye_fov, cfg.proxy.sdk_fps) == (1920, "auto", 193.0, 10.0)
+    assert (cfg.proxy.width, cfg.proxy.layout, cfg.proxy.fisheye_fov, cfg.proxy.sdk_fps) == (1920, "auto", 193.0, 10.0)
+    assert (cfg.proxy.no_lrv, cfg.proxy.hwaccel) == ("insv", "auto")
     assert (cfg.candidates.top_n, cfg.candidates.min_len_s, cfg.candidates.max_len_s) == (40, 2.0, 8.0)
     assert (cfg.candidates.travel.look, cfg.candidates.action.gyro) == (0.40, 0.35)
     assert (cfg.music.jamendo_client_id, cfg.track.model, cfg.track.fps) == ("", "yolo26n.pt", 5.0)
@@ -127,16 +221,17 @@ def test_analysis_sections_defaults():
 
 def test_analysis_sections_override(tmp_path: Path):
     p = tmp_path / "config.toml"
-    p.write_text('[proxy]\nlrv_layout = "dfisheye"\n[candidates.travel]\ngyro = 0.1\nspeed = 0.1\nscene = 0.4\n'
+    p.write_text('[proxy]\nlayout = "dfisheye"\n[candidates.travel]\ngyro = 0.1\nspeed = 0.1\nscene = 0.4\n'
                  'look = 0.4\n[music]\njamendo_client_id = "abc"\n')
     cfg = load_config(p)
-    assert cfg.proxy.lrv_layout == "dfisheye" and cfg.music.jamendo_client_id == "abc"
+    assert cfg.proxy.layout == "dfisheye" and cfg.music.jamendo_client_id == "abc"
     assert cfg.candidates.travel.scene == 0.4 and cfg.candidates.action.gyro == 0.35
 
 
 @pytest.mark.parametrize("body", [
     '[proxy]\nwidth = 1921\n',
-    '[proxy]\nlrv_layout = "cube"\n',
+    '[proxy]\nlayout = "cube"\n',
+    '[proxy]\nno_lrv = "studio"\n',
     '[candidates]\nmin_len_s = 9\n',
     '[candidates.travel]\ngyro = -1\nspeed = 0\nscene = 0\nlook = 1\n',
     '[candidates.travel]\nscene = 1\n',  # the four weights go together
@@ -162,7 +257,7 @@ def test_music_and_models_roots(isolated):
 - [ ] **Step 3: Run them to verify they fail**
 
 Run: `uv run pytest tests/test_config.py -q`
-Expected: FAIL (`3 failed, 24 passed`): `AttributeError: 'Config' object has no attribute 'proxy'`, a `ValidationError` (`proxy: Extra inputs are not permitted`) for the override test, and `AttributeError: module 'editz.config' has no attribute 'music_root'`. The six rejection cases already pass because `extra="forbid"` rejects the unknown sections today; after Step 4 they pass for the right reason.
+Expected: FAIL (`3 failed, 25 passed`): `AttributeError: 'Config' object has no attribute 'proxy'`, a `ValidationError` (`proxy: Extra inputs are not permitted`) for the override test, and `AttributeError: module 'editz.config' has no attribute 'music_root'`. The rejection cases already pass because `extra="forbid"` rejects the unknown sections today; after Step 4 they pass for the right reason.
 
 - [ ] **Step 4: Add the sections to `editz/config.py`**
 
@@ -219,11 +314,14 @@ class ProxyConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     width: int = Field(1920, ge=64, multiple_of=2)  # proxy is width x width/2 equirect
-    lrv_layout: Literal["auto", "dfisheye", "dfisheye_tb", "two_streams", "equirect"] = "auto"
-    fisheye_fov: float = Field(193.0, gt=90, le=360)  # per-lens FOV for v360 ih_fov/iv_fov (assumed; tune on a real LRV)
-    lrv_yaw: float = Field(0.0, ge=-180, le=180)  # yaw offset so LRV and SDK proxies face the same way
-    lrv_v360_extra: str = ""  # extra v360 options for odd LRV layouts, e.g. "in_trans=1:ih_flip=1"
-    sdk_fps: float = Field(10.0, gt=0)  # frames/s sampled when a proxy is stitched by the SDK (no LRV)
+    no_lrv: Literal["insv", "sdk"] = "insv"  # without an LRV: ffmpeg on the .insv's lens streams, or SDK TEMPLATE
+    hwaccel: Literal["auto", "none"] = "auto"  # ffmpeg decode acceleration (VideoToolbox on the Mac)
+    # The four settings below apply to the ffmpeg proxies (LRV or .insv) only.
+    layout: Literal["auto", "dfisheye", "dfisheye_tb", "two_streams", "equirect"] = "auto"
+    fisheye_fov: float = Field(193.0, gt=90, le=360)  # per-lens FOV for v360 ih_fov/iv_fov (assumed, not calibrated)
+    yaw: float = Field(0.0, ge=-180, le=180)  # yaw offset so ffmpeg and SDK proxies face the same way
+    v360_extra: str = ""  # extra v360 options for odd layouts, e.g. "in_trans=1:ih_flip=1"
+    sdk_fps: float = Field(10.0, gt=0)  # SDK proxies: frames/s kept (the SDK still decodes every frame)
     crf: int = Field(23, ge=0, le=51)
     preset: str = "veryfast"
 
@@ -325,7 +423,7 @@ def models_root(cfg: Config) -> Path:
 - [ ] **Step 5: Run the config tests**
 
 Run: `uv run pytest tests/test_config.py -q`
-Expected: PASS (`27 passed`)
+Expected: PASS (`28 passed`)
 
 - [ ] **Step 6: Document the keys in `config.toml`**
 
@@ -345,12 +443,14 @@ with:
 # models_dir = "models"      # default: <repo>/models (YOLO weights for `editz track`)
 
 [proxy]
-# width = 1920               # proxies are width x width/2 equirect
-# lrv_layout = "auto"        # auto | dfisheye | dfisheye_tb | two_streams | equirect
-# fisheye_fov = 193.0        # per-lens FOV of the LRV fisheyes; tune on a real clip until the seams line up
-# lrv_yaw = 0.0              # turn LRV proxies so yaw 0 matches SDK-stitched frames
-# lrv_v360_extra = ""        # extra v360 options for odd LRVs, e.g. "in_trans=1:ih_flip=1"
-# sdk_fps = 10.0             # no LRV: frames per second the SDK stitches for the proxy
+# width = 1920               # proxies are width x width/2 equirect (scouting only: camera-frame, unstabilised)
+# no_lrv = "insv"            # no LRV: "insv" = ffmpeg on the .insv's lens streams (fast), "sdk" = MediaSDK TEMPLATE (slow)
+# hwaccel = "auto"           # ffmpeg decode acceleration ("none" to force software)
+# layout = "auto"            # LRV/.insv layout: auto | dfisheye | dfisheye_tb | two_streams | equirect
+# fisheye_fov = 193.0        # per-lens FOV (assumed); tune on a real clip until the seams line up
+# yaw = 0.0                  # turn ffmpeg proxies so yaw 0 matches SDK-stitched frames
+# v360_extra = ""            # extra v360 options for odd layouts, e.g. "in_trans=1:ih_flip=1"
+# sdk_fps = 10.0             # no_lrv = "sdk": frames per second kept (the SDK still decodes every frame)
 
 [candidates]
 # top_n = 40                 # windows handed to Scout, across all sources
@@ -387,7 +487,7 @@ The weight tables stay commented as a whole because `Weights` has no per-field d
 - [ ] **Step 7: Run the whole suite**
 
 Run: `uv run pytest -q`
-Expected: PASS (`174 passed, 4 skipped`)
+Expected: PASS (`267 passed, 10 skipped`)
 
 - [ ] **Step 8: Commit**
 
@@ -398,7 +498,188 @@ git commit -m "feat: analysis config sections and librosa/numpy deps"
 
 ---
 
-### Task 2: ffmpeg helpers and synthetic test media
+### Task 2: Telemetry timestamp units with provenance
+
+**Files:**
+- Modify: `editz/telemetry.py` (Plan 2a's)
+- Test: `tests/test_telemetry.py`
+
+- [ ] **Step 1: Why**
+
+Plan 2a stores timestamps exactly as InsMetaDataSDK reports them and tags every parquet `{"unit": "raw-sdk"}`. The headers' units are contradictory, and on the real X5 file they are wrong (see Facts: everything is microseconds, including `first_timestamp`, which metaData.h calls ms). So the telemetry stage now records, per stream and for `first_timestamp`, the unit **and where it came from**:
+- `"verified on an Insta360 X5 file (fw v0.8.50_build1)"` for cameras in `VERIFIED_UNITS`;
+- `"InsMetaDataSDK 2.0.2 headers"` otherwise (`undocumented` for gyro, `ms|s` for gps).
+
+Values are still stored as reported. Task 8 resolves the remaining ambiguity (cadence, alignment check) for cameras that aren't verified.
+
+- [ ] **Step 2: Write the failing tests**
+
+In `tests/test_telemetry.py`, replace:
+
+```python
+from editz.telemetry import SCHEMAS, TelemetryError, csv_to_parquet, run_telemetry, summary_path
+```
+
+with:
+
+```python
+from editz.telemetry import (
+    SCHEMAS, TelemetryError, csv_to_parquet, run_telemetry, summary_path, timestamp_units,
+)
+```
+
+Then replace:
+
+```python
+def test_parquet_carries_unit_metadata(tmp_path: Path):
+    (tmp_path / "gyro.csv").write_text(GYRO_CSV)
+    csv_to_parquet(tmp_path / "gyro.csv", tmp_path / "gyro.parquet", SCHEMAS["gyro"])
+    assert pq.read_schema(tmp_path / "gyro.parquet").metadata[b"unit"] == b"raw-sdk"
+```
+
+with:
+
+```python
+def test_parquet_carries_unit_metadata(tmp_path: Path):
+    (tmp_path / "gyro.csv").write_text(GYRO_CSV)
+    csv_to_parquet(tmp_path / "gyro.csv", tmp_path / "gyro.parquet", SCHEMAS["gyro"], ("us", "verified"))
+    meta = pq.read_schema(tmp_path / "gyro.parquet").metadata
+    assert (meta[b"timestamp_unit"], meta[b"unit_source"]) == (b"us", b"verified")
+
+
+def test_units_known_camera_vs_documented():
+    x5 = timestamp_units("Insta360 X5")
+    assert x5["gyro"][0] == x5["exposure"][0] == x5["first_timestamp"][0] == "us"
+    assert x5["gps"] == ("ms|s", "InsMetaDataSDK 2.0.2 headers")  # no GPS on the verified file
+    other = timestamp_units("Insta360 X4")
+    assert (other["gyro"][0], other["exposure"][0], other["first_timestamp"][0]) == ("undocumented", "ms", "ms")
+```
+
+Append to the end of `tests/test_telemetry.py`:
+
+```python
+
+
+def test_summary_records_first_timestamp_unit(tmp_path: Path):
+    project = _project(tmp_path)
+    run_telemetry(project, SdkConfig(), capture=FakeTelemetry(project))  # camera_type "Insta360 X5"
+    summary = read_json(summary_path(project, "VID_20261012_101500_007"))
+    assert summary["first_timestamp_unit"] == "us" and "verified" in summary["first_timestamp_unit_source"]
+    meta = pq.read_schema(project.telemetry_dir / "VID_20261012_101500_007" / "gyro.parquet").metadata
+    assert meta[b"timestamp_unit"] == b"us"
+```
+
+- [ ] **Step 3: Run them to verify they fail**
+
+Run: `uv run pytest tests/test_telemetry.py -q`
+Expected: FAIL with `ImportError: cannot import name 'timestamp_units' from 'editz.telemetry'`
+
+- [ ] **Step 4: Record the units**
+
+In `editz/telemetry.py`, replace:
+
+```python
+PARQUET_METADATA = {"unit": "raw-sdk"}  # timestamps are exactly as the SDK reports them (units differ per stream)
+```
+
+with:
+
+```python
+# Timestamp units, recorded with their provenance in each parquet's metadata (`timestamp_unit`,
+# `unit_source`) and in summary.json (`first_timestamp_unit[_source]`). Values are stored as the SDK reports
+# them; readers convert (editz/timebase.py).
+# DOCUMENTED: InsMetaDataSDK 2.0.2 headers. exposure/timelapse "in milliseconds"; gps contradictory (field
+#   `timestampMs`, comment "in seconds"); gyro not stated; GetFirstTimeStamp "used for GyroData", "return ms".
+# VERIFIED: what a real file showed, overriding the headers. Insta360 X5, fw v0.8.50_build1
+#   (VID_20250416_143628_00_005.insv, 24.44 s): gyro 1 kHz from 1823976 to 26547507, exposure 25 Hz from
+#   1833394, first_timestamp 2033409: one microsecond clock, with 0.209 s of gyro pre-roll.
+DOCUMENTED_UNITS = {"gyro": "undocumented", "gps": "ms|s", "exposure": "ms", "timelapse": "ms", "first_timestamp": "ms"}
+VERIFIED_UNITS = {"Insta360 X5": {"gyro": "us", "exposure": "us", "first_timestamp": "us"}}
+DOCUMENTED_SOURCE = "InsMetaDataSDK 2.0.2 headers"
+VERIFIED_SOURCE = "verified on an Insta360 X5 file (fw v0.8.50_build1)"
+
+
+def timestamp_units(camera_type: str) -> dict[str, tuple[str, str]]:
+    """stream (and "first_timestamp") -> (unit, provenance) for a camera."""
+    verified = VERIFIED_UNITS.get(camera_type, {})
+    return {k: (verified[k], VERIFIED_SOURCE) if k in verified else (v, DOCUMENTED_SOURCE)
+            for k, v in DOCUMENTED_UNITS.items()}
+```
+
+Then replace:
+
+```python
+def csv_to_parquet(csv_path: Path, parquet_path: Path, schema: pa.Schema) -> int:
+```
+
+with:
+
+```python
+def csv_to_parquet(
+    csv_path: Path, parquet_path: Path, schema: pa.Schema, unit: tuple[str, str] = ("undocumented", "unknown")
+) -> int:
+```
+
+Then replace:
+
+```python
+    pq.write_table(table.cast(schema).replace_schema_metadata(PARQUET_METADATA), parquet_path)
+```
+
+with:
+
+```python
+    metadata = {"timestamp_unit": unit[0], "unit_source": unit[1]}
+    pq.write_table(table.cast(schema).replace_schema_metadata(metadata), parquet_path)
+```
+
+Then replace:
+
+```python
+    rows = {}
+    for stream, schema in SCHEMAS.items():
+        rows[stream] = csv_to_parquet(raw / result["files"][stream], out_dir / f"{stream}.parquet", schema)
+```
+
+with:
+
+```python
+    rows = {}
+    units = timestamp_units(result["camera_type"])
+    for stream, schema in SCHEMAS.items():
+        rows[stream] = csv_to_parquet(raw / result["files"][stream], out_dir / f"{stream}.parquet", schema,
+                                      units[stream])
+```
+
+Then replace:
+
+```python
+        "first_timestamp": result["first_timestamp"],
+```
+
+with:
+
+```python
+        "first_timestamp": result["first_timestamp"],
+        "first_timestamp_unit": units["first_timestamp"][0],
+        "first_timestamp_unit_source": units["first_timestamp"][1],
+```
+
+- [ ] **Step 5: Run the telemetry tests**
+
+Run: `uv run pytest tests/test_telemetry.py -q`
+Expected: PASS (`11 passed`)
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add editz/telemetry.py tests/test_telemetry.py
+git commit -m "feat: telemetry timestamp units with provenance (verified X5 table)"
+```
+
+---
+
+### Task 3: ffmpeg helpers and synthetic test media
 
 **Files:**
 - Create: `tests/media.py`
@@ -407,7 +688,11 @@ git commit -m "feat: analysis config sections and librosa/numpy deps"
 
 - [ ] **Step 1: Why synthetic media**
 
-There is no X5 `.insv` or LRV on this machine, and the spec's 10 s Git LFS sample doesn't exist yet. `tests/media.py` makes small clips with ffmpeg whose content is known exactly, so tests can assert where the interesting part is (4–8 s), where a box is (yaw −30 → +30), and what the BPM is (120). Each generator takes well under a second. `write_telemetry` / `write_probe` write the files Plan 2a's stages would have produced, using 2a's own `SCHEMAS` and `SourceProbe`. `new_project` and `cli_new` build `projects/trip` with placeholder `.insv` files (Plan 2a's grouping only looks at names).
+The one real X5 file is 580 MB and can't live in the repo, there is no LRV at all, and the spec's 10 s Git LFS sample doesn't exist yet. `tests/media.py` makes small clips with ffmpeg whose content is known exactly, so tests can assert where the interesting part is (4–8 s), where a box is (yaw −30 → +30), and what the BPM is (120). Each generator takes well under a second.
+- `two_stream_insv` mirrors the real X5 container: one square fisheye stream per lens.
+- `write_telemetry` mirrors the real X5 clock: microseconds everywhere, gyro pre-roll optional, with Task 2's unit metadata.
+- `write_probe` fills Plan 2a's `inputs`, which `require_probe` checks.
+- `new_project` and `cli_new` build `projects/trip` with placeholder `.insv` files (Plan 2a's grouping only looks at names).
 
 - [ ] **Step 2: Create `tests/media.py`**
 
@@ -420,10 +705,13 @@ Create `tests/media.py`:
   dark static grey (0-4 s), colourful moving testsrc2 (4-8 s), mid grey static (8-12 s).
 - moving_box_clip: a white box gliding along the horizon from yaw -30 to +30 degrees.
 - dual_fisheye: re-projects an equirect clip into a side-by-side dual-fisheye "LRV" (black outside the circles).
+- two_stream_insv: the same two fisheyes as two square video streams in one file, the way a real X5 .insv
+  stores its lenses (checked on VID_20250416_143628_00_005.insv: 2 x HEVC 3840x3840 @ 25 fps + AAC).
 - click_track: clicks at a known BPM with an accent every 4th beat over a tone bed, and a quiet-to-loud
   jump (a "drop").
-- write_telemetry / write_probe: the files Plan 2a's probe/telemetry stages would have written.
-- new_project: a project with placeholder .insv files.
+- write_telemetry / write_probe: the files Plan 2a's probe/telemetry stages would have written, laid out like
+  the real X5 file (one microsecond clock, unit metadata), with pre-roll / late-start / other-camera options.
+- new_project: a project with placeholder .insv files (or a real synthetic .insv/LRV).
 - cli_new: the same project made through `editz new` (lands under the tests' patched REPO_ROOT).
 """
 import math
@@ -442,7 +730,7 @@ from editz.cli import app
 from editz.fsutil import write_json
 from editz.probe import SourceProbe, load_probe
 from editz.project import Project, create_project
-from editz.telemetry import SCHEMAS
+from editz.telemetry import SCHEMAS, timestamp_units
 
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not on PATH")
 
@@ -451,12 +739,15 @@ LRV = "LRV_20261012_101500_01_007.lrv"
 SID = "VID_20261012_101500_007"
 
 
-def new_project(tmp_path: Path, *names: str, lrv: Path | None = None) -> Project:
-    """projects/trip with placeholder .insv files (default: one VIDEO) and optionally a real LRV clip."""
+def new_project(tmp_path: Path, *names: str, lrv: Path | None = None, insv: Path | None = None) -> Project:
+    """projects/trip with placeholder .insv files (default: one VIDEO), optionally a real LRV or a real
+    (synthetic) two-stream .insv as VIDEO."""
     card = tmp_path / "card"
     card.mkdir(exist_ok=True)
     for name in names or (VIDEO,):
         (card / name).write_bytes(b"x")
+    if insv is not None:
+        insv.replace(card / VIDEO)
     if lrv is not None:
         lrv.rename(card / LRV)
     project, _ = create_project(tmp_path / "projects", "trip", [card])
@@ -517,6 +808,19 @@ def dual_fisheye(src: Path, dst: Path, fov: float = 193.0, fps: int = 10) -> Pat
     return dst
 
 
+def two_stream_insv(src: Path, dst: Path, fov: float = 193.0, fps: int = 10) -> Path:
+    inside = "lte(hypot(mod(X,W/2)-W/4,Y-H/2),H/2)"
+    _ffmpeg(
+        "-i", str(src),
+        "-filter_complex", f"[0]v360=e:dfisheye:h_fov={fov:g}:v_fov={fov:g},format=gbrp,"
+                           f"geq=r='r(X,Y)*{inside}':g='g(X,Y)*{inside}':b='b(X,Y)*{inside}',split[a][b];"
+                           "[a]crop=iw/2:ih:0:0,format=yuv420p[front];[b]crop=iw/2:ih:iw/2:0,format=yuv420p[back]",
+        "-map", "[front]", "-map", "[back]", "-c:v", "libx264", "-preset", "ultrafast", "-g", str(fps),
+        "-f", "mp4", str(dst),
+    )
+    return dst
+
+
 def click_track(path: Path, bpm: float = 120.0, seconds: float = 16.0, drop_at: float = 8.0) -> Path:
     beat = 60.0 / bpm
     gain = f"if(lt(t,{drop_at:g}),0.25,0.9)*if(eq(mod(floor(t/{beat:g}),4),0),1,0.45)"
@@ -530,8 +834,13 @@ def click_track(path: Path, bpm: float = 120.0, seconds: float = 16.0, drop_at: 
 def write_probe(project: Project, sid: str = SID, fps: float = 10.0, duration_s: float = 12.0) -> None:
     probe = load_probe(project)
     probe.sources[sid] = SourceProbe(id=sid, kind="video", ok=True, width=7680, height=3840, fps=fps,
-                                     duration_ms=round(duration_s * 1000), frame_count=round(fps * duration_s))
+                                     duration_ms=round(duration_s * 1000), frame_count=round(fps * duration_s),
+                                     inputs=sorted(project.source(sid).files))
     write_json(project.probe_path, probe.model_dump(mode="json"))
+
+
+def _parquet(table: pa.Table, path: Path, unit: tuple[str, str]) -> None:
+    pq.write_table(table.replace_schema_metadata({"timestamp_unit": unit[0], "unit_source": unit[1]}), path)
 
 
 def write_telemetry(
@@ -545,45 +854,57 @@ def write_telemetry(
     gps_epoch_ms: int | None = None,
     latlon: tuple[float, float] = (27.7172, 85.3240),
     origin_us: int = 5_000_000,
+    gyro_from_s: float = 0.0,
+    gps_from_s: float = 0.0,
+    first_timestamp: int | None = None,
+    camera: str = "Insta360 X5",
 ) -> Path:
-    """Gyro at gyro_hz in rad/s (quiet noise + an optional burst), GPS at 10 Hz heading north at speed_mps.
+    """Telemetry as Plan 2a writes it, laid out like the real X5 file: one microsecond camera clock.
 
-    Timestamps follow Plan 2a's raw SDK values: gyro/exposure in microseconds from an arbitrary origin
-    (summary.first_timestamp), GPS in epoch milliseconds when gps_epoch_ms is given, else on the gyro clock.
+    Video t = 0 is `first_timestamp` = origin_us. Gyro (rad/s, noise + an optional burst at video time
+    `burst`) and exposure are in microseconds on that clock; gyro starts at video time gyro_from_s
+    (negative = pre-roll, as on the real file). GPS (10 Hz, heading north at speed_mps) starts at gps_from_s,
+    in camera-clock milliseconds, or in Unix epoch milliseconds when gps_epoch_ms is given (X5 GPS is
+    unverified). Unit metadata comes from telemetry.timestamp_units(camera), as Plan 2a records it.
     """
     out = project.telemetry_dir / sid
     out.mkdir(parents=True, exist_ok=True)
+    units = timestamp_units(camera)
     rng = np.random.default_rng(7)
-    t = np.arange(0, duration_s, 1 / gyro_hz)
+    t = np.arange(gyro_from_s, duration_s, 1 / gyro_hz)
     g = rng.normal(0, 0.05, size=(len(t), 3))
     if burst:
         on = (t >= burst[0]) & (t < burst[1])
         g[on] += burst_rad_s * np.sin(2 * math.pi * 3 * t[on])[:, None]
     a = rng.normal(0, 0.02, size=(len(t), 3)) + np.array([0, 0, 1.0])
-    ts = (origin_us + t * 1e6).astype(np.int64)
-    gyro = pa.table({"timestamp": ts, "ax": a[:, 0], "ay": a[:, 1], "az": a[:, 2],
-                     "gx": g[:, 0], "gy": g[:, 1], "gz": g[:, 2]}, schema=SCHEMAS["gyro"])
-    pq.write_table(gyro, out / "gyro.parquet")
+    ts = np.round(origin_us + t * 1e6).astype(np.int64)
+    _parquet(pa.table({"timestamp": ts, "ax": a[:, 0], "ay": a[:, 1], "az": a[:, 2],
+                       "gx": g[:, 0], "gy": g[:, 1], "gz": g[:, 2]}, schema=SCHEMAS["gyro"]),
+             out / "gyro.parquet", units["gyro"])
     n_gps = 0
     if speed_mps is None:
         gps = SCHEMAS["gps"].empty_table()
     else:
-        tg = np.arange(0, duration_s, 0.1)
+        tg = np.arange(gps_from_s, duration_s, 0.1)
         n_gps = len(tg)
         lat = latlon[0] + speed_mps * tg / 111_320.0
-        gts = (gps_epoch_ms + tg * 1000).astype(np.int64) if gps_epoch_ms else (origin_us + tg * 1e6).astype(np.int64)
+        base = gps_epoch_ms if gps_epoch_ms else origin_us / 1000
+        gts = np.round(base + tg * 1000).astype(np.int64)
         gps = pa.table({"timestamp": gts, "latitude": lat, "north_south": ["N"] * n_gps,
                         "longitude": np.full(n_gps, latlon[1]), "east_west": ["E"] * n_gps,
                         "altitude": np.full(n_gps, 1400.0)}, schema=SCHEMAS["gps"])
-    pq.write_table(gps, out / "gps.parquet")
-    te = np.arange(0, duration_s, 1.0)
-    exposure = pa.table({"timestamp": (origin_us + te * 1e6).astype(np.int64),
-                         "shutter_speed_s": np.full(len(te), 1 / 500)}, schema=SCHEMAS["exposure"])
-    pq.write_table(exposure, out / "exposure.parquet")
-    pq.write_table(SCHEMAS["timelapse"].empty_table(), out / "timelapse.parquet")
+    _parquet(gps, out / "gps.parquet", units["gps"])
+    te = np.arange(0, duration_s, 0.04)  # 25 Hz, like the real file
+    _parquet(pa.table({"timestamp": np.round(origin_us + te * 1e6).astype(np.int64),
+                       "shutter_speed_s": np.full(len(te), 1 / 500)}, schema=SCHEMAS["exposure"]),
+             out / "exposure.parquet", units["exposure"])
+    _parquet(SCHEMAS["timelapse"].empty_table(), out / "timelapse.parquet", units["timelapse"])
     write_json(out / "summary.json", {
-        "source": sid, "camera_type": "Insta360 X5", "firmware": "test", "serial": "TEST",
-        "first_timestamp": origin_us, "counts": {"gyro": len(t), "gps": n_gps, "exposure": len(te), "timelapse": 0},
+        "source": sid, "inputs": sorted(project.source(sid).files), "warnings": [],
+        "camera_type": camera, "firmware": "test", "serial": "TEST",
+        "first_timestamp": origin_us if first_timestamp is None else first_timestamp,
+        "first_timestamp_unit": units["first_timestamp"][0], "first_timestamp_unit_source": units["first_timestamp"][1],
+        "counts": {"gyro": len(t), "gps": n_gps, "exposure": len(te), "timelapse": 0},
         "files": {s: f"{s}.parquet" for s in SCHEMAS},
     })
     return out
@@ -747,7 +1068,7 @@ git commit -m "feat: ffmpeg helpers and synthetic test media"
 
 ---
 
-### Task 3: Flat-view geometry
+### Task 4: Flat-view geometry
 
 **Files:**
 - Create: `editz/views.py`
@@ -938,7 +1259,185 @@ git commit -m "feat: flat-view geometry matching ffmpeg v360"
 
 ---
 
-### Task 4: Proxy stage
+### Task 5: Generation publishing
+
+**Files:**
+- Create: `editz/generations.py`
+- Test: `tests/test_generations.py`
+
+- [ ] **Step 1: Decisions**
+
+Proxies and candidates are multi-file outputs that later stages reference by path, and their rebuilds can fail or be interrupted part-way. So each build writes a fresh `gen-<n>/` folder completely, and one small manifest, `current.json`, is repointed by an atomic `write_json` (temp file + rename) as the **only commit point**. Readers always resolve through the manifest. Rules:
+- `commit()` writes the manifest, then best-effort removes the other generations (`collect()`).
+- `discard()`, the writers' error path, re-reads the manifest and never deletes the live generation. A Ctrl-C during cleanup, which lands after the manifest switched, therefore can't remove what is live (reviewer regression B3d).
+- Manifests pointing at a missing or unsafe name read as "nothing committed".
+
+- [ ] **Step 2: Write the failing tests**
+
+Create `tests/test_generations.py`:
+
+```python
+from pathlib import Path
+
+import pytest
+
+import editz.generations as generations
+
+
+def test_commit_repoints_and_collects(tmp_path: Path):
+    base = tmp_path / "out"
+    assert generations.current(base) is None
+    g1 = generations.new(base)
+    (g1 / "a.txt").write_text("one")
+    generations.commit(base, g1)
+    assert generations.current(base) == g1
+    g2 = generations.new(base)
+    assert g2.name == "gen-2" and generations.current(base) == g1  # not live until committed
+    generations.commit(base, g2)
+    assert generations.current(base) == g2 and not g1.exists()
+
+
+def test_failed_commit_keeps_the_old_generation(tmp_path: Path, monkeypatch):
+    base = tmp_path / "out"
+    g1 = generations.new(base)
+    generations.commit(base, g1)
+    g2 = generations.new(base)
+
+    def boom(path, data):
+        raise OSError("injected manifest failure")
+
+    monkeypatch.setattr(generations, "write_json", boom)
+    with pytest.raises(OSError, match="injected"):
+        generations.commit(base, g2)
+    assert generations.current(base) == g1 and g1.is_dir()
+
+
+@pytest.mark.parametrize("manifest", ['{"generation": "../../etc"}', '{"generation": "gen-9"}', "not json"])
+def test_bad_or_dangling_manifest_reads_as_nothing(tmp_path: Path, manifest: str):
+    base = tmp_path / "out"
+    generations.commit(base, generations.new(base))
+    (base / "current.json").write_text(manifest)
+    assert generations.current(base) is None
+
+
+def test_interrupt_during_cleanup_keeps_the_new_live_generation(tmp_path: Path, monkeypatch):
+    """Reviewer regression B3d: Ctrl-C while old generations are deleted must not discard the new live one."""
+    base = tmp_path / "out"
+    old = generations.new(base)
+    generations.commit(base, old)
+    new = generations.new(base)
+    (new / "data.json").write_text("{}")
+    real = generations.shutil.rmtree
+
+    def interrupt(path, *args, **kwargs):
+        if Path(path) == old:
+            raise KeyboardInterrupt("injected Ctrl-C during cleanup")
+        return real(path, *args, **kwargs)
+
+    monkeypatch.setattr(generations.shutil, "rmtree", interrupt)
+    with pytest.raises(KeyboardInterrupt):
+        try:
+            generations.commit(base, new)
+        except BaseException:
+            generations.discard(new)  # what every writer's error path does
+            raise
+    monkeypatch.undo()
+    assert generations.current(base) == new and (new / "data.json").is_file()
+    generations.collect(base)  # the leftover old generation goes on the next cleanup
+    assert not old.exists()
+```
+
+- [ ] **Step 3: Run them to verify they fail**
+
+Run: `uv run pytest tests/test_generations.py -q`
+Expected: FAIL with `ModuleNotFoundError: No module named 'editz.generations'`
+
+- [ ] **Step 4: Implement `editz/generations.py`**
+
+Create `editz/generations.py`:
+
+```python
+"""Crash-consistent outputs: write <base>/gen-<n>/ completely, then repoint <base>/current.json.
+
+The atomic write of current.json (fsutil.write_json: temp file + rename) is the ONLY commit point.
+Readers always resolve the live generation through it, so a failure or crash at any moment leaves
+either the old generation or the new one live, never a mix. Publication and cleanup are separate:
+- commit() writes the manifest; only then does collect() remove *other* generations, best-effort.
+- discard() (the writer's error path) re-reads the manifest and never deletes the live generation, so an
+  interrupt that lands after the manifest switched (e.g. Ctrl-C during cleanup) can't remove what is live.
+Leftover generations (a crash mid-build or mid-cleanup) are harmless and swept by the next commit.
+"""
+import re
+import shutil
+from pathlib import Path
+
+from editz.fsutil import read_json, write_json
+
+MANIFEST = "current.json"
+_GEN_RE = re.compile(r"^gen-(\d+)$")
+
+
+def current(base: Path) -> Path | None:
+    """The live generation folder, or None if nothing was ever committed (or the manifest is damaged)."""
+    manifest = base / MANIFEST
+    if not manifest.is_file():
+        return None
+    try:
+        name = read_json(manifest).get("generation", "")
+    except (OSError, ValueError, AttributeError):
+        return None
+    if not isinstance(name, str) or not _GEN_RE.match(name) or not (base / name).is_dir():
+        return None
+    return base / name
+
+
+def new(base: Path) -> Path:
+    """A fresh, empty gen-<n> folder (n above every existing one)."""
+    base.mkdir(parents=True, exist_ok=True)
+    numbers = [int(m.group(1)) for p in base.iterdir() if (m := _GEN_RE.match(p.name))]
+    gen = base / f"gen-{max(numbers, default=0) + 1}"
+    gen.mkdir()
+    return gen
+
+
+def commit(base: Path, gen: Path) -> None:
+    """Make gen live (the commit point), then best-effort remove the other generations."""
+    write_json(base / MANIFEST, {"generation": gen.name})
+    collect(base)
+
+
+def collect(base: Path) -> None:
+    """Remove every generation except the live one. Never touches the live one; failures are ignored."""
+    live = current(base)
+    if live is None:
+        return
+    for p in base.iterdir():
+        if _GEN_RE.match(p.name) and p != live:
+            shutil.rmtree(p, ignore_errors=True)
+
+
+def discard(gen: Path) -> None:
+    """Throw away an unpublished generation; a no-op if the manifest already points at it."""
+    if current(gen.parent) == gen:
+        return
+    shutil.rmtree(gen, ignore_errors=True)
+```
+
+- [ ] **Step 5: Run the tests**
+
+Run: `uv run pytest tests/test_generations.py -q`
+Expected: PASS (`6 passed`)
+
+- [ ] **Step 6: Commit**
+
+```bash
+git add editz/generations.py tests/test_generations.py
+git commit -m "feat: generation folders behind an atomic manifest"
+```
+
+---
+
+### Task 6: Proxy stage
 
 **Files:**
 - Create: `editz/proxy.py`
@@ -946,9 +1445,20 @@ git commit -m "feat: flat-view geometry matching ffmpeg v360"
 
 - [ ] **Step 1: Decisions**
 
-- **LRV present:** one ffmpeg pass, `v360=input=dfisheye:output=e:ih_fov=F:iv_fov=F:yaw=Y:w=1920:h=960` (layouts as in Assumption 1), libx264 `veryfast` CRF 23, a keyframe every second (`-g fps`) so `-ss` seeks are cheap for `preview-view` and keyframes, no audio, `+faststart`. Progress comes from `-progress pipe:1` (`out_time_us=`). Output is written to `<id>.part.mp4` and renamed, so a killed run never leaves a proxy that looks finished.
-- **No LRV:** Plan 2a's `ins-stitch-frames` can only write image sequences. Two ways to get a video: (a) extend the shim with an `output_video` job field (`VideoStitcher::SetOutputPath(*.mp4)` instead of `SetExportFrameSequence`), or (b) stitch frames and encode them on the Mac. This plan takes **(b)**: no C++ change, no image rebuild, it reuses 2a's validated job schema and progress/error handling, and it is fully testable here with a fake shim. Its cost is temporary disk (≈ 0.3 MB per 1920×960 JPG), which `[proxy] sdk_fps = 10` bounds by stitching every n-th frame (n = round(fps / 10), 3 for 29.97 fps): ≈ 0.9 GB for 5 minutes, deleted after encoding. The stitch is TEMPLATE (the cheapest), FlowState and denoise off. SDK frame names are unknown (2a Assumption 2), so frames are naturally sorted (`f9` < `f10`) and renamed to `seq%06d.jpg` before encoding at `fps / n`. (a) stays a later optimisation if this turns out slow on real clips.
-- Photos (`.insp`) get no proxy; they are reported and skipped. Existing proxies are skipped unless `--force`.
+**Three sources, all with proxy time = source time:**
+- **LRV present** (`via: "lrv"`): one ffmpeg pass with `v360=input=dfisheye:output=e:ih_fov=F:iv_fov=F:yaw=Y:w=1920:h=960` after arranging the layout (Assumption 1).
+- **No LRV, default** (`via: "insv"`, `[proxy] no_lrv = "insv"`): the same ffmpeg pass straight on the `.insv`. A real X5 file stores its two lenses as two square streams (`two_streams` → `hstack` → `v360`), and this takes 11 s for 24 s of footage with VideoToolbox.
+- **No LRV, `no_lrv = "sdk"`** (the spec's TEMPLATE stitch): Plan 2a's `ins-stitch-frames` with one single-frame range per kept frame (every n-th, `n = round(fps / sdk_fps)`; `build_shim_job` takes the list), TEMPLATE, FlowState and denoise off. The shim can only write image sequences, so ffmpeg encodes them (2a's `frame_files()` orders the unpadded `<index>.jpg` names). This needs no C++ change or image rebuild and is fully testable with a fake shim. But it costs ~1 s per **source** frame on this Mac (the SDK decodes every frame whatever the stride), which is why it isn't the default. Multi-file recordings (`_00_` + `_10_`) also take this path.
+
+**Encoding:** libx264 `veryfast` CRF 23, a keyframe every second (cheap `-ss` seeks for previews and keyframes), no audio, `+faststart`, `-hwaccel auto` (VideoToolbox) unless `[proxy] hwaccel = "none"`. Progress comes from `-progress pipe:1`.
+
+**Layout auto-detect** (reviewer regression B6): for a 2:1 stream, 5 frames at 10–90% of the clip vote. Black or blank frames (luma std < 4) abstain, and the votes must agree; no usable vote, or disagreement, is an explicit error asking for `[proxy] layout`.
+
+**Freshness** (reviewer regression B4): `meta.json` carries a fingerprint of the inputs (names and sizes), the LRV, `via`, every setting that changes pixels or orientation (width, layout, FOV, yaw, extra v360 options, sdk_fps, CRF, preset) and a code version. A proxy is reused only when the fingerprint matches and its file is non-empty; downstream fingerprints include it.
+
+**Publishing:** each build goes into a new `proxy/<id>/gen-<n>/` and is committed through `generations.py`, so a failed or interrupted rebuild leaves the previous proxy live.
+
+Photos (`.insp`) get no proxy.
 
 - [ ] **Step 2: Write the failing tests**
 
@@ -961,39 +1471,59 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from media import SID, dual_fisheye, equirect_clip, needs_ffmpeg, new_project, write_probe
+from media import SID, dual_fisheye, equirect_clip, needs_ffmpeg, new_project, two_stream_insv, write_probe
 
 from editz.config import Config, ProxyConfig
-from editz.ff import gray_frame
+from editz.ff import gray_frame, video_streams
 from editz.ffprobe import probe_file
+from editz import generations
 from editz.fsutil import read_json
 from editz.proxy import (
-    ProxyError, detect_layout, load_meta, lrv_filter, natural_key, proxy_path, run_proxy, sdk_ranges,
+    ProxyError, ProxyMeta, detect_layout, layout_samples, load_meta, lrv_filter, proxy_fingerprint, proxy_path,
+    publish_proxy, run_proxy, sdk_ranges,
 )
 
 CFG = Config(proxy=ProxyConfig(width=480))
+SDK = Config(proxy=ProxyConfig(width=480, no_lrv="sdk"))
 
 
 def _streams(*sizes):
     return [{"codec_type": "video", "width": w, "height": h} for w, h in sizes]
 
 
-def no_corners():
-    raise AssertionError("corner test not expected")
+def no_samples():
+    raise AssertionError("frame samples not expected")
+
+
+FISHEYE, EQUIRECT, BLANK = (3.0, 120.0, 40.0), (90.0, 120.0, 40.0), (0.0, 0.0, 0.0)
 
 
 def test_detect_layout():
-    assert detect_layout(_streams((1440, 1440), (1440, 1440)), no_corners) == "two_streams"
-    assert detect_layout(_streams((736, 1472)), no_corners) == "dfisheye_tb"
-    assert detect_layout(_streams((1472, 736)), lambda: (3.0, 120.0)) == "dfisheye"
-    assert detect_layout(_streams((1472, 736)), lambda: (90.0, 120.0)) == "equirect"
-    assert detect_layout(_streams((1472, 736)), lambda: (3.0, 5.0)) == "equirect"  # all dark: not fisheye
-    with pytest.raises(ProxyError, match="lrv_layout"):
-        detect_layout(_streams((1440, 1440)), no_corners)
+    assert detect_layout(_streams((1440, 1440), (1440, 1440)), no_samples) == "two_streams"
+    assert detect_layout(_streams((736, 1472)), no_samples) == "dfisheye_tb"
+    assert detect_layout(_streams((1472, 736)), lambda: [BLANK, FISHEYE, FISHEYE]) == "dfisheye"  # blank abstains
+    assert detect_layout(_streams((1472, 736)), lambda: [EQUIRECT] * 5) == "equirect"
+    with pytest.raises(ProxyError, match="ambiguous: every sampled frame is black"):
+        detect_layout(_streams((1472, 736)), lambda: [BLANK] * 5)
+    with pytest.raises(ProxyError, match="ambiguous: sampled frames disagree"):
+        detect_layout(_streams((1472, 736)), lambda: [FISHEYE, EQUIRECT])
+    with pytest.raises(ProxyError, match="layout"):
+        detect_layout(_streams((1440, 1440)), no_samples)
+
+
+@needs_ffmpeg
+def test_black_opening_does_not_misclassify_dual_fisheye_lrv(tmp_path: Path):
+    """Reviewer regression B6: a dual-fisheye LRV that opens with 2 s of black."""
+    eq = tmp_path / "eq.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "color=black:s=480x240:r=10:d=2",
+                    "-f", "lavfi", "-i", "testsrc2=s=480x240:r=10:d=2", "-filter_complex", "[0][1]concat=n=2:v=1:a=0",
+                    "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", str(eq)], check=True)
+    lrv = dual_fisheye(eq, tmp_path / "lrv.mp4")
+    assert detect_layout(video_streams(lrv), lambda: layout_samples(lrv, 4.0)) == "dfisheye"
 
 
 def test_lrv_filter():
-    cfg = ProxyConfig(width=1920, fisheye_fov=200, lrv_yaw=90, lrv_v360_extra="ih_flip=1")
+    cfg = ProxyConfig(width=1920, fisheye_fov=200, yaw=90, v360_extra="ih_flip=1")
     assert lrv_filter("dfisheye", cfg) == (
         "[0:v:0]v360=input=dfisheye:output=e:ih_fov=200:iv_fov=200:yaw=90:w=1920:h=960:ih_flip=1,format=yuv420p[out]")
     assert lrv_filter("equirect", cfg) == "[0:v:0]scale=1920:960,format=yuv420p[out]"
@@ -1001,10 +1531,9 @@ def test_lrv_filter():
     assert "vstack" not in lrv_filter("dfisheye_tb", cfg) and "[t][u]hstack" in lrv_filter("dfisheye_tb", cfg)
 
 
-def test_sdk_ranges_and_natural_sort():
+def test_sdk_ranges():
     assert sdk_ranges(10, 1) == [(0, 10)]
     assert sdk_ranges(7, 3) == [(0, 1), (3, 4), (6, 7)]
-    assert sorted(["f10.jpg", "f9.jpg", "f100.jpg"], key=natural_key) == ["f9.jpg", "f10.jpg", "f100.jpg"]
 
 
 def _band_diff(a: Path, b: Path, t: float) -> float:
@@ -1038,9 +1567,9 @@ def test_lrv_already_equirect_is_detected(tmp_path: Path):
 
 
 @needs_ffmpeg
-def test_lrv_layout_override(tmp_path: Path):
+def test_layout_override(tmp_path: Path):
     project = new_project(tmp_path, lrv=equirect_clip(tmp_path / "eq.mp4"))
-    cfg = Config(proxy=ProxyConfig(width=480, lrv_layout="dfisheye"))
+    cfg = Config(proxy=ProxyConfig(width=480, layout="dfisheye"))
     (meta,), _ = run_proxy(project, cfg)
     assert meta.layout == "dfisheye"
 
@@ -1054,7 +1583,7 @@ def test_existing_proxy_skipped_unless_forced(tmp_path: Path):
 
 
 class FakeSdk:
-    """Pretends to be ins-stitch-frames: writes one JPG per selected frame, named f<idx>.jpg (unpadded)."""
+    """Pretends to be ins-stitch-frames: writes one JPG per selected frame, named <idx>.jpg (unpadded)."""
 
     def __init__(self, project, src: Path, ok: bool = True):
         self.project, self.src, self.ok = project, src, ok
@@ -1072,8 +1601,8 @@ class FakeSdk:
         expr = "+".join(f"eq(n,{i})" for i in frames)
         subprocess.run(["ffmpeg", "-v", "error", "-i", str(self.src), "-vf", f"select='{expr}'", "-fps_mode", "passthrough",
                         "-start_number", "0", str(out / "tmp%d.jpg")], check=True)
-        for k, i in enumerate(frames):
-            (out / f"tmp{k}.jpg").rename(out / f"f{i}.jpg")
+        for k, i in enumerate(frames):  # the real shim names frames by unpadded index: 0.jpg, 3.jpg, ...
+            (out / f"tmp{k}.jpg").rename(out / f"{i}.jpg")
         on_line('[1/6] chatter')
         on_line(json.dumps({"progress": 100}))
         on_line(json.dumps({"ok": True, "frames": len(frames), "features": {}, "seconds": 1.0}))
@@ -1086,7 +1615,7 @@ def test_sdk_proxy_without_lrv(tmp_path: Path):
     project = new_project(tmp_path)
     write_probe(project, fps=10.0, duration_s=12.0)
     fake = FakeSdk(project, src)
-    cfg = Config(proxy=ProxyConfig(width=480, sdk_fps=5.0))
+    cfg = Config(proxy=ProxyConfig(width=480, sdk_fps=5.0, no_lrv="sdk"))
     (meta,), _ = run_proxy(project, cfg, stream=fake)
     (job,) = fake.jobs
     assert job["stitch_type"] == "template" and job["output_size"] == [480, 240]
@@ -1096,21 +1625,22 @@ def test_sdk_proxy_without_lrv(tmp_path: Path):
     assert (info.nb_frames, info.width) == (60, 480)
     assert info.duration_s == pytest.approx(12.0, abs=0.05)
     assert _band_diff(src, proxy_path(project, SID), 6.0) < 3.0
-    assert not (project.root / "proxy" / ".work" / SID).exists()
+    assert not (proxy_path(project, SID).parent / "work").exists()
 
 
 def test_sdk_proxy_needs_probe(tmp_path: Path):
     project = new_project(tmp_path)
     with pytest.raises(ProxyError, match="editz probe"):
-        run_proxy(project, CFG, stream=lambda c, f: 0)
+        run_proxy(project, SDK, stream=lambda c, f: 0)
 
 
 def test_sdk_failure_reported(tmp_path: Path):
     project = new_project(tmp_path)
     write_probe(project)
     with pytest.raises(ProxyError, match="E_CREATE_OFFSCREEN: no GL"):
-        run_proxy(project, CFG, stream=FakeSdk(project, tmp_path / "unused.mp4", ok=False))
-    assert not proxy_path(project, SID).exists()
+        run_proxy(project, SDK, stream=FakeSdk(project, tmp_path / "unused.mp4", ok=False))
+    assert generations.current(project.root / "proxy" / SID) is None
+    assert list((project.root / "proxy" / SID).iterdir()) == []  # the failed generation was discarded
 
 
 def test_photos_are_skipped(tmp_path: Path):
@@ -1122,6 +1652,75 @@ def test_load_meta_missing(tmp_path: Path):
     project = new_project(tmp_path)
     with pytest.raises(ProxyError, match="editz proxy trip"):
         load_meta(project, SID)
+
+
+@needs_ffmpeg
+def test_insv_proxy_from_two_lens_streams(tmp_path: Path):
+    src = equirect_clip(tmp_path / "eq.mp4")
+    project = new_project(tmp_path, insv=two_stream_insv(src, tmp_path / "x5.insv"))
+    (meta,), _ = run_proxy(project, CFG)
+    assert (meta.via, meta.layout, meta.width, meta.fps) == ("insv", "two_streams", 480, 10.0)
+    assert _band_diff(src, proxy_path(project, SID), 6.0) < 5.0
+
+
+def test_changed_projection_config_rebuilds_proxy(tmp_path: Path, monkeypatch):
+    """Reviewer regression B4: a proxy made with other settings (or before fingerprints) is rebuilt."""
+    import editz.proxy as proxy_module
+
+    project = new_project(tmp_path)
+    meta = ProxyMeta(source=SID, via="sdk", width=480, height=240, fps=10, duration_s=12)
+    (tmp_path / "old.mp4").write_bytes(b"old-proxy")
+    publish_proxy(project, SID, tmp_path / "old.mp4", meta)
+    calls = []
+
+    def fake_sdk(project, source, cfg, probe, out_dir, *rest):
+        calls.append(1)
+        (out_dir / "proxy.mp4").write_bytes(b"new-proxy")
+        return meta
+
+    monkeypatch.setattr(proxy_module, "load_probe", lambda p: object())
+    monkeypatch.setattr(proxy_module, "require_probe", lambda p, s: object())
+    monkeypatch.setattr(proxy_module, "make_sdk_proxy", fake_sdk)
+    cfg = Config(proxy=ProxyConfig(width=960, no_lrv="sdk"))
+    run_proxy(project, cfg)  # meta.json has no fingerprint: rebuilt
+    expected = proxy_fingerprint(project, project.source(SID), cfg.proxy)
+    assert len(calls) == 1 and load_meta(project, SID).fingerprint == expected
+    run_proxy(project, cfg)  # now current: skipped
+    assert len(calls) == 1
+    run_proxy(project, Config(proxy=ProxyConfig(width=480, no_lrv="sdk")))  # width changed: rebuilt
+    assert len(calls) == 2
+
+
+def test_fingerprint_covers_geometry_inputs_and_lrv(tmp_path: Path):
+    project = new_project(tmp_path)
+    src = project.source(SID)
+    base = proxy_fingerprint(project, src, ProxyConfig())
+    assert base == proxy_fingerprint(project, src, ProxyConfig())
+    for change in ({"yaw": 10}, {"fisheye_fov": 200}, {"width": 960}, {"v360_extra": "ih_flip=1"},
+                   {"layout": "dfisheye"}, {"no_lrv": "sdk"}):
+        assert proxy_fingerprint(project, src, ProxyConfig(**change)) != base, change
+    assert proxy_fingerprint(project, src, ProxyConfig(hwaccel="none")) == base  # decode path, same pixels
+    project.host_path(src.files[0]).write_bytes(b"other footage")
+    assert proxy_fingerprint(project, src, ProxyConfig()) != base
+
+
+@needs_ffmpeg
+def test_missing_proxy_file_is_rebuilt(tmp_path: Path):
+    project = new_project(tmp_path, lrv=equirect_clip(tmp_path / "eq.mp4"))
+    run_proxy(project, CFG)
+    proxy_path(project, SID).unlink()
+    assert len(run_proxy(project, CFG)[0]) == 1
+
+
+@needs_ffmpeg
+def test_failed_rebuild_keeps_the_previous_proxy(tmp_path: Path):
+    project = new_project(tmp_path, lrv=equirect_clip(tmp_path / "eq.mp4"))
+    run_proxy(project, CFG)
+    old = proxy_path(project, SID)
+    with pytest.raises(ProxyError, match="ffmpeg failed"):
+        run_proxy(project, CFG, force=True, stream=lambda cmd, on_line: 1)
+    assert proxy_path(project, SID) == old and old.is_file()
+    assert sorted(p.name for p in (project.root / "proxy" / SID).iterdir()) == ["current.json", old.parent.name]
 ```
 
 - [ ] **Step 3: Run them to verify they fail**
@@ -1134,14 +1733,25 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'editz.proxy'`
 Create `editz/proxy.py`:
 
 ```python
-"""editz proxy: one 2:1 equirect proxy per video source -> proxy/<id>.mp4 + proxy/<id>.json.
+"""editz proxy: one 2:1 equirect proxy per video source -> proxy/<id>/gen-<n>/{proxy.mp4,meta.json}.
 
-With an LRV, ffmpeg re-projects it (v360 dual-fisheye -> equirect) on the Mac. Without one, the SDK
-stitches the whole clip at proxy size with TEMPLATE (the cheapest stitch) through ins-stitch-frames,
-sampling every n-th frame, and ffmpeg encodes the frames. Either way proxy time t == source time t.
+Three ways, all giving proxy time t == source time t:
+- "lrv": ffmpeg re-projects the LRV (v360 dual-fisheye -> equirect) on the Mac.
+- "insv" (no LRV, default): the same, straight from the .insv, whose two lenses an X5 stores as two square
+  HEVC streams (checked on a real X5 file: 24.4 s in 11 s with VideoToolbox, 30 s in software).
+- "sdk" (no LRV, `[proxy] no_lrv = "sdk"`): MediaSDK TEMPLATE frames through ins-stitch-frames, every n-th
+  frame, encoded by ffmpeg. Calibrated geometry, but ~1 s of CPU per *source* frame under Rosetta (the SDK
+  decodes every frame whatever the stride), i.e. ~25x slower than real time for a 25 fps clip.
+
+Proxies are unstabilised camera-frame views, for scouting only (see the coordinate contract in track.py).
+meta.json carries a provenance fingerprint (inputs, LRV, every projection/encode setting, code version):
+a proxy is reused only when it matches, and downstream fingerprints include it. Each build goes into a
+new generation folder that proxy/<id>/current.json points at only once it is complete (generations.py),
+so a failed or interrupted rebuild leaves the previous proxy live.
 """
+import hashlib
+import json
 import os
-import re
 import shutil
 from collections.abc import Callable
 from pathlib import Path
@@ -1149,22 +1759,27 @@ from typing import Literal
 
 from pydantic import BaseModel, ConfigDict
 
+from editz import generations
 from editz.config import Config, ProxyConfig
 from editz.ff import BytesRunner, FFmpegError, ffmpeg, gray_frame, run_bytes, run_ffmpeg, video_streams
 from editz.ffprobe import probe_file
 from editz.fsutil import read_json, write_json
 from editz.probe import SourceProbe, load_probe
 from editz.proc import run_capture, run_streaming
-from editz.project import Project, Source
+from editz.project import Project, Source, source_dir
 from editz.runtime import build_run_cmd
 from editz.sdkrun import CaptureRunner, explain_exit, json_lines, layout_for
-from editz.stitch import StitchError, StitchParams, build_shim_job, require_probe
+from editz.stitch import StitchError, StitchParams, build_shim_job, frame_files, require_probe
 
 Layout = Literal["dfisheye", "dfisheye_tb", "two_streams", "equirect"]
+Via = Literal["lrv", "insv", "sdk"]
 Streamer = Callable[[list[str], Callable[[str], None]], int]
 Progress = Callable[[str, int], None]
 
 BLACK = 24.0  # mean luma (0-255) below which a corner counts as outside the fisheye circles
+FLAT = 4.0  # luma std below which a sample frame says nothing about the layout (black/blank frame)
+SAMPLE_AT = (0.1, 0.3, 0.5, 0.7, 0.9)  # fractions of the clip sampled for layout detection
+PROXY_VERSION = 2
 
 
 class ProxyError(Exception):
@@ -1175,40 +1790,95 @@ class ProxyMeta(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     source: str
-    via: Literal["lrv", "sdk"]
-    layout: Layout | None = None  # LRV layout used (None for SDK proxies)
+    via: Via
+    layout: Layout | None = None  # layout of the LRV/.insv ffmpeg read (None for SDK proxies)
     width: int
     height: int
     fps: float
     duration_s: float
     stride: int = 1  # SDK proxies: every stride-th source frame
+    fingerprint: str = ""  # provenance: see proxy_fingerprint()
+
+
+def proxy_dir(project: Project, source_id: str) -> Path:
+    return source_dir(project.root, "proxy", source_id)
+
+
+def _live(project: Project, source_id: str) -> Path:
+    gen = generations.current(proxy_dir(project, source_id))
+    if gen is None or not (gen / "proxy.mp4").is_file() or not (gen / "meta.json").is_file():
+        raise ProxyError(f"no proxy for {source_id}; run `editz proxy {project.name}` first")
+    return gen
 
 
 def proxy_path(project: Project, source_id: str) -> Path:
-    return project.root / "proxy" / f"{source_id}.mp4"
+    """The live proxy.mp4 (raises ProxyError if there is none)."""
+    return _live(project, source_id) / "proxy.mp4"
 
 
-def meta_path(project: Project, source_id: str) -> Path:
-    return project.root / "proxy" / f"{source_id}.json"
+def publish_proxy(project: Project, source_id: str, video: Path, meta: ProxyMeta) -> Path:
+    """Copy an already-made equirect video in as the live proxy (also used by tests and imports)."""
+    base = proxy_dir(project, source_id)
+    gen = generations.new(base)
+    try:
+        shutil.copyfile(video, gen / "proxy.mp4")
+        write_json(gen / "meta.json", meta.model_dump(mode="json"))
+        generations.commit(base, gen)
+    except BaseException:
+        generations.discard(gen)
+        raise
+    return gen / "proxy.mp4"
+
+
+def proxy_via(source: Source, cfg: ProxyConfig) -> Via:
+    if source.lrv:
+        return "lrv"
+    return "insv" if cfg.no_lrv == "insv" and len(source.files) == 1 else "sdk"
+
+
+def proxy_fingerprint(project: Project, source: Source, cfg: ProxyConfig) -> str:
+    """Hash of what decides the proxy's pixels and orientation: inputs, LRV, settings, code version."""
+    sized = lambda name: [name, project.host_path(name).stat().st_size]  # noqa: E731
+    via = proxy_via(source, cfg)
+    settings = cfg.model_dump(include={"width", "crf", "preset"} | (
+        {"layout", "fisheye_fov", "yaw", "v360_extra"} if via != "sdk" else {"sdk_fps"}))
+    payload = {"v": PROXY_VERSION, "via": via, "inputs": [sized(n) for n in source.files],
+               "lrv": sized(source.lrv) if source.lrv else None, "settings": settings}
+    return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
 
 
 def load_meta(project: Project, source_id: str) -> ProxyMeta:
-    path = meta_path(project, source_id)
-    if not path.exists() or not proxy_path(project, source_id).exists():
-        raise ProxyError(f"no proxy for {source_id}; run `editz proxy {project.name}` first")
-    return ProxyMeta.model_validate(read_json(path))
+    return ProxyMeta.model_validate(read_json(_live(project, source_id) / "meta.json"))
 
 
-def corner_stats(path: Path, t: float, run: BytesRunner = run_bytes) -> tuple[float, float]:
-    """(brightest corner patch, mean of the two circle centres) of a 64x32 grey frame."""
+def corner_stats(path: Path, t: float, run: BytesRunner = run_bytes) -> tuple[float, float, float]:
+    """(brightest corner patch, mean of the two circle centres, frame luma std) of a 64x32 grey frame."""
     g = gray_frame(path, t, 64, 32, run)
     patches = [g[0:3, 0:4], g[0:3, 60:64], g[29:32, 0:4], g[29:32, 60:64], g[0:3, 30:34], g[29:32, 30:34]]
     inner = (g[12:20, 12:20].mean() + g[12:20, 44:52].mean()) / 2
-    return max(float(p.mean()) for p in patches), float(inner)
+    return max(float(p.mean()) for p in patches), float(inner), float(g.std())
 
 
-def detect_layout(streams: list[dict], corners: Callable[[], tuple[float, float]]) -> Layout:
-    """Guess the LRV layout from stream count, aspect ratio and (for 2:1) black fisheye corners."""
+def layout_samples(path: Path, duration: float, run: BytesRunner = run_bytes) -> list[tuple[float, float, float]]:
+    """corner_stats at 10/30/50/70/90% of the clip."""
+    return [corner_stats(path, f * duration, run) for f in SAMPLE_AT]
+
+
+def vote(sample: tuple[float, float, float]) -> Layout | None:
+    """One frame's opinion on a 2:1 LRV, or None for a black/blank frame that can't tell."""
+    corner, inner, std = sample
+    if std < FLAT:
+        return None
+    return "dfisheye" if corner < BLACK and inner > corner + 8 else "equirect"
+
+
+def detect_layout(streams: list[dict], samples: Callable[[], list[tuple[float, float, float]]]) -> Layout:
+    """Guess the LRV layout from stream count, aspect ratio and (for 2:1) black fisheye corners.
+
+    A 2:1 stream is judged on several frames spread over the clip; black/blank ones abstain, and the rest
+    must agree. No usable frame, or disagreement, is an error asking for [proxy] layout.
+    """
+    hint = "set [proxy] layout in config.toml"
     if not streams:
         raise ProxyError("LRV has no video stream")
     w, h = int(streams[0]["width"]), int(streams[0]["height"])
@@ -1216,20 +1886,23 @@ def detect_layout(streams: list[dict], corners: Callable[[], tuple[float, float]
         return "two_streams"
     ratio = w / h
     if abs(ratio - 2.0) < 0.05:
-        corner, inner = corners()
-        return "dfisheye" if corner < BLACK and inner > corner + 8 else "equirect"
+        votes = [v for v in map(vote, samples()) if v is not None]
+        if not votes:
+            raise ProxyError(f"LRV layout is ambiguous: every sampled frame is black or blank; {hint}")
+        if len(set(votes)) > 1:
+            raise ProxyError(f"LRV layout is ambiguous: sampled frames disagree ({', '.join(votes)}); {hint}")
+        return votes[0]
     if abs(ratio - 0.5) < 0.05:
         return "dfisheye_tb"
-    raise ProxyError(f"cannot tell the LRV layout ({w}x{h}, {len(streams)} video stream(s)); "
-                     "set [proxy] lrv_layout in config.toml")
+    raise ProxyError(f"cannot tell the LRV layout ({w}x{h}, {len(streams)} video stream(s)); {hint}")
 
 
 def lrv_filter(layout: Layout, cfg: ProxyConfig) -> str:
     w, h = cfg.width, cfg.width // 2
     v360 = (f"v360=input=dfisheye:output=e:ih_fov={cfg.fisheye_fov:g}:iv_fov={cfg.fisheye_fov:g}:"
-            f"yaw={cfg.lrv_yaw:g}:w={w}:h={h}")
-    if cfg.lrv_v360_extra:
-        v360 += ":" + cfg.lrv_v360_extra
+            f"yaw={cfg.yaw:g}:w={w}:h={h}")
+    if cfg.v360_extra:
+        v360 += ":" + cfg.v360_extra
     chains = {
         "equirect": f"[0:v:0]scale={w}:{h}",
         "dfisheye": f"[0:v:0]{v360}",
@@ -1244,8 +1917,9 @@ def _encode_args(cfg: ProxyConfig, fps: float, out: Path) -> list[str]:
             "-movflags", "+faststart", "-f", "mp4", str(out)]
 
 
-def lrv_proxy_cmd(lrv: Path, out: Path, layout: Layout, cfg: ProxyConfig, fps: float) -> list[str]:
-    return ffmpeg("-i", str(lrv), "-filter_complex", lrv_filter(layout, cfg), "-map", "[out]",
+def ffmpeg_proxy_cmd(src: Path, out: Path, layout: Layout, cfg: ProxyConfig, fps: float) -> list[str]:
+    hw = ["-hwaccel", "auto"] if cfg.hwaccel == "auto" else []
+    return ffmpeg(*hw, "-i", str(src), "-filter_complex", lrv_filter(layout, cfg), "-map", "[out]",
                   "-progress", "pipe:1", "-nostats", *_encode_args(cfg, fps, out))
 
 
@@ -1259,38 +1933,39 @@ def progress_seconds(line: str) -> float | None:
     return None
 
 
-def make_lrv_proxy(
-    project: Project, source: Source, cfg: ProxyConfig,
+def make_ffmpeg_proxy(
+    project: Project, source: Source, cfg: ProxyConfig, via: Via, out_dir: Path,
     stream: Streamer = run_streaming, capture: CaptureRunner = run_capture, frames: BytesRunner = run_bytes,
     on_progress: Progress = lambda sid, pct: None,
 ) -> ProxyMeta:
-    lrv = project.host_path(source.lrv)
+    """Re-project the LRV (via "lrv") or the single .insv (via "insv") with ffmpeg v360."""
+    name = source.lrv if via == "lrv" else source.files[0]
+    src = project.host_path(name)
     try:
-        info = probe_file(lrv, capture)
-        streams = video_streams(lrv, capture)
+        info = probe_file(src, capture)
+        streams = video_streams(src, capture)
     except (ValueError, FFmpegError) as e:
-        raise ProxyError(f"{source.id}: cannot read {source.lrv}: {e}") from e
+        raise ProxyError(f"{source.id}: cannot read {name}: {e}") from e
     if not info.fps or not info.duration_s:
-        raise ProxyError(f"{source.id}: {source.lrv} reports no frame rate or duration")
+        raise ProxyError(f"{source.id}: {name} reports no frame rate or duration")
     fps, duration = info.fps, info.duration_s
-    layout: Layout = cfg.lrv_layout if cfg.lrv_layout != "auto" else detect_layout(
-        streams, lambda: corner_stats(lrv, min(1.0, duration / 2), frames))
-    out = proxy_path(project, source.id)
+    layout: Layout = cfg.layout if cfg.layout != "auto" else detect_layout(
+        streams, lambda: layout_samples(src, duration, frames))
+    out = out_dir / "proxy.mp4"
     part = out.with_suffix(".part.mp4")
-    out.parent.mkdir(parents=True, exist_ok=True)
 
     def on_line(line: str) -> None:
         done = progress_seconds(line)
         if done is not None and duration > 0:
             on_progress(source.id, min(100, int(100 * done / duration)))
 
-    code = stream(lrv_proxy_cmd(lrv, part, layout, cfg, fps), on_line)
+    code = stream(ffmpeg_proxy_cmd(src, part, layout, cfg, fps), on_line)
     if code != 0:
         part.unlink(missing_ok=True)
-        raise ProxyError(f"{source.id}: ffmpeg failed on {source.lrv} ({explain_exit(code)})")
+        raise ProxyError(f"{source.id}: ffmpeg failed on {name} ({explain_exit(code)})")
     os.replace(part, out)
     on_progress(source.id, 100)
-    return ProxyMeta(source=source.id, via="lrv", layout=layout, width=cfg.width, height=cfg.width // 2,
+    return ProxyMeta(source=source.id, via=via, layout=layout, width=cfg.width, height=cfg.width // 2,
                      fps=fps, duration_s=duration)
 
 
@@ -1301,20 +1976,15 @@ def sdk_ranges(frame_count: int, stride: int) -> list[tuple[int, int]]:
     return [(i, i + 1) for i in range(0, frame_count, stride)]
 
 
-def natural_key(name: str) -> list:
-    """'f10.jpg' sorts after 'f9.jpg' (the SDK's sequence names are not known in advance)."""
-    return [int(p) if p.isdigit() else p for p in re.split(r"(\d+)", name)]
-
-
 def make_sdk_proxy(
-    project: Project, source: Source, cfg: Config, probe: SourceProbe,
+    project: Project, source: Source, cfg: Config, probe: SourceProbe, out_dir: Path,
     stream: Streamer = run_streaming, capture: CaptureRunner = run_capture,
     on_progress: Progress = lambda sid, pct: None,
 ) -> ProxyMeta:
     stride = max(1, round(probe.fps / cfg.proxy.sdk_fps))
     ranges = sdk_ranges(probe.frame_count, stride)
     expected = sum(end - start for start, end in ranges)
-    work = project.root / "proxy" / ".work" / source.id
+    work = out_dir / "work"
     shutil.rmtree(work, ignore_errors=True)
     frames_dir = work / "frames"
     frames_dir.mkdir(parents=True)
@@ -1322,8 +1992,7 @@ def make_sdk_proxy(
     params = StitchParams(stitch_type="template", output_width=cfg.proxy.width, output_height=cfg.proxy.width // 2,
                           flowstate=False, denoise=False)
     shim_job = build_shim_job(params, [layout.guest(project.host_path(n)) for n in source.files],
-                              layout.project_guest(project, frames_dir), ranges[0])
-    shim_job = shim_job.model_copy(update={"frame_ranges": ranges})
+                              layout.project_guest(project, frames_dir), ranges)
     write_json(work / "shim-job.json", shim_job.model_dump(mode="json"))
     final: dict = {}
 
@@ -1340,13 +2009,13 @@ def make_sdk_proxy(
     if code != 0 or not final.get("ok"):
         detail = f"{final.get('error')}: {final.get('message')}" if final else explain_exit(code)
         raise ProxyError(f"{source.id}: SDK proxy stitch failed: {detail}")
-    names = sorted((p.name for p in frames_dir.iterdir() if p.suffix.lower() == ".jpg"), key=natural_key)
+    names = frame_files(frames_dir, "jpg")  # the SDK names frames by unpadded index (0.jpg, 3.jpg, ...)
     if len(names) != expected:
         raise ProxyError(f"{source.id}: expected {expected} frames from the SDK, found {len(names)}")
     for i, name in enumerate(names):
         os.replace(frames_dir / name, frames_dir / f"seq{i:06d}.jpg")
     fps = probe.fps / stride
-    out = proxy_path(project, source.id)
+    out = out_dir / "proxy.mp4"
     part = out.with_suffix(".part.mp4")
     try:
         run_ffmpeg(ffmpeg("-framerate", f"{fps:.6f}", "-i", str(frames_dir / "seq%06d.jpg"),
@@ -1361,12 +2030,23 @@ def make_sdk_proxy(
                      fps=round(fps, 6), duration_s=round(len(names) / fps, 6), stride=stride)
 
 
+def _current(project: Project, source_id: str, fingerprint: str) -> bool:
+    try:
+        meta = load_meta(project, source_id)
+    except (ProxyError, ValueError):  # none yet, or an older/hand-edited meta.json
+        return False
+    return meta.fingerprint == fingerprint and proxy_path(project, source_id).stat().st_size > 0
+
+
 def run_proxy(
     project: Project, cfg: Config, force: bool = False,
     stream: Streamer = run_streaming, capture: CaptureRunner = run_capture, frames: BytesRunner = run_bytes,
     on_progress: Progress = lambda sid, pct: None,
 ) -> tuple[list[ProxyMeta], list[str]]:
-    """Make missing proxies (all with force). Returns (proxies made now, source ids skipped as photos)."""
+    """Make missing or stale proxies (all with force). Returns (proxies made now, source ids skipped as photos).
+
+    A proxy is stale when its meta.json fingerprint differs from proxy_fingerprint() (new inputs, LRV
+    attached, or any projection/encode setting changed)."""
     made: list[ProxyMeta] = []
     photos: list[str] = []
     probe = None
@@ -1374,18 +2054,29 @@ def run_proxy(
         if source.kind == "photo":
             photos.append(source.id)
             continue
-        if not force and meta_path(project, source.id).exists() and proxy_path(project, source.id).exists():
+        fingerprint = proxy_fingerprint(project, source, cfg.proxy)
+        if not force and _current(project, source.id, fingerprint):
             continue
-        if source.lrv:
-            meta = make_lrv_proxy(project, source, cfg.proxy, stream, capture, frames, on_progress)
-        else:
+        via = proxy_via(source, cfg.proxy)
+        if via == "sdk":
             probe = probe or load_probe(project)
             try:
                 sp = require_probe(probe, source)
             except StitchError as e:
                 raise ProxyError(str(e)) from e
-            meta = make_sdk_proxy(project, source, cfg, sp, stream, capture, on_progress)
-        write_json(meta_path(project, source.id), meta.model_dump(mode="json"))
+        base = proxy_dir(project, source.id)
+        gen = generations.new(base)
+        try:
+            if via != "sdk":
+                meta = make_ffmpeg_proxy(project, source, cfg.proxy, via, gen, stream, capture, frames, on_progress)
+            else:
+                meta = make_sdk_proxy(project, source, cfg, sp, gen, stream, capture, on_progress)
+            meta = meta.model_copy(update={"fingerprint": fingerprint})
+            write_json(gen / "meta.json", meta.model_dump(mode="json"))
+            generations.commit(base, gen)
+        except BaseException:
+            generations.discard(gen)
+            raise
         made.append(meta)
     return made, photos
 ```
@@ -1393,18 +2084,18 @@ def run_proxy(
 - [ ] **Step 5: Run the tests**
 
 Run: `uv run pytest tests/test_proxy.py -q`
-Expected: PASS (`12 passed`)
+Expected: PASS (`18 passed`)
 
 - [ ] **Step 6: Commit**
 
 ```bash
 git add editz/proxy.py tests/test_proxy.py
-git commit -m "feat: equirect proxies from LRV (v360) or SDK TEMPLATE frames"
+git commit -m "feat: equirect proxies from LRV/.insv (v360) or SDK TEMPLATE frames"
 ```
 
 ---
 
-### Task 5: `editz proxy` and `editz preview-view`
+### Task 7: `editz proxy` and `editz preview-view`
 
 **Files:**
 - Create: `editz/preview.py`
@@ -1418,7 +2109,7 @@ git commit -m "feat: equirect proxies from LRV (v360) or SDK TEMPLATE frames"
 In `tests/media.py`, replace:
 
 ```python
-- new_project: a project with placeholder .insv files.
+- new_project: a project with placeholder .insv files (or a real synthetic .insv/LRV).
 ```
 
 with:
@@ -1434,7 +2125,7 @@ from editz.cli import app
 from editz.fsutil import write_json
 from editz.probe import SourceProbe, load_probe
 from editz.project import Project, create_project
-from editz.telemetry import SCHEMAS
+from editz.telemetry import SCHEMAS, timestamp_units
 ```
 
 with:
@@ -1445,8 +2136,8 @@ from editz.ffprobe import probe_file
 from editz.fsutil import write_json
 from editz.probe import SourceProbe, load_probe
 from editz.project import Project, create_project
-from editz.proxy import ProxyMeta, meta_path, proxy_path
-from editz.telemetry import SCHEMAS
+from editz.proxy import ProxyMeta, publish_proxy
+from editz.telemetry import SCHEMAS, timestamp_units
 ```
 
 Append to the end of `tests/media.py`:
@@ -1457,11 +2148,8 @@ Append to the end of `tests/media.py`:
 def install_proxy(project: Project, sid: str, clip: Path) -> None:
     """Use an equirect clip as the source's proxy, as if `editz proxy` had made it from an LRV."""
     info = probe_file(clip)
-    proxy_path(project, sid).parent.mkdir(parents=True, exist_ok=True)
-    proxy_path(project, sid).write_bytes(clip.read_bytes())
-    write_json(meta_path(project, sid), ProxyMeta(source=sid, via="lrv", layout="equirect", width=info.width,
-                                                  height=info.height, fps=info.fps,
-                                                  duration_s=round(info.duration_s, 3)).model_dump(mode="json"))
+    publish_proxy(project, sid, clip, ProxyMeta(source=sid, via="lrv", layout="equirect", width=info.width,
+                                                height=info.height, fps=info.fps, duration_s=round(info.duration_s, 3)))
 ```
 
 - [ ] **Step 2: Write the failing preview tests**
@@ -1489,7 +2177,7 @@ def _boxed_project(tmp_path: Path):
 def test_render_preview_seeks_and_turns(tmp_path: Path):
     project = _boxed_project(tmp_path)
     at_start = render_preview(project, SID, 0.0, View(-30, 0, 40, 160, 90))
-    assert at_start == project.root / "previews" / f"{SID}_t0.00_y-30_p0_f40_160x90.png"
+    assert at_start == project.root / "previews" / SID / f"{SID}_t0.00_y-30_p0_f40_160x90.png"
     assert gray_frame(at_start, 0, 160, 90)[45, 80] > 200  # box at yaw -30 at t=0
     mid = render_preview(project, SID, 2.0, View(0, 0, 40, 160, 90), out=tmp_path / "mid.png")
     assert gray_frame(mid, 0, 160, 90)[45, 80] > 200  # box reaches yaw 0 at t=2
@@ -1514,12 +2202,12 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'editz.preview'`
 Create `editz/preview.py`:
 
 ```python
-"""editz preview-view: one flat view of a source's proxy at time t -> PNG (an agent tool)."""
+"""editz preview-view: one flat view of a source's proxy at time t -> PNG (an agent tool; proxy space, a hint)."""
 from pathlib import Path
 
 from editz.ff import run_ffmpeg
 from editz.proc import run_capture
-from editz.project import Project
+from editz.project import Project, source_dir
 from editz.proxy import load_meta, proxy_path
 from editz.sdkrun import CaptureRunner
 from editz.views import View, view_cmd
@@ -1531,7 +2219,7 @@ class PreviewError(Exception):
 
 def default_out(project: Project, source_id: str, t: float, view: View) -> Path:
     name = f"{source_id}_t{t:.2f}_y{view.yaw:g}_p{view.pitch:g}_f{view.fov:g}_{view.width}x{view.height}.png"
-    return project.root / "previews" / name
+    return source_dir(project.root, "previews", source_id) / name
 
 
 def render_preview(
@@ -1576,6 +2264,9 @@ def test_proxy_prints_and_records_ok(tmp_path: Path, monkeypatch):
     result = runner.invoke(app, ["proxy", "trip"])
     assert result.exit_code == 0, result.output
     assert f"{SID}: 1920x960 29.97 fps 12.5 s (LRV dfisheye)" in result.output
+    insv = ProxyMeta(source=SID, via="insv", layout="two_streams", width=1920, height=960, fps=25, duration_s=24.44)
+    monkeypatch.setattr(cli, "run_proxy", lambda project, cfg, force, on_progress: ([insv], []))
+    assert "(INSV two_streams)" in runner.invoke(app, ["proxy", "trip"]).output
     assert read_status(root, "proxy").status == "ok"
 
 
@@ -1674,14 +2365,14 @@ from editz.preview import PreviewError, render_preview
 Then replace:
 
 ```python
-from editz.project import AddReport, Project, ProjectError, add_sources, create_project, load_project
+from editz.runtime import build_build_cmd, build_builder_start_cmd, build_cleanup_cmds, build_run_cmd, parse_mount
 ```
 
 with:
 
 ```python
-from editz.project import AddReport, Project, ProjectError, add_sources, create_project, load_project
 from editz.proxy import ProxyError, run_proxy
+from editz.runtime import build_build_cmd, build_builder_start_cmd, build_cleanup_cmds, build_run_cmd, parse_mount
 ```
 
 Then replace:
@@ -1723,7 +2414,7 @@ def proxy(project_name: ProjectArg, force: ForceOpt = False) -> None:
     except (ProxyError, ProjectError, FFmpegError) as e:
         raise _fail(str(e)) from e
     for m in made:
-        how = f"LRV {m.layout}" if m.via == "lrv" else f"SDK, every {m.stride} frame(s)"
+        how = f"SDK TEMPLATE, every {m.stride} frame(s)" if m.via == "sdk" else f"{m.via.upper()} {m.layout}"
         typer.echo(f"{m.source}: {m.width}x{m.height} {m.fps:g} fps {m.duration_s:g} s ({how})")
     for sid in photos:
         typer.echo(f"{sid}: photo, no proxy")
@@ -1756,7 +2447,7 @@ def preview_view(
 - [ ] **Step 10: Run the suite**
 
 Run: `uv run pytest -q`
-Expected: PASS (`209 passed, 4 skipped`)
+Expected: PASS (`316 passed, 10 skipped`)
 
 - [ ] **Step 11: Commit**
 
@@ -1767,7 +2458,7 @@ git commit -m "feat: editz proxy and editz preview-view"
 
 ---
 
-### Task 6: Telemetry time base and sun elevation
+### Task 8: Telemetry time base and sun elevation
 
 **Files:**
 - Create: `editz/timebase.py`
@@ -1776,9 +2467,13 @@ git commit -m "feat: editz proxy and editz preview-view"
 
 - [ ] **Step 1: Decisions**
 
-- Plan 2a kept timestamps exactly as InsMetaDataSDK reports them, and the SDK header documents mixed units. `detect_unit` picks µs, ms or s by which makes the stream's span closest to the clip's duration (they are 1000× apart, so a pre-roll or a missing tail doesn't confuse it). See Assumption 2.
-- `epoch_unit` recognises Unix epoch timestamps (2001–2096) in ms, s or µs; only then does GPS give a UTC time for the sun.
-- `sun_elevation` uses the Astronomical Almanac's low-precision formulas (≈ 0.01°, no refraction), which is plenty for a golden-hour flag and avoids a dependency.
+Fixes reviewer findings B1/B2.
+- **Units come with provenance** (Task 2). A *verified* unit (X5: µs everywhere) is used as is. A *documented* single unit (`ms`) is used as is; if the sample cadence disagrees it is only flagged. Only *undocumented* (gyro on other cameras) or *contradictory* (`ms|s`, GPS) units are inferred, from **cadence**: the median sample step must give a plausible rate for that stream (gyro 100–5000 Hz, GPS 0.2–50 Hz, …) in exactly one unit, else the unit is unknown and the stream is not used.
+- **Coverage is never used:** a 2-hour clip with one minute of ms GPS stays ms (reviewer regression B2).
+- **Video t = 0** is `first_timestamp` in its recorded unit, checked against the gyro clock: it must fall between 30 s before the first gyro sample and the last one. If it only fits in another unit (non-verified cameras), that unit is used with a warning; if it fits in none, the telemetry is **unaligned** and its per-second signals are dropped (scored like missing signals, Task 10).
+- **No re-anchoring:** samples before t = 0 come out negative (the X5's 0.209 s gyro pre-roll), and a stream that starts late keeps its offset (reviewer regression B1: `[5.1e6, 6.1e6, 7.1e6]` µs against origin 5.0 s → `[0.1, 1.1, 2.1]`).
+- `is_epoch()` recognises UTC GPS timestamps (2001–2096), which can't be placed on the camera clock.
+- `sun_elevation` uses the Astronomical Almanac's low-precision formulas (≈ 0.01°, no refraction), so no dependency is needed.
 
 - [ ] **Step 2: Write the failing tests**
 
@@ -1791,27 +2486,45 @@ import numpy as np
 import pytest
 
 from editz.sun import sun_elevation
-from editz.timebase import detect_unit, epoch_unit, to_seconds
+from editz.timebase import cadence_unit, is_epoch, origin_seconds, stream_clock, to_seconds
 
 
-def test_detect_unit_matches_duration():
-    assert detect_unit(np.array([5_000_000, 5_000_000 + 12_000_000]), 12.0) == 1e-6  # microseconds
-    assert detect_unit(np.array([100, 12_100]), 12.0) == 1e-3  # milliseconds
-    assert detect_unit(np.array([3, 15]), 12.0) == 1.0  # seconds
-    assert detect_unit(np.array([7]), 12.0) == 1e-6  # too few samples: default
+def test_documented_unit_wins_and_is_never_replaced_by_coverage():
+    # A 2-hour recording with only its first minute of ms GPS: still ms (reviewer regression B2).
+    assert stream_clock(np.array([0, 60_000]), "ms", "gps").unit == "ms"
+    c = stream_clock(np.array([0, 1, 2, 3]), "ms", "exposure")  # cadence says s: flagged, not obeyed
+    assert (c.unit, c.how) == ("ms", "declared") and "keeping the documented ms" in c.warning
 
 
-def test_to_seconds_uses_origin_inside_stream():
-    ts = np.array([4_000_000, 5_000_000, 17_000_000])
-    assert to_seconds(ts, 12.0, origin=5_000_000).tolist() == [-1.0, 0.0, 12.0]
-    assert to_seconds(ts, 12.0, origin=99).tolist() == [0.0, 1.0, 13.0]  # origin outside: first sample
-    assert len(to_seconds(np.array([]), 12.0)) == 0
+def test_cadence_resolves_undocumented_or_contradictory_units():
+    gyro_us = np.arange(0, 2_000_000, 1000)  # 1 kHz in microseconds
+    assert stream_clock(gyro_us, "undocumented", "gyro").unit == "us"
+    assert stream_clock(np.arange(0, 10_000, 100), "ms|s", "gps").unit == "ms"  # 10 Hz in ms
+    assert stream_clock(np.arange(0, 60, 1), "ms|s", "gps").unit == "s"  # 1 Hz in s
+    unknown = stream_clock(np.array([0, 5]), "ms|s", "gps")  # too sparse to tell
+    assert unknown.unit is None and "not used" in unknown.warning
+    assert cadence_unit(np.array([0, 1000]), (100, 5000)) is None
 
 
-def test_epoch_unit():
-    assert epoch_unit(np.array([1_792_000_000_000])) == 1e-3
-    assert epoch_unit(np.array([1_792_000_000])) == 1.0
-    assert epoch_unit(np.array([5_000_000])) is None
+def test_late_samples_keep_their_offset_from_video_start():
+    # Video starts at 5e6 us; the stream's first sample arrives 0.1 s later (reviewer regression B1).
+    assert to_seconds(np.array([5_100_000, 6_100_000, 7_100_000]), "us", 5.0).tolist() == pytest.approx([0.1, 1.1, 2.1])
+
+
+def test_origin_is_ms_and_validated_against_the_gyro_clock():
+    gyro_s = np.array([4.0, 5.0, 16.0])  # 1 s pre-roll before the video starts at 5.0 s
+    assert origin_seconds(5_000, "ms", gyro_s) == (5.0, None)
+    assert origin_seconds(5_000, "ms", gyro_s + 20) == (5.0, None)  # gyro starts 15 s late: still aligned
+    origin, warning = origin_seconds(5_000_000, "ms", gyro_s)  # only fits as us
+    assert origin == pytest.approx(5.0) and "as us" in warning
+    assert origin_seconds(99_000_000, "ms", gyro_s)[0] is None  # fits nowhere: unaligned
+    assert origin_seconds(None, "ms", gyro_s)[0] is None
+    assert origin_seconds(5_000, "ms", None) == (5.0, None)  # no gyro to check against
+
+
+def test_is_epoch():
+    assert is_epoch(np.array([1_792_000_000.0]))
+    assert not is_epoch(np.array([5.0, 6.0])) and not is_epoch(np.array([]))
 
 
 @pytest.mark.parametrize(("lat", "lon", "when", "expected"), [
@@ -1839,48 +2552,92 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'editz.sun'`
 Create `editz/timebase.py`:
 
 ```python
-"""Telemetry timestamps -> seconds of video time.
+"""Telemetry timestamps -> seconds of video time, with explicit units and explicit alignment.
 
-Plan 2a stores InsMetaDataSDK timestamps exactly as reported, and the SDK documents mixed units. So
-the unit of each stream is inferred: of microseconds, milliseconds and seconds, pick the one that
-makes the stream's span closest to the clip's duration (they differ by 1000x, so this is robust).
-Times are measured from summary.json's first_timestamp when it falls inside the stream, else from
-the stream's first sample. GPS timestamps that look like Unix epoch time also give wall-clock UTC.
+Units come with provenance from Plan 2a's telemetry stage (parquet `timestamp_unit`/`unit_source`,
+summary.json `first_timestamp_unit[_source]`): verified for a known camera (X5: microseconds everywhere),
+else what the SDK headers document. Only where the headers are silent (gyro) or contradictory
+(gps "ms|s") is the unit inferred, from sample cadence, and only when exactly one unit gives a plausible
+rate for that stream; otherwise the stream is not used. Coverage of the clip is never used to pick a
+unit (a sparse stream would flip units). A documented or verified unit is never overridden, only flagged.
+
+Video t = 0 is summary.json's `first_timestamp`. It is checked against the gyro clock: it must fall
+between 30 s before the first gyro sample and the last one. If it only fits in another unit, that unit is
+used with a warning; if it fits in none, the telemetry is **unaligned** and its per-second signals are
+dropped. Samples are never re-anchored: pre-roll samples get negative times (and fall outside the clip),
+and a stream that starts after t = 0 keeps its offset (a late GPS fix, a gyro that starts late).
 """
-import math
+from dataclasses import dataclass
 
 import numpy as np
 
 UNITS = {"us": 1e-6, "ms": 1e-3, "s": 1.0}
+EXPECTED_HZ = {"gyro": (100.0, 5000.0), "gps": (0.2, 50.0), "exposure": (0.5, 500.0), "timelapse": (0.001, 500.0)}
+ORIGIN_SLACK_S = 30.0  # the first gyro sample may come at most this long after video t = 0
 EPOCH_RANGE = (1.0e9, 4.0e9)  # 2001-09-09 .. 2096-10-02 in seconds
 
 
-def detect_unit(ts: np.ndarray, duration_s: float, default: str = "us") -> float:
-    if len(ts) < 2 or duration_s <= 0:
-        return UNITS[default]
-    span = float(ts.max() - ts.min())
-    if span <= 0:
-        return UNITS[default]
-    return min(UNITS.values(), key=lambda u: abs(math.log(span * u / duration_s)))
+@dataclass(frozen=True)
+class StreamClock:
+    unit: str | None  # "us" | "ms" | "s", or None when it can't be told
+    how: str  # "verified" | "declared" | "cadence" | "unknown"
+    warning: str | None = None
 
 
-def to_seconds(ts: np.ndarray, duration_s: float, origin: int | None = None, default: str = "us") -> np.ndarray:
-    ts = np.asarray(ts, dtype=np.float64)
-    if len(ts) == 0:
-        return ts
-    unit = detect_unit(ts, duration_s, default)
-    ref = origin if origin is not None and ts.min() <= origin <= ts.max() else ts.min()
-    return (ts - ref) * unit
-
-
-def epoch_unit(ts: np.ndarray) -> float | None:
-    """The unit that turns these timestamps into plausible Unix epoch seconds, or None."""
-    if len(ts) == 0:
+def cadence_unit(ts: np.ndarray, hz: tuple[float, float]) -> str | None:
+    """The only unit in which the median sample step gives a rate inside hz, or None."""
+    steps = np.diff(np.sort(np.asarray(ts, dtype=np.float64)))
+    steps = steps[steps > 0]
+    if len(steps) < 2:
         return None
-    for unit in (1e-3, 1.0, 1e-6):
-        if EPOCH_RANGE[0] <= float(ts[0]) * unit <= EPOCH_RANGE[1]:
-            return unit
-    return None
+    step = float(np.median(steps))
+    fits = [u for u, f in UNITS.items() if hz[0] <= 1 / (step * f) <= hz[1]]
+    return fits[0] if len(fits) == 1 else None
+
+
+def stream_clock(ts: np.ndarray, declared: str, stream: str, verified: bool = False) -> StreamClock:
+    """Resolve a stream's timestamp unit from its declared unit ("us", "ms", "ms|s", "undocumented", ...)."""
+    choices = [u for u in declared.split("|") if u in UNITS]
+    if verified and len(choices) == 1:
+        return StreamClock(choices[0], "verified")
+    cadence = cadence_unit(ts, EXPECTED_HZ.get(stream, (0.001, 1e6)))
+    if len(choices) == 1:
+        if cadence is None or cadence == choices[0]:
+            return StreamClock(choices[0], "declared")
+        return StreamClock(choices[0], "declared",
+                           f"{stream}: sample cadence suggests {cadence}; keeping the documented {choices[0]}")
+    allowed = choices or list(UNITS)
+    if cadence in allowed:
+        return StreamClock(cadence, "cadence", f"{stream}: unit is {declared}; {cadence} inferred from sample cadence")
+    return StreamClock(None, "unknown", f"{stream}: cannot tell the timestamp unit ({declared}); stream not used")
+
+
+def origin_seconds(
+    first_ts: int | None, first_unit: str, gyro_s: np.ndarray | None
+) -> tuple[float | None, str | None]:
+    """(video t = 0 on the camera clock in seconds, or None if unaligned; warning)."""
+    if first_ts is None:
+        return None, "summary.json has no first_timestamp: telemetry unaligned"
+    if gyro_s is None or len(gyro_s) == 0:
+        return first_ts * UNITS[first_unit], None
+    lo, hi = float(gyro_s.min()) - ORIGIN_SLACK_S, float(gyro_s.max())
+    for unit in [first_unit] + [u for u in UNITS if u != first_unit]:
+        origin = first_ts * UNITS[unit]
+        if lo <= origin <= hi:
+            warning = None if unit == first_unit else (
+                f"first_timestamp only fits the gyro clock as {unit} (metaData.h documents {first_unit})")
+            return origin, warning
+    return None, "first_timestamp does not fit the gyro clock in any unit: telemetry unaligned"
+
+
+def to_seconds(ts: np.ndarray, unit: str, origin_s: float) -> np.ndarray:
+    """Video-relative seconds; samples before t = 0 come out negative (pre-roll), late samples keep their offset."""
+    return np.asarray(ts, dtype=np.float64) * UNITS[unit] - origin_s
+
+
+def is_epoch(seconds: np.ndarray) -> bool:
+    """True when timestamps (already in seconds) read as Unix time, i.e. UTC rather than the camera clock."""
+    return len(seconds) > 0 and EPOCH_RANGE[0] <= float(np.median(seconds)) <= EPOCH_RANGE[1]
 ```
 
 - [ ] **Step 5: Implement `editz/sun.py`**
@@ -1918,7 +2675,7 @@ def sun_elevation(lat: float, lon: float, when: datetime) -> float:
 - [ ] **Step 6: Run the tests**
 
 Run: `uv run pytest tests/test_timebase_sun.py -q`
-Expected: PASS (`8 passed`)
+Expected: PASS (`10 passed`)
 
 - [ ] **Step 7: Commit**
 
@@ -1929,7 +2686,7 @@ git commit -m "feat: telemetry time base and sun elevation"
 
 ---
 
-### Task 7: Per-second signals
+### Task 9: Per-second signals
 
 **Files:**
 - Create: `editz/signals.py`
@@ -1937,13 +2694,15 @@ git commit -m "feat: telemetry time base and sun elevation"
 
 - [ ] **Step 1: Decisions**
 
-Every signal is one value per second of the clip (bins `[k, k+1)`):
-- **gyro energy** = RMS of |ω| (rad/s) in the second. `gyro_var` = variance of |ω| over the clip, for the content type.
-- **GPS speed peak** = the fastest speed between consecutive fixes in the second (haversine distance / Δt; fixes at 0,0 and jumps above 100 m/s are dropped). Hemisphere letters sign the coordinates (`S`, `W` negative). `median_speed` is for the content type.
-- **scene change** = the peak `scdet` score in the second, divided by `[candidates] scene_full` (25) and capped at 1.
-- **look appeal** (0..1) = 0.4·exposure (mean luma near 45%) + 0.3·contrast (`YHIGH − YLOW` over 60% of range) + 0.3·colour (`SATAVG` / 64), averaged over the second. **warmth** = mean (V − U)/255 (positive = orange light) and **luma** feed the golden-hour fallback.
-- The frame statistics come from one ffmpeg pass at `[candidates] analysis_fps` (5) over the horizon band (`crop=iw:ih/2:0:ih/4`, pitch ±45°, where the sky and the selfie stick matter least), downscaled to 256×64. They are cached in `analysis/<id>.frames.json`, keyed by the proxy's size, mtime and the fps, so re-scoring with new weights doesn't decode the proxy again.
-- Anything a source lacks stays `None` (no telemetry, no GPS fix); Task 8 drops those signals instead of scoring them as zero.
+Every signal is one value per second of the clip (bins `[k, k+1)`).
+- **Gyro energy:** RMS of |ω| (rad/s) in the second, only when the gyro is aligned (Task 8). `gyro_var` is the variance of |ω| over the clip, for the content type; it needs no alignment.
+- **GPS speed peak:** the fastest speed between consecutive fixes in the second (haversine distance / Δt; fixes at 0,0 and jumps above 100 m/s are dropped), only when GPS is on the camera clock and aligned. Hemisphere letters sign the coordinates (`S`, `W` negative). `median_speed` (content type) needs no alignment.
+- **UTC GPS** gives `utc_mid`, the time of the clip's middle fix, for the sun. Its per-second speed is left out with a note: there is no reliable link from UTC to video time.
+- **Scene change:** the peak `scdet` score in the second, divided by `[candidates] scene_full` (25) and capped at 1.
+- **Look appeal** (0..1) = 0.4·exposure (mean luma near 45%) + 0.3·contrast (`YHIGH − YLOW` over 60% of range) + 0.3·colour (`SATAVG` / 64), averaged over the second.
+- **Warmth** = mean (V − U)/255, and **luma**; both feed the golden-hour fallback.
+- **Frame statistics** come from one ffmpeg pass at `[candidates] analysis_fps` (5) over the horizon band (`crop=iw:ih/2:0:ih/4`, pitch ±45°), downscaled to 256×64, cached by the proxy's size, mtime and the fps.
+- **Notes:** every unit, alignment and conversion decision is recorded in `Telemetry.notes` and shown to the user.
 
 - [ ] **Step 2: Write the failing tests**
 
@@ -1978,17 +2737,64 @@ def test_haversine_one_degree_latitude():
     assert haversine_m(0.0, 0.0, 1.0, 0.0) == pytest.approx(111_195, rel=1e-3)
 
 
-def test_load_telemetry_gyro_and_gps(tmp_path: Path):
+def _tel(tmp_path: Path, **kw):
+    tmp_path.mkdir(parents=True, exist_ok=True)
     project = new_project(tmp_path)
-    write_telemetry(project, speed_mps=5.0, gps_epoch_ms=1_791_800_000_000)
-    tel = load_telemetry(project.telemetry_dir / SID, 12.0)
+    write_telemetry(project, **kw)
+    return load_telemetry(project.telemetry_dir / SID, 12.0)
+
+
+def test_load_telemetry_camera_clock(tmp_path: Path):
+    tel = _tel(tmp_path, speed_mps=5.0)
     assert len(tel.gyro_rms) == 12
     assert tel.gyro_rms[9] > 3.0 > 0.2 > tel.gyro_rms[3]  # the burst is at 9-10 s
     assert tel.gyro_var > 0.5
     assert tel.median_speed == pytest.approx(5.0, rel=0.02)
     assert tel.speed[5] == pytest.approx(5.0, rel=0.05)
     assert tel.fix == pytest.approx((27.7172, 85.3240))
-    assert tel.utc_start == 1_791_800_000.0
+    assert tel.utc_mid is None
+    assert not any(n.startswith("gyro") for n in tel.notes)  # X5: verified units, nothing inferred
+
+
+def test_utc_gps_gives_time_and_median_speed_but_no_placed_speed(tmp_path: Path):
+    tel = _tel(tmp_path, speed_mps=5.0, gps_epoch_ms=1_791_800_000_000)
+    assert tel.speed is None and tel.median_speed == pytest.approx(5.0, rel=0.02)
+    assert tel.utc_mid == pytest.approx(1_791_800_006.0, abs=0.1)
+    assert any("UTC" in n for n in tel.notes)
+    assert tel.gyro_rms is not None  # gyro stays aligned
+
+
+def test_pre_roll_and_late_start_keep_video_time(tmp_path: Path):
+    for gyro_from in (-2.0, 0.5):  # gyro recorded 2 s before the video starts / starting 0.5 s after it
+        tel = _tel(tmp_path / str(gyro_from), gyro_from_s=gyro_from)
+        assert tel.gyro_rms[9] > 3.0 > 0.3 > tel.gyro_rms[8]  # the burst is still at 9-10 s
+
+
+def test_delayed_gps_fix_is_not_shifted_to_zero(tmp_path: Path):
+    tel = _tel(tmp_path, speed_mps=5.0, gps_from_s=3.0)
+    assert tel.speed[:2].tolist() == [0.0, 0.0]
+    assert tel.speed[5] == pytest.approx(5.0, rel=0.05)
+
+
+def test_other_camera_falls_back_to_documented_units_and_cadence(tmp_path: Path):
+    # Not an X5: the headers' "ms" first_timestamp doesn't fit the (us) gyro clock, gyro unit from cadence.
+    tel = _tel(tmp_path, camera="Insta360 X4")
+    assert tel.gyro_rms[9] > 3.0
+    assert "gyro: unit is undocumented; us inferred from sample cadence" in tel.notes
+    assert any("only fits the gyro clock as us" in n for n in tel.notes)
+
+
+def test_real_x5_layout_with_pre_roll(tmp_path: Path):
+    # The verified X5 file: gyro starts 0.209 s before first_timestamp, all on one us clock.
+    tel = _tel(tmp_path, gyro_from_s=-0.209, origin_us=2_033_409)
+    assert len(tel.gyro_rms) == 12 and tel.gyro_rms[9] > 3.0 > 0.3 > tel.gyro_rms[8]
+
+
+def test_unaligned_telemetry_drops_per_second_signals(tmp_path: Path):
+    tel = _tel(tmp_path, speed_mps=5.0, first_timestamp=99_999_999_999)
+    assert tel.gyro_rms is None and tel.speed is None
+    assert tel.gyro_var > 0.5 and tel.median_speed == pytest.approx(5.0, rel=0.02)  # still fine for the type
+    assert any("unaligned" in n for n in tel.notes)
 
 
 def test_load_telemetry_degrades_gracefully(tmp_path: Path):
@@ -1996,7 +2802,7 @@ def test_load_telemetry_degrades_gracefully(tmp_path: Path):
     assert load_telemetry(project.telemetry_dir / SID, 12.0).gyro_rms is None  # no telemetry at all
     write_telemetry(project, speed_mps=None, burst=None)
     tel = load_telemetry(project.telemetry_dir / SID, 12.0)
-    assert tel.speed is None and tel.fix is None and tel.utc_start is None
+    assert tel.speed is None and tel.fix is None and tel.utc_mid is None
     assert tel.gyro_var < 0.1
 
 
@@ -2060,7 +2866,7 @@ the sky and the selfie stick matter least): scdet scene-change score and signals
 turned into a 0..1 "look" appeal plus warmth and luma for the golden-hour fallback.
 """
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import numpy as np
@@ -2070,7 +2876,8 @@ from editz.ff import ffmpeg, run_ffmpeg
 from editz.fsutil import read_json, write_json
 from editz.proc import run_capture
 from editz.sdkrun import CaptureRunner
-from editz.timebase import epoch_unit, to_seconds
+from editz.telemetry import timestamp_units
+from editz.timebase import UNITS, is_epoch, origin_seconds, stream_clock, to_seconds
 
 EARTH_RADIUS_M = 6_371_000.0
 MAX_SPEED_MPS = 100.0  # faster than this between two fixes is a GPS glitch
@@ -2110,12 +2917,13 @@ def per_second(t: np.ndarray, values: np.ndarray, n: int, how: str) -> np.ndarra
 
 @dataclass
 class Telemetry:
-    gyro_rms: np.ndarray | None = None  # per second, rad/s
-    gyro_var: float | None = None  # variance of |angular speed| over the clip, (rad/s)^2
-    speed: np.ndarray | None = None  # per-second peak, m/s
-    median_speed: float | None = None
+    gyro_rms: np.ndarray | None = None  # per second of video, rad/s; None if missing or unaligned
+    gyro_var: float | None = None  # variance of |angular speed| (rad/s)^2; needs no alignment
+    speed: np.ndarray | None = None  # per-second peak, m/s; None if missing or unaligned
+    median_speed: float | None = None  # m/s; needs no alignment
     fix: tuple[float, float] | None = None  # first valid (lat, lon), signed degrees
-    utc_start: float | None = None  # Unix time of video t=0, when GPS carries epoch timestamps
+    utc_mid: float | None = None  # Unix time of the middle GPS fix, when GPS timestamps are UTC
+    notes: list[str] = field(default_factory=list)  # unit/alignment warnings, shown to the user
 
 
 def _signed(values: np.ndarray, hemi: list[str], negative: str) -> np.ndarray:
@@ -2131,24 +2939,69 @@ def haversine_m(lat1, lon1, lat2, lon2) -> np.ndarray:
     return 2 * EARTH_RADIUS_M * np.arcsin(np.sqrt(np.clip(a, 0, 1)))
 
 
+def declared_unit(path: Path, stream: str, camera_type: str) -> tuple[str, bool]:
+    """(unit, verified) from the parquet's metadata; files without it get the camera's table."""
+    meta = pq.read_schema(path).metadata or {}
+    unit, source = meta.get(b"timestamp_unit"), meta.get(b"unit_source")
+    if unit and source:
+        return unit.decode(), source.decode().startswith("verified")
+    unit, source = timestamp_units(camera_type)[stream]
+    return unit, source.startswith("verified")
+
+
+def _declared(path: Path, stream: str, camera: str) -> tuple[str, str, bool]:
+    unit, verified = declared_unit(path, stream, camera)
+    return unit, stream, verified
+
+
+def _speeds(lat: np.ndarray, lon: np.ndarray, t: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """(midpoint times, m/s) between consecutive fixes; glitches dropped."""
+    dist = haversine_m(lat[:-1], lon[:-1], lat[1:], lon[1:])
+    dt = np.diff(t)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        v = np.where(dt > 0, dist / np.where(dt > 0, dt, 1), np.nan)
+    ok = np.isfinite(v) & (v < MAX_SPEED_MPS)
+    return ((t[:-1] + t[1:]) / 2)[ok], v[ok]
+
+
 def load_telemetry(tel_dir: Path, duration_s: float) -> Telemetry:
-    """Read Plan 2a's telemetry/<id>/ folder; any missing part simply stays None."""
+    """Read Plan 2a's telemetry/<id>/ folder. Missing, unknown-unit or unaligned parts stay None, with a note."""
     out = Telemetry()
     summary_file = tel_dir / "summary.json"
     if not summary_file.exists():
         return out
-    origin = read_json(summary_file).get("first_timestamp")
+    summary = read_json(summary_file)
+    camera = summary.get("camera_type", "")
+    first = summary.get("first_timestamp")
+    first_unit = summary.get("first_timestamp_unit") or timestamp_units(camera)["first_timestamp"][0]
     n = n_seconds(duration_s)
-    gyro = pq.read_table(tel_dir / "gyro.parquet").to_pydict() if (tel_dir / "gyro.parquet").exists() else None
+    gyro_s = None
+    origin, note = None, None
+    gyro_path = tel_dir / "gyro.parquet"
+    gyro = pq.read_table(gyro_path).to_pydict() if gyro_path.exists() else None
     if gyro and len(gyro["timestamp"]) >= 2:
-        t = to_seconds(np.array(gyro["timestamp"]), duration_s, origin)
-        w = np.sqrt(np.array(gyro["gx"]) ** 2 + np.array(gyro["gy"]) ** 2 + np.array(gyro["gz"]) ** 2)
-        if np.percentile(w, 99) > DEG_PER_S_HINT:
-            w = np.radians(w)
-        inside = (t >= 0) & (t < duration_s)
-        out.gyro_rms = per_second(t, w, n, "rms")
-        out.gyro_var = float(np.var(w[inside])) if inside.any() else 0.0
-    gps = pq.read_table(tel_dir / "gps.parquet").to_pydict() if (tel_dir / "gps.parquet").exists() else None
+        ts = np.array(gyro["timestamp"])
+        clock = stream_clock(ts, *_declared(gyro_path, "gyro", camera))
+        out.notes += [clock.warning] if clock.warning else []
+        if clock.unit:
+            gyro_s = ts * UNITS[clock.unit]
+            w = np.sqrt(np.array(gyro["gx"]) ** 2 + np.array(gyro["gy"]) ** 2 + np.array(gyro["gz"]) ** 2)
+            if np.percentile(w, 99) > DEG_PER_S_HINT:
+                w = np.radians(w)
+                out.notes.append("gyro: values look like deg/s; converted to rad/s")
+            origin, note = origin_seconds(first, first_unit, gyro_s)
+            if origin is not None:
+                t = to_seconds(ts, clock.unit, origin)
+                inside = (t >= 0) & (t < duration_s)
+                out.gyro_rms = per_second(t, w, n, "rms")
+                out.gyro_var = float(np.var(w[inside])) if inside.any() else float(np.var(w))
+            else:
+                out.gyro_var = float(np.var(w))
+    if gyro_s is None:
+        origin, note = origin_seconds(first, first_unit, None)
+    out.notes += [note] if note else []
+    gps_path = tel_dir / "gps.parquet"
+    gps = pq.read_table(gps_path).to_pydict() if gps_path.exists() else None
     if gps and gps["timestamp"]:
         lat = _signed(np.array(gps["latitude"]), gps["north_south"], "S")
         lon = _signed(np.array(gps["longitude"]), gps["east_west"], "W")
@@ -2157,22 +3010,18 @@ def load_telemetry(tel_dir: Path, duration_s: float) -> Telemetry:
         lat, lon, ts = lat[valid], lon[valid], ts[valid]
         if len(ts):
             out.fix = (float(lat[0]), float(lon[0]))
-            unit = epoch_unit(ts)
-            if unit is not None:
-                t = (ts - ts[0]) * unit
-                out.utc_start = float(ts[0] * unit)
-            else:
-                t = to_seconds(ts, duration_s, origin)
-            if len(ts) >= 2:
-                dist = haversine_m(lat[:-1], lon[:-1], lat[1:], lon[1:])
-                dt = np.diff(t)
-                with np.errstate(divide="ignore", invalid="ignore"):
-                    v = np.where(dt > 0, dist / np.where(dt > 0, dt, 1), np.nan)
-                ok = np.isfinite(v) & (v < MAX_SPEED_MPS)
-                if ok.any():
-                    mid = (t[:-1] + t[1:]) / 2
-                    out.speed = per_second(mid[ok], v[ok], n, "max")
-                    out.median_speed = float(np.median(v[ok]))
+            clock = stream_clock(ts, *_declared(gps_path, "gps", camera))
+            out.notes += [clock.warning] if clock.warning else []
+            if clock.unit:
+                secs = ts * UNITS[clock.unit]
+                if len(ts) >= 2:
+                    mid, v = _speeds(lat, lon, secs)
+                    out.median_speed = float(np.median(v)) if len(v) else None
+                if is_epoch(secs):
+                    out.utc_mid = float(np.median(secs))
+                    out.notes.append("gps: timestamps are UTC, not the camera clock; speed peaks not placed in time")
+                elif origin is not None and len(ts) >= 2 and len(v):
+                    out.speed = per_second(mid - origin, v, n, "max")
     return out
 
 
@@ -2240,7 +3089,7 @@ def frame_series(frames: list[dict], n: int, scene_full: float) -> FrameSeries:
 - [ ] **Step 5: Run the tests**
 
 Run: `uv run pytest tests/test_signals.py -q`
-Expected: PASS (`9 passed`)
+Expected: PASS (`15 passed`)
 
 - [ ] **Step 6: Commit**
 
@@ -2251,7 +3100,7 @@ git commit -m "feat: per-second gyro, GPS speed, scene and look signals"
 
 ---
 
-### Task 8: Scoring maths
+### Task 10: Scoring maths
 
 **Files:**
 - Create: `editz/scoring.py`
@@ -2261,8 +3110,8 @@ git commit -m "feat: per-second gyro, GPS speed, scene and look signals"
 
 - The spec's formula, per second: `score = w_gyro·gyro + w_speed·speed + w_scene·scene + w_look·look`, with the spec's defaults (travel 0.15/0.15/0.30/0.40, action 0.35/0.25/0.20/0.20) from `[candidates.travel|action]`.
 - **Content type** per source (spec: "sustained speed or gyro variance above a threshold means action"): median GPS speed ≥ `action_speed_mps` (3 m/s, faster than walking) or gyro variance ≥ `action_gyro_var` (0.5 (rad/s)², i.e. a 0.7 rad/s ≈ 40°/s spread). `content_type = "travel" | "action"` in config overrides.
-- **Missing signals** are dropped and the remaining weights rescaled to sum to 1 (a clip without GPS isn't penalised against one with GPS). This is a deviation from a literal reading of the formula, recorded in the self-review.
-- **Normalisation** to 0..1 happens in Task 9: gyro by the project-wide 95th percentile (unit-free, with a floor of `gyro_floor` = 1 rad/s so calm footage doesn't stretch noise to full scale), speed by `speed_full_mps` (20 m/s), scene by `scene_full`; look is already 0..1.
+- **Missing or unaligned signals** (no telemetry, no GPS fix, unknown units, UTC-only GPS, `first_timestamp` that fits no clock) are dropped and the remaining weights rescaled to sum to 1, so such a clip isn't penalised against one with aligned telemetry. This is a deviation from a literal reading of the formula, recorded in the self-review.
+- **Normalisation** to 0..1 happens in Task 11: gyro by the project-wide 95th percentile (unit-free, with a floor of `gyro_floor` = 1 rad/s so calm footage doesn't stretch noise to full scale), speed by `speed_full_mps` (20 m/s), scene by `scene_full`; look is already 0..1.
 - **Smoothing:** centred moving average over `smooth_s` = 3 s (edges average what exists).
 - **Peak-picking:** local maxima in descending score; each grows while `window_frac`·peak (0.7) ≤ score ≤ peak, so it never climbs into a higher neighbour, then is clamped to 2–8 s around the peak and kept inside the clip. A peak inside an accepted window, or a window overlapping one by more than half its length, is dropped.
 
@@ -2516,7 +3365,7 @@ git commit -m "feat: candidate scoring, smoothing and window picking"
 
 ---
 
-### Task 9: Candidates stage
+### Task 11: Candidates stage
 
 **Files:**
 - Create: `editz/candidates.py`
@@ -2524,11 +3373,30 @@ git commit -m "feat: candidate scoring, smoothing and window picking"
 
 - [ ] **Step 1: Decisions**
 
-- All video sources are scored, their windows pooled, sorted by peak score (ties: source id, then start) and the top `[candidates] top_n` (40, the spec's Scout budget) kept and ranked 1..N. A candidate id is `<source>-<peak ms, 7 digits>`; each peak is a distinct second, so ids are unique within a source and stable across re-runs with the same footage.
-- **Keyframes (4–6 per candidate), for Scout:** k1–k4 are `direction` views at the peak, yaw 0/90/180/−90, 100° wide (640×360): four 100° views cover the whole 360° horizon with 10° overlap, so Scout can choose the best yaw itself instead of trusting one guess. k5 (and k6 for windows ≥ 4 s) are `moment` views at 15% and 85% through the window, facing the **active yaw**, so Scout sees how the moment develops where it happens. The four direction views come from one ffmpeg run (`split=4`).
-- **Active yaw** = the centre of the 45° sector (horizon band of a 256×128 grey frame) with the most change between peak − 0.25 s and peak + 0.25 s; on a static shot, the sector with the most detail.
-- **Golden hour** (Assumption 5): `golden_basis = "sun"` with `sun_elevation` when GPS gave a fix and a UTC time, else `"frames"`.
-- `keyframes/` is wiped before rendering so a re-run never leaves keyframes of candidates that dropped out. `analysis/<id>.signals.json` records every per-second series and the weights used, for tuning.
+**Ranking and ids:**
+- All video sources are scored and their windows pooled. Windows are sorted by peak score (ties: source id, then start), and the top `[candidates] top_n` (40, the spec's Scout budget) are kept and ranked 1..N.
+- A candidate id is `<source>-<peak ms, 7 digits>`: unique per source and stable across re-runs.
+
+**Keyframes (4–6 per candidate, for Scout; proxy-space hints):**
+- k1–k4 are `direction` views at the peak: yaw 0/90/180/−90, 100° wide, 640×360. Four 100° views cover the whole horizon with 10° overlap, so Scout chooses the best yaw itself.
+- k5 (and k6 for windows ≥ 4 s) are `moment` views at 15% and 85% through the window, facing the **active yaw**: the 45° sector with the most change between peak ± 0.25 s, or with the most detail on a static shot.
+
+**Golden hour:** Assumption 5.
+
+**Freshness** (reviewer regression B3): `candidates.json` stores `candidates_fingerprint()`, a hash of:
+- video source ids, files and LRVs;
+- each proxy's fingerprint and file stat;
+- each source's telemetry files (stats);
+- the whole `[candidates]` config;
+- a schema version.
+
+`current_candidates()` reuses the file only when that matches **and** every referenced keyframe exists. Adding a clip, rebuilding a proxy, re-extracting telemetry or changing a weight therefore all recompute.
+
+**Per-source cache:** signals live in `analysis/<id>/signals.json` under their own fingerprint (proxy, telemetry, duration, analysis fps, scene scale). Re-scoring after adding a clip or changing weights decodes nothing that didn't change.
+
+**Publishing** (reviewer regressions B3b/B3c): keyframes and `candidates.json` go into a new `candidates/gen-<n>/`. The generation is validated (every keyframe exists, non-empty), then committed through `generations.py`. A failed render, a failed write or a failed manifest switch leaves the previous result live with all its keyframes.
+
+**Paths:** keyframe paths are recorded relative to the project folder from the unresolved generation path. `source_dir()` resolves symlinks, and `/tmp` is one on macOS.
 
 - [ ] **Step 2: Write the failing tests**
 
@@ -2541,11 +3409,15 @@ import numpy as np
 import pytest
 from media import equirect_clip, install_proxy, moving_box_clip, needs_ffmpeg, new_project, write_telemetry
 
+import editz.generations as generations
 from editz.candidates import (
-    CandidatesError, active_yaw, golden_hour, load_candidates, moment_times, run_candidates,
+    CandidatesError, active_yaw, candidates_fingerprint, current_candidates, golden_hour, load_candidates,
+    moment_times, run_candidates,
 )
+from editz.ff import FFmpegError
 from editz.config import CandidatesConfig, Config
 from editz.ffprobe import probe_file
+from editz.project import load_project
 from editz.scoring import Window
 from editz.signals import FrameSeries, Telemetry
 
@@ -2558,9 +3430,9 @@ def _fs(warmth: float, luma: float) -> FrameSeries:
 
 
 def test_golden_hour_from_sun_when_gps_has_time():
-    tel = Telemetry(fix=(27.7172, 85.3240), utc_start=SUNSET_KTM_MS / 1000)
-    assert golden_hour(tel, _fs(0, 0.5), Window(0, 4, 2, 1), CandidatesConfig()) == (True, "sun", 0.93)
-    noon = Telemetry(fix=(27.7172, 85.3240), utc_start=SUNSET_KTM_MS / 1000 - 5.5 * 3600)
+    tel = Telemetry(fix=(27.7172, 85.3240), utc_mid=SUNSET_KTM_MS / 1000)
+    assert golden_hour(tel, _fs(0, 0.5), Window(0, 4, 2, 1), CandidatesConfig()) == (True, "sun", 0.94)
+    noon = Telemetry(fix=(27.7172, 85.3240), utc_mid=SUNSET_KTM_MS / 1000 - 5.5 * 3600)
     golden, basis, elev = golden_hour(noon, _fs(0.2, 0.5), Window(0, 4, 2, 1), CandidatesConfig())
     assert (golden, basis) == (False, "sun") and elev > 50
 
@@ -2612,21 +3484,38 @@ def test_candidates_travel_without_telemetry(tmp_path: Path):
         info = probe_file(project.root / k.path)
         assert (info.width, info.height) == (640, 360)
     assert load_candidates(project) == result
-    assert (project.root / "analysis" / f"{sid}.signals.json").exists()
+    assert (project.root / "analysis" / sid / "signals.json").exists()
+    assert (project.root / "analysis" / sid / "scores.json").exists()
+    assert result.fingerprint == candidates_fingerprint(project, Config())
+    assert current_candidates(project, Config()) == result
+    (project.root / c.keyframes[0].path).unlink()  # a referenced keyframe went missing: not current
+    assert current_candidates(project, Config()) is None
 
 
 @needs_ffmpeg
 def test_candidates_action_with_gps_sun(tmp_path: Path):
     project, (sid,) = _project(tmp_path)
-    write_telemetry(project, sid, gps_epoch_ms=SUNSET_KTM_MS)  # gyro burst at 9-10 s
+    write_telemetry(project, sid, gps_epoch_ms=SUNSET_KTM_MS)  # gyro burst at 9-10 s, GPS on UTC
     result = run_candidates(project, Config())
-    assert result.sources[0].content_type == "action"
-    assert result.sources[0].weights == {"gyro": 0.35, "speed": 0.25, "scene": 0.2, "look": 0.2}
+    src = result.sources[0]
+    assert src.content_type == "action"
+    # UTC GPS can't be placed on the video timeline: speed is dropped and the action weights rescaled
+    assert src.weights == pytest.approx({"gyro": 0.4667, "scene": 0.2667, "look": 0.2667})
+    assert any("UTC" in n for n in src.notes)
     c = result.candidates[0]
-    assert set(c.signals) == {"gyro", "speed", "scene", "look"}
+    assert set(c.signals) == {"gyro", "scene", "look"}
     assert c.out_s >= 9.5  # the gyro burst pulls the window towards 9-10 s
     assert (c.golden_hour, c.golden_basis) == (True, "sun")
     assert c.sun_elevation == pytest.approx(1.0, abs=0.3)
+
+
+@needs_ffmpeg
+def test_candidates_use_camera_clock_gps_speed(tmp_path: Path):
+    project, (sid,) = _project(tmp_path)
+    write_telemetry(project, sid, burst=None, speed_mps=1.0)  # GPS on the camera clock: aligned
+    result = run_candidates(project, Config())
+    assert result.sources[0].weights == {"gyro": 0.15, "speed": 0.15, "scene": 0.3, "look": 0.4}
+    assert set(result.candidates[0].signals) == {"gyro", "speed", "scene", "look"}
 
 
 @needs_ffmpeg
@@ -2636,7 +3525,7 @@ def test_candidates_ranked_across_sources_and_capped(tmp_path: Path):
     assert [(c.rank, c.source) for c in result.candidates] == [(1, sids[0]), (2, sids[1])]
     capped = run_candidates(project, Config(candidates=CandidatesConfig(top_n=1)))
     assert len(capped.candidates) == 1
-    assert not (project.root / "keyframes" / result.candidates[1].id).exists()  # stale keyframes removed
+    assert not (project.root / result.candidates[1].keyframes[0].path).exists()  # old generation removed
 
 
 def test_candidates_need_proxies(tmp_path: Path):
@@ -2645,6 +3534,65 @@ def test_candidates_need_proxies(tmp_path: Path):
         run_candidates(project, Config())
     with pytest.raises(CandidatesError, match="editz candidates trip"):
         load_candidates(project)
+
+
+@needs_ffmpeg
+def test_failed_regeneration_keeps_the_previous_result(tmp_path: Path):
+    """Reviewer regression B3b: a forced rebuild that fails part-way leaves the old result intact."""
+    project, _ = _project(tmp_path)
+    old = run_candidates(project, Config())
+    old_paths = [project.root / k.path for c in old.candidates for k in c.keyframes]
+    assert old_paths and all(p.is_file() for p in old_paths)
+    with pytest.raises(FFmpegError):
+        run_candidates(project, Config(), run=lambda cmd, timeout: (1, "", "injected render failure"))
+    assert all(p.is_file() for p in old_paths)
+    assert load_candidates(project) == old
+    assert [p.name for p in (project.root / "candidates").iterdir() if p.name.startswith("gen-")] == ["gen-1"]
+
+
+@needs_ffmpeg
+def test_failed_commit_keeps_the_previous_result(tmp_path: Path, monkeypatch):
+    """Reviewer regression B3c: even a failure at the very last step (the manifest write) leaves the old
+    candidates.json live with every keyframe it references."""
+    project, _ = _project(tmp_path)
+    old = run_candidates(project, Config())
+    real = generations.write_json
+
+    def fail_manifest(path, data):
+        if path.name == "current.json":
+            raise OSError("injected manifest failure")
+        return real(path, data)
+
+    monkeypatch.setattr(generations, "write_json", fail_manifest)
+    with pytest.raises(OSError, match="injected"):
+        run_candidates(project, Config(candidates=CandidatesConfig(top_n=1)))
+    monkeypatch.undo()
+    assert load_candidates(project) == old
+    assert all((project.root / k.path).is_file() for c in old.candidates for k in c.keyframes)
+
+
+@needs_ffmpeg
+def test_signals_cached_per_source(tmp_path: Path):
+    project, (sid,) = _project(tmp_path)
+    run_candidates(project, Config())
+    cache = project.root / "analysis" / sid / "signals.json"
+    before = cache.stat().st_mtime_ns
+    run_candidates(project, Config(candidates=CandidatesConfig(top_n=1)))  # scoring config only: cache reused
+    assert cache.stat().st_mtime_ns == before
+    write_telemetry(project, sid)  # new telemetry: recomputed
+    run_candidates(project, Config())
+    assert cache.stat().st_mtime_ns != before
+
+
+@needs_ffmpeg
+def test_project_behind_a_symlink(tmp_path: Path):
+    (tmp_path / "real").mkdir()
+    (tmp_path / "link").symlink_to(tmp_path / "real")  # like /tmp -> /private/tmp on macOS
+    _project(tmp_path / "link")
+    project = load_project(tmp_path / "link" / "projects", "trip")  # by name, as the CLI does: root not resolved
+    result = run_candidates(project, Config())
+    k = result.candidates[0].keyframes[0]
+    assert k.path.startswith("candidates/gen-1/keyframes/") and (project.root / k.path).is_file()
 ```
 
 - [ ] **Step 3: Run them to verify they fail**
@@ -2657,7 +3605,7 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'editz.candidates'`
 Create `editz/candidates.py`:
 
 ```python
-"""editz candidates: rank 2-8 s windows across every source -> candidates.json + keyframes/<id>/k*.jpg.
+"""editz candidates: rank 2-8 s windows across every source -> candidates/gen-<n>/{candidates.json,keyframes/}.
 
 Per source: per-second signals (signals.py), content type and weights (scoring.py), smoothing and
 peak-picking. Then the top [candidates] top_n windows across all sources get a golden-hour flag, the
@@ -2666,20 +3614,32 @@ yaw with the most motion, and 4-6 flat keyframes for Scout:
          with overlap), so Scout can pick the best yaw without guessing where the action is;
   k5(-k6) "moment": early and late in the window (one, late, for windows under 4 s) at the most-active
          yaw, so Scout sees how the moment develops where it happens.
+All yaw/pitch here are proxy-space scouting hints (see the coordinate contract in track.py).
+
+Freshness: candidates.json records a fingerprint of everything it depends on (source ids and files,
+proxy fingerprints, telemetry, [candidates] config, schema version). It is reused only when that matches
+and every keyframe it references exists. Per-source signals are cached separately in
+analysis/<id>/signals.json under their own fingerprint, so adding one clip doesn't re-decode the others.
+candidates.json and its keyframes are written into a new generation folder; candidates/current.json is
+repointed (the only commit point, generations.py) after everything rendered, so a failed or interrupted
+run leaves the previous result live. Always read through load_candidates()/candidates_path().
 """
-import shutil
+import hashlib
+import json
+import os
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
 import numpy as np
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
+from editz import generations
 from editz.config import CandidatesConfig, Config
 from editz.ff import BytesRunner, ffmpeg, gray_frame, run_bytes, run_ffmpeg
 from editz.fsutil import read_json, write_json
 from editz.proc import run_capture
-from editz.project import Project
+from editz.project import Project, Source, source_dir
 from editz.proxy import ProxyError, load_meta, proxy_path
 from editz.scoring import (
     Window, classify, combine, effective_weights, pick_windows, robust_scale, smooth, window_means,
@@ -2689,6 +3649,8 @@ from editz.signals import FrameSeries, Telemetry, frame_series, frame_stats, loa
 from editz.sun import sun_elevation
 from editz.views import View, wrap_yaw
 
+CANDIDATES_VERSION = 2
+SIGNALS_VERSION = 2
 DIRECTION_YAWS = (0.0, 90.0, 180.0, -90.0)
 SECTORS = 8  # active-yaw resolution: 45 degrees
 
@@ -2736,32 +3698,99 @@ class SourceAnalysis(BaseModel):
     duration_s: float
     weights: dict[str, float]
     windows: int
+    notes: list[str] = []  # telemetry unit/alignment warnings
 
 
 class CandidatesFile(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    version: Literal[1] = 1
+    version: Literal[2] = 2
+    fingerprint: str = ""  # candidates_fingerprint() of the inputs this was computed from
     sources: list[SourceAnalysis] = []
     candidates: list[Candidate] = []
 
 
+def candidates_dir(project: Project) -> Path:
+    return project.root / "candidates"
+
+
 def candidates_path(project: Project) -> Path:
-    return project.root / "candidates.json"
+    """The live candidates.json (raises CandidatesError if nothing was committed yet)."""
+    gen = generations.current(candidates_dir(project))
+    if gen is None or not (gen / "candidates.json").is_file():
+        raise CandidatesError(f"no candidates yet; run `editz candidates {project.name}`")
+    return gen / "candidates.json"
 
 
 def load_candidates(project: Project) -> CandidatesFile:
     path = candidates_path(project)
-    if not path.exists():
-        raise CandidatesError(f"no candidates.json; run `editz candidates {project.name}`")
-    return CandidatesFile.model_validate(read_json(path))
+    try:
+        return CandidatesFile.model_validate(read_json(path))
+    except (ValueError, ValidationError) as e:
+        raise CandidatesError(f"{path} is unreadable or from an older editz ({e}); re-run `editz candidates`") from e
+
+
+def _digest(payload) -> str:
+    return hashlib.sha256(json.dumps(payload, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def _stat(path: Path) -> list | None:
+    return [path.name, path.stat().st_size, path.stat().st_mtime_ns] if path.exists() else None
+
+
+def telemetry_fingerprint(project: Project, source_id: str) -> str | None:
+    tel = source_dir(project.root, "telemetry", source_id)
+    if not (tel / "summary.json").exists():
+        return None
+    return _digest([_stat(tel / name) for name in sorted(os.listdir(tel)) if not name.startswith(".")])
+
+
+def _proxy_fingerprint(project: Project, source_id: str) -> str | None:
+    try:
+        meta = load_meta(project, source_id)
+    except (ProxyError, ValueError):
+        return None
+    return _digest([meta.fingerprint, _stat(proxy_path(project, source_id))])
+
+
+def _videos(project: Project) -> list[Source]:
+    return [s for s in project.manifest.sources if s.kind == "video"]
+
+
+def candidates_fingerprint(project: Project, cfg: Config) -> str:
+    """Everything candidates.json depends on. Missing proxies/telemetry count as None (and so as a change)."""
+    return _digest({
+        "v": CANDIDATES_VERSION,
+        "config": cfg.candidates.model_dump(mode="json"),
+        "sources": [{"id": s.id, "files": s.files, "lrv": s.lrv, "proxy": _proxy_fingerprint(project, s.id),
+                     "telemetry": telemetry_fingerprint(project, s.id)} for s in _videos(project)],
+    })
+
+
+def current_candidates(project: Project, cfg: Config) -> CandidatesFile | None:
+    """The existing candidates.json if it is up to date and every keyframe it references exists, else None."""
+    try:
+        result = load_candidates(project)
+    except CandidatesError:
+        return None
+    if result.fingerprint != candidates_fingerprint(project, cfg):
+        return None
+    for c in result.candidates:
+        for k in c.keyframes:
+            path = project.root / k.path
+            if not path.is_file() or path.stat().st_size == 0:
+                return None
+    return result
 
 
 def golden_hour(tel: Telemetry, fs: FrameSeries, w: Window, cfg: CandidatesConfig) -> tuple[bool, str, float | None]:
-    """Sun elevation from the GPS fix + GPS UTC time when both exist, else warm light at moderate exposure."""
-    mid = (w.in_s + w.out_s) / 2
-    if tel.fix is not None and tel.utc_start is not None:
-        elev = sun_elevation(tel.fix[0], tel.fix[1], datetime.fromtimestamp(tel.utc_start + mid, UTC))
+    """Sun elevation at the GPS fix when GPS gives UTC time, else warm light at moderate exposure.
+
+    UTC GPS timestamps can't be placed on the video timeline (see timebase.py), so the sun is taken at the
+    clip's middle fix; it moves ~0.25 degrees a minute, so this is fine for clips up to tens of minutes.
+    """
+    if tel.fix is not None and tel.utc_mid is not None:
+        elev = sun_elevation(tel.fix[0], tel.fix[1], datetime.fromtimestamp(tel.utc_mid, UTC))
         return cfg.golden_sun_min <= elev <= cfg.golden_sun_max, "sun", round(elev, 2)
     means = window_means({"warmth": fs.warmth, "luma": fs.luma}, w)
     golden = means["warmth"] >= cfg.golden_warmth and 0.15 <= means["luma"] <= 0.65
@@ -2788,13 +3817,15 @@ def moment_times(w: Window) -> list[float]:
 
 
 def render_keyframes(
-    project: Project, proxy: Path, cand_id: str, w: Window, yaw: float, cfg: CandidatesConfig,
+    project: Project, gen: Path, proxy: Path, cand_id: str, w: Window, yaw: float, cfg: CandidatesConfig,
     run: CaptureRunner = run_capture,
 ) -> list[Keyframe]:
-    out_dir = project.root / "keyframes" / cand_id
+    """Render into <gen>/keyframes/<cand_id>/; paths are recorded relative to the project folder."""
+    out_dir = source_dir(gen, "keyframes", cand_id)
     out_dir.mkdir(parents=True, exist_ok=True)
     size = (cfg.keyframe_width, cfg.keyframe_height)
-    rel = lambda name: str((out_dir / name).relative_to(project.root))  # noqa: E731
+    # gen is project.root/candidates/gen-<n> (source_dir resolves symlinks, so don't derive paths from out_dir)
+    rel = lambda name: str((gen / "keyframes" / cand_id / name).relative_to(project.root))  # noqa: E731
     views = [View(y, 0.0, cfg.keyframe_fov, *size) for y in DIRECTION_YAWS]
     graph = f"[0:v]split={len(views)}" + "".join(f"[s{i}]" for i in range(len(views))) + ";"
     graph += ";".join(f"[s{i}]{v.v360()}[o{i}]" for i, v in enumerate(views))
@@ -2823,24 +3854,79 @@ def _signals_for(tel: Telemetry, fs: FrameSeries, gyro_scale: float, cfg: Candid
     return out
 
 
+def _arr(x) -> list | None:
+    return None if x is None else np.asarray(x, dtype=np.float64).tolist()
+
+
+def source_signals(
+    project: Project, source: Source, duration_s: float, cfg: CandidatesConfig, run: CaptureRunner = run_capture
+) -> tuple[Telemetry, FrameSeries]:
+    """Per-source signals, cached in analysis/<id>/signals.json under their own fingerprint."""
+    out = source_dir(project.root, "analysis", source.id)
+    key = _digest({"v": SIGNALS_VERSION, "proxy": _proxy_fingerprint(project, source.id),
+                   "telemetry": telemetry_fingerprint(project, source.id), "duration_s": duration_s,
+                   "analysis_fps": cfg.analysis_fps, "scene_full": cfg.scene_full})
+    cache = out / "signals.json"
+    if cache.exists():
+        data = read_json(cache)
+        if data.get("key") == key:
+            tel = data["telemetry"]
+            opt = lambda v: None if v is None else np.array(v)  # noqa: E731
+            return (Telemetry(gyro_rms=opt(tel["gyro_rms"]), gyro_var=tel["gyro_var"], speed=opt(tel["speed"]),
+                              median_speed=tel["median_speed"], fix=tuple(tel["fix"]) if tel["fix"] else None,
+                              utc_mid=tel["utc_mid"], notes=tel["notes"]),
+                    FrameSeries(**{k: np.array(v) for k, v in data["frames"].items()}))
+    tel = load_telemetry(source_dir(project.root, "telemetry", source.id), duration_s)
+    stats = frame_stats(proxy_path(project, source.id), cfg.analysis_fps, out / "frames.json", run)
+    fs = frame_series(stats, n_seconds(duration_s), cfg.scene_full)
+    write_json(cache, {
+        "key": key,
+        "telemetry": {"gyro_rms": _arr(tel.gyro_rms), "gyro_var": tel.gyro_var, "speed": _arr(tel.speed),
+                      "median_speed": tel.median_speed, "fix": list(tel.fix) if tel.fix else None,
+                      "utc_mid": tel.utc_mid, "notes": tel.notes},
+        "frames": {k: _arr(getattr(fs, k)) for k in ("scene", "look", "warmth", "luma")},
+    })
+    return tel, fs
+
+
+def publish_candidates(project: Project, result: CandidatesFile) -> Path:
+    """Commit a CandidatesFile whose keyframes already exist (e.g. hand-edited, or in tests) as a new generation."""
+    _validate(project, result)
+    base = candidates_dir(project)
+    gen = generations.new(base)
+    try:
+        write_json(gen / "candidates.json", result.model_dump(mode="json"))
+        generations.commit(base, gen)
+    except BaseException:
+        generations.discard(gen)
+        raise
+    return gen / "candidates.json"
+
+
+def _validate(project: Project, result: CandidatesFile) -> None:
+    for c in result.candidates:
+        for k in c.keyframes:
+            path = project.root / k.path
+            if not path.is_file() or path.stat().st_size == 0:
+                raise CandidatesError(f"keyframe {k.path} was not rendered")
+
+
 def run_candidates(
     project: Project, cfg: Config, run: CaptureRunner = run_capture, frames: BytesRunner = run_bytes
 ) -> CandidatesFile:
     c = cfg.candidates
-    videos = [s for s in project.manifest.sources if s.kind == "video"]
+    videos = _videos(project)
     if not videos:
         raise CandidatesError("no video sources in the project")
+    fingerprint = candidates_fingerprint(project, cfg)
     loaded = []
     for source in videos:
         try:
             meta = load_meta(project, source.id)
         except ProxyError as e:
             raise CandidatesError(str(e)) from e
-        n = n_seconds(meta.duration_s)
-        tel = load_telemetry(project.telemetry_dir / source.id, meta.duration_s)
-        stats = frame_stats(proxy_path(project, source.id), c.analysis_fps,
-                            project.root / "analysis" / f"{source.id}.frames.json", run)
-        loaded.append((source, meta, tel, frame_series(stats, n, c.scene_full)))
+        tel, fs = source_signals(project, source, meta.duration_s, c, run)
+        loaded.append((source, meta, tel, fs))
     gyro_scale = max(c.gyro_floor, robust_scale([tel.gyro_rms for _, _, tel, _ in loaded]))
     durations = {source.id: meta.duration_s for source, meta, _, _ in loaded}
 
@@ -2853,48 +3939,56 @@ def run_candidates(
         raw = combine(signals, weights)
         smoothed = smooth(raw, c.smooth_s)
         windows = pick_windows(smoothed, meta.duration_s, c.min_len_s, c.max_len_s, c.window_frac)
-        write_json(project.root / "analysis" / f"{source.id}.signals.json", {
+        write_json(source_dir(project.root, "analysis", source.id) / "scores.json", {
             "weights": weights, "content_type": kind,
             **{k: np.round(v, 4).tolist() for k, v in signals.items()},
             "score": np.round(raw, 4).tolist(), "smoothed": np.round(smoothed, 4).tolist(),
         })
         analyses.append(SourceAnalysis(id=source.id, content_type=kind, reason=reason, duration_s=meta.duration_s,
-                                       weights={k: round(v, 4) for k, v in weights.items()}, windows=len(windows)))
+                                       weights={k: round(v, 4) for k, v in weights.items()}, windows=len(windows),
+                                       notes=tel.notes))
         pool += [(source.id, w, kind, window_means(signals, w), tel, fs) for w in windows]
 
     pool.sort(key=lambda p: (-p[1].score, p[0], p[1].in_s))
-    shutil.rmtree(project.root / "keyframes", ignore_errors=True)
-    candidates: list[Candidate] = []
-    for rank, (sid, w, kind, means, tel, fs) in enumerate(pool[: c.top_n], start=1):
-        cand_id = f"{sid}-{round(w.peak_s * 1000):07d}"  # one peak per second bin: unique per source
-        proxy = proxy_path(project, sid)
-        yaw = active_yaw(proxy, max(0.0, w.peak_s - 0.25), min(durations[sid] - 0.05, w.peak_s + 0.25), frames)
-        golden, basis, elev = golden_hour(tel, fs, w, c)
-        candidates.append(Candidate(
-            id=cand_id, rank=rank, source=sid, in_s=w.in_s, out_s=w.out_s, peak_s=w.peak_s, score=w.score,
-            content_type=kind, signals=means, golden_hour=golden, golden_basis=basis, sun_elevation=elev,
-            active_yaw=yaw, keyframes=render_keyframes(project, proxy, cand_id, w, yaw, c, run),
-        ))
-    result = CandidatesFile(sources=analyses, candidates=candidates)
-    write_json(candidates_path(project), result.model_dump(mode="json"))
+    base = candidates_dir(project)
+    gen = generations.new(base)
+    try:
+        candidates: list[Candidate] = []
+        for rank, (sid, w, kind, means, tel, fs) in enumerate(pool[: c.top_n], start=1):
+            cand_id = f"{sid}-{round(w.peak_s * 1000):07d}"  # one peak per second bin: unique per source
+            proxy = proxy_path(project, sid)
+            yaw = active_yaw(proxy, max(0.0, w.peak_s - 0.25), min(durations[sid] - 0.05, w.peak_s + 0.25), frames)
+            golden, basis, elev = golden_hour(tel, fs, w, c)
+            candidates.append(Candidate(
+                id=cand_id, rank=rank, source=sid, in_s=w.in_s, out_s=w.out_s, peak_s=w.peak_s, score=w.score,
+                content_type=kind, signals=means, golden_hour=golden, golden_basis=basis, sun_elevation=elev,
+                active_yaw=yaw, keyframes=render_keyframes(project, gen, proxy, cand_id, w, yaw, c, run),
+            ))
+        result = CandidatesFile(fingerprint=fingerprint, sources=analyses, candidates=candidates)
+        _validate(project, result)
+        write_json(gen / "candidates.json", result.model_dump(mode="json"))
+        generations.commit(base, gen)
+    except BaseException:
+        generations.discard(gen)
+        raise
     return result
 ```
 
 - [ ] **Step 5: Run the tests**
 
 Run: `uv run pytest tests/test_candidates.py -q`
-Expected: PASS (`8 passed`)
+Expected: PASS (`13 passed`)
 
 - [ ] **Step 6: Commit**
 
 ```bash
 git add editz/candidates.py tests/test_candidates.py
-git commit -m "feat: candidates.json with golden hour, active yaw and keyframes"
+git commit -m "feat: fingerprinted, generation-published candidates with keyframes"
 ```
 
 ---
 
-### Task 10: `editz candidates`
+### Task 12: `editz candidates`
 
 **Files:**
 - Modify: `editz/cli.py`
@@ -2911,20 +4005,22 @@ from media import SID, cli_new
 from typer.testing import CliRunner
 
 import editz.cli as cli
-from editz.candidates import Candidate, CandidatesError, CandidatesFile, SourceAnalysis
+from editz.candidates import (
+    Candidate, CandidatesError, CandidatesFile, SourceAnalysis, candidates_fingerprint, publish_candidates,
+)
 from editz.cli import app
-from editz.fsutil import write_json
+from editz.project import add_sources, load_project
 from editz.status import read_status
 
 runner = CliRunner()
 
 
-def _cands() -> CandidatesFile:
+def _cands(fingerprint: str = "") -> CandidatesFile:
     c = Candidate(id=f"{SID}-0005500", rank=1, source=SID, in_s=4, out_s=8, peak_s=5.5, score=0.7,
                   content_type="travel", signals={"look": 0.9}, golden_hour=True, golden_basis="frames",
                   active_yaw=-22.5, keyframes=[])
     s = SourceAnalysis(id=SID, content_type="travel", reason="slow", duration_s=12, weights={"look": 1.0}, windows=1)
-    return CandidatesFile(sources=[s], candidates=[c])
+    return CandidatesFile(fingerprint=fingerprint, sources=[s], candidates=[c])
 
 
 def test_candidates_runs_then_skips(tmp_path: Path, monkeypatch):
@@ -2932,9 +4028,10 @@ def test_candidates_runs_then_skips(tmp_path: Path, monkeypatch):
     calls = []
 
     def fake(project, cfg):
-        calls.append(1)
-        write_json(root / "candidates.json", _cands().model_dump(mode="json"))
-        return _cands()
+        calls.append([s.id for s in project.manifest.sources])
+        result = _cands(candidates_fingerprint(project, cfg))
+        publish_candidates(project, result)
+        return result
 
     monkeypatch.setattr(cli, "run_candidates", fake)
     result = runner.invoke(app, ["candidates", "trip"])
@@ -2945,6 +4042,45 @@ def test_candidates_runs_then_skips(tmp_path: Path, monkeypatch):
     assert result.exit_code == 0 and len(calls) == 1
     assert read_status(root, "candidates").status == "skipped"
     assert runner.invoke(app, ["candidates", "trip", "--force"]).exit_code == 0 and len(calls) == 2
+
+
+def test_adding_a_source_invalidates_candidates(tmp_path: Path, monkeypatch):
+    """Reviewer regression B3: after `editz add`, candidates are recomputed with the new clip."""
+    root = cli_new(tmp_path)
+    calls = []
+
+    def fake(project, cfg):
+        calls.append([s.id for s in project.manifest.sources])
+        result = _cands(candidates_fingerprint(project, cfg))
+        publish_candidates(project, result)
+        return result
+
+    monkeypatch.setattr(cli, "run_candidates", fake)
+    assert runner.invoke(app, ["candidates", "trip"]).exit_code == 0
+    (tmp_path / "more").mkdir()
+    (tmp_path / "more" / "VID_20261013_080000_00_001.insv").write_bytes(b"y")
+    add_sources(load_project(root.parent, "trip"), [tmp_path / "more"])
+    result = runner.invoke(app, ["candidates", "trip"])
+    assert result.exit_code == 0, result.output
+    assert calls == [[SID], [SID, "VID_20261013_080000_001"]]
+
+
+def test_changed_config_invalidates_candidates(tmp_path: Path, monkeypatch):
+    cli_new(tmp_path)
+    calls = []
+
+    def fake(project, cfg):
+        calls.append(1)
+        result = _cands(candidates_fingerprint(project, cfg))
+        publish_candidates(project, result)
+        return result
+
+    monkeypatch.setattr(cli, "run_candidates", fake)
+    assert runner.invoke(app, ["candidates", "trip"]).exit_code == 0
+    cfg = tmp_path / "config.toml"
+    cfg.write_text("[candidates]\ntop_n = 5\n")
+    monkeypatch.setenv("EDITZ_CONFIG", str(cfg))
+    assert runner.invoke(app, ["candidates", "trip"]).exit_code == 0 and len(calls) == 2
 
 
 def test_candidates_failure(tmp_path: Path, monkeypatch):
@@ -2975,7 +4111,7 @@ from editz.config import Config, SdkConfig, find_config_path, load_config, proje
 with:
 
 ```python
-from editz.candidates import CandidatesError, candidates_path, load_candidates, run_candidates
+from editz.candidates import CandidatesError, candidates_path, current_candidates, run_candidates
 from editz.config import Config, SdkConfig, find_config_path, load_config, projects_root
 ```
 
@@ -2992,15 +4128,17 @@ def candidates(project_name: ProjectArg, force: ForceOpt = False) -> None:
     cfg, project = _project(project_name)
     try:
         with stage(project.root, "candidates") as run:
-            if candidates_path(project).exists() and not force:
-                run.skip("candidates.json exists (use --force to redo)")
-                result = load_candidates(project)
+            result = None if force else current_candidates(project, cfg)
+            if result is not None:
+                run.skip("candidates.json is up to date (use --force to redo)")
             else:
                 result = run_candidates(project, cfg)
     except (CandidatesError, ProjectError, ProxyError, FFmpegError) as e:
         raise _fail(str(e)) from e
     for s in result.sources:
         typer.echo(f"{s.id}: {s.content_type} ({s.reason}); {s.windows} window(s)")
+        for note in s.notes:
+            typer.echo(f"  ! {s.id}: {note}", err=True)
     for c in result.candidates[:10]:
         golden = "  golden hour" if c.golden_hour else ""
         typer.echo(f"#{c.rank} {c.id}  {c.in_s:g}-{c.out_s:g} s  score {c.score:.3f}  yaw {c.active_yaw:g}{golden}")
@@ -3010,18 +4148,18 @@ def candidates(project_name: ProjectArg, force: ForceOpt = False) -> None:
 - [ ] **Step 5: Run the suite**
 
 Run: `uv run pytest -q`
-Expected: PASS (`248 passed, 4 skipped`)
+Expected: PASS (`370 passed, 10 skipped`)
 
 - [ ] **Step 6: Commit**
 
 ```bash
 git add editz/cli.py tests/test_cli_candidates.py
-git commit -m "feat: editz candidates"
+git commit -m "feat: editz candidates (recomputes when inputs change)"
 ```
 
 ---
 
-### Task 11: Beat analysis
+### Task 13: Beat analysis
 
 **Files:**
 - Create: `editz/beats.py`
@@ -3284,7 +4422,7 @@ git commit -m "feat: beat grid, downbeats, drops and energy with a content-hash 
 
 ---
 
-### Task 12: Music catalog
+### Task 14: Music catalog
 
 **Files:**
 - Create: `editz/music.py`
@@ -3667,7 +4805,7 @@ git commit -m "feat: music library catalog with scan and add"
 
 ---
 
-### Task 13: Jamendo fetch
+### Task 15: Jamendo fetch
 
 **Files:**
 - Create: `editz/jamendo.py`
@@ -3910,7 +5048,7 @@ git commit -m "feat: fetch Creative Commons tracks from Jamendo"
 
 ---
 
-### Task 14: `editz music scan|fetch|add` and `editz beats`
+### Task 16: `editz music scan|fetch|add` and `editz beats`
 
 **Files:**
 - Modify: `editz/cli.py`
@@ -3989,7 +5127,7 @@ Expected: FAIL (`4 failed`): `No such command 'music'` / `No such command 'beats
 In `editz/cli.py`, replace:
 
 ```python
-from editz.candidates import CandidatesError, candidates_path, load_candidates, run_candidates
+from editz.candidates import CandidatesError, candidates_path, current_candidates, run_candidates
 from editz.config import Config, SdkConfig, find_config_path, load_config, projects_root
 ```
 
@@ -3997,7 +5135,7 @@ with:
 
 ```python
 from editz.beats import BeatsError, beats_for
-from editz.candidates import CandidatesError, candidates_path, load_candidates, run_candidates
+from editz.candidates import CandidatesError, candidates_path, current_candidates, run_candidates
 from editz.config import Config, SdkConfig, find_config_path, load_config, music_root, projects_root
 ```
 
@@ -4104,7 +5242,7 @@ def beats(track: Annotated[str, typer.Argument(help="Catalogue id, path under mu
 - [ ] **Step 5: Run the suite**
 
 Run: `uv run pytest -q`
-Expected: PASS (`268 passed, 4 skipped`)
+Expected: PASS (`390 passed, 10 skipped`)
 
 - [ ] **Step 6: Try it on a click track**
 
@@ -4127,7 +5265,7 @@ git commit -m "feat: editz music scan|fetch|add and editz beats"
 
 ---
 
-### Task 15: Subject tracking core
+### Task 17: Subject tracking core
 
 **Files:**
 - Create: `editz/track.py`
@@ -4135,11 +5273,25 @@ git commit -m "feat: editz music scan|fetch|add and editz beats"
 
 - [ ] **Step 1: Decisions**
 
-- Each sampled frame (`[track] fps` = 5) becomes 4 square flat views, yaw 0/90/180/−90 at 100° (`view_size` 640, YOLO's native size), rendered in **one** ffmpeg pass (`split=4` → `v360` ×4 → `hstack`) and streamed as raw BGR, so there is no per-frame process start and no temp files.
-- Detections (cx, cy, w, h in view pixels) map back to yaw/pitch exactly (`flat_to_angles`); angular width/height are measured edge to edge through the box centre. The same object seen in two overlapping views is kept once: preferably the copy not cut by a view border, then the most confident.
-- Tracking runs in an equirect "canvas" (3600×1800, 0.1° per pixel), so a track continues across view borders. The canvas seam is at yaw ±180°, behind the forward direction: a subject crossing it gets a new id (documented limitation).
-- Only classes in `[track] classes` are kept (people, vehicles, boats, animals, board/ski gear, balls, kites). `primary` = the track with ≥ 3 samples maximising samples × mean confidence × √(mean angular area).
-- `Detector` and `Tracker` are protocols. Unit tests use a bright-blob detector and a nearest-neighbour tracker on a synthetic moving box, so the geometry is tested for real without YOLO; Task 16 adds the real ones.
+**Inputs and spaces (the coordinate contract at the top of this plan):**
+- `proxy_input(project, id)` reads the live proxy: `space: "proxy"`, stabilization `{"by": "proxy (<via>)", "flowstate": false}`.
+- `stitched_input(project, key)` reads a Plan 2a `stitched/<key>/` entry that `cached_result()` accepts: `space: "stitched"`.
+  - SDK frames (`kind: "frames"`): each file's source time comes from `result.json`'s `frame_map` (frame / fps), so multi-range entries are handled and nothing is invented in the gaps. For each sample time, the nearest frame within half a sample is used, and the picks are fed through numbered symlinks to ffmpeg's image2 demuxer (the concat demuxer jitters image durations). The stabilization comes from the entry's `job.json` params: stitch type, FlowState, direction lock.
+  - Imported Studio clips (`kind: "video"`) are read directly and marked `import-stitched`.
+  - Times are source seconds: the entry's `frame_range[0] / fps` is its t0.
+
+**Views:** each sampled frame (`[track] fps` = 5) becomes 4 square flat views (yaw 0/90/180/−90 at 100°, `view_size` 640, YOLO's native size), rendered in **one** ffmpeg pass (`split=4` → `v360` ×4 → `hstack`) and streamed as raw BGR.
+
+**Detections:**
+- Detections map back to yaw/pitch exactly (`flat_to_angles`); angular width and height are measured edge to edge through the box centre.
+- An object seen in two overlapping views is kept once: preferably the copy not cut by a view border, then the most confident.
+
+**Tracking:**
+- Tracking runs in an equirect "canvas" (3600×1800, 0.1° per pixel), so a track continues across view borders.
+- The canvas seam is at yaw ±180°, so a subject crossing it gets a new id (documented limitation).
+- Only `[track] classes` are kept. `primary` = the track with ≥ 3 samples maximising samples × mean confidence × √(mean angular area).
+
+**Testing:** `Detector` and `Tracker` are protocols. Unit tests use a bright-blob detector and a nearest-neighbour tracker on a synthetic moving box, through both a proxy and a fake stitched entry, so the geometry and time bases are tested for real without YOLO.
 
 - [ ] **Step 2: Write the failing tests**
 
@@ -4148,15 +5300,19 @@ Create `tests/test_track.py`:
 ```python
 from pathlib import Path
 
+import subprocess
+
 import numpy as np
 import pytest
-from media import SID, install_proxy, moving_box_clip, needs_ffmpeg, new_project
+from media import SID, install_proxy, moving_box_clip, needs_ffmpeg, new_project, write_probe
 
 from editz.config import Config, TrackConfig
 from editz.fsutil import read_json, write_json
-from editz.proxy import ProxyMeta, meta_path, proxy_path
+from editz.proxy import ProxyMeta, publish_proxy
+from editz.stitch import StitchParams
 from editz.track import (
-    SubjectTrack, TrackError, TrackSample, merge_views, primary_track, run_track, to_canvas, views_for,
+    SubjectTrack, TrackError, TrackSample, merge_views, primary_track, proxy_input, run_track, stitched_input,
+    to_canvas, views_for,
 )
 from editz.views import angles_to_flat
 
@@ -4237,9 +5393,11 @@ def test_primary_track():
 @needs_ffmpeg
 def test_track_follows_moving_box(tmp_path: Path):
     project = _project(tmp_path)
-    result, path = run_track(project, SID, CFG, detector=BrightBlobDetector(), tracker=NearestTracker())
-    assert path == project.root / "tracks" / f"{SID}_0.00-4.00.json"
+    result, path = run_track(project, proxy_input(project, SID), CFG, detector=BrightBlobDetector(),
+                             tracker=NearestTracker())
+    assert path == project.root / "tracks" / SID / "proxy-proxy_0.00-4.00.json"
     assert read_json(path)["primary"] == result.primary == 1
+    assert (result.space, result.stabilization["flowstate"]) == ("proxy", False)
     (track,) = result.tracks
     assert track.label == "box" and len(track.samples) == 20
     for s in track.samples:
@@ -4251,8 +5409,8 @@ def test_track_follows_moving_box(tmp_path: Path):
 @needs_ffmpeg
 def test_track_across_view_overlap_and_subrange(tmp_path: Path):
     project = _project(tmp_path, yaw_from=30, yaw_to=60)  # crosses the 40-50 deg overlap of views 0 and 90
-    result, _ = run_track(project, SID, CFG, from_s=1.0, to_s=3.0, detector=BrightBlobDetector(),
-                          tracker=NearestTracker())
+    result, _ = run_track(project, proxy_input(project, SID), CFG, from_s=1.0, to_s=3.0,
+                          detector=BrightBlobDetector(), tracker=NearestTracker())
     (track,) = result.tracks
     assert [s.t for s in track.samples] == [1.0, 1.2, 1.4, 1.6, 1.8, 2.0, 2.2, 2.4, 2.6, 2.8]
     assert all(s.yaw == pytest.approx(30 + 30 * s.t / 4, abs=2.0) for s in track.samples)
@@ -4260,11 +5418,87 @@ def test_track_across_view_overlap_and_subrange(tmp_path: Path):
 
 def test_track_rejects_bad_range(tmp_path: Path):
     project = new_project(tmp_path)
-    write_json(meta_path(project, SID), ProxyMeta(source=SID, via="lrv", layout="equirect", width=960, height=480,
-                                                  fps=10.0, duration_s=4.0).model_dump(mode="json"))
-    proxy_path(project, SID).write_bytes(b"")
+    (tmp_path / "empty.mp4").write_bytes(b"")
+    publish_proxy(project, SID, tmp_path / "empty.mp4", ProxyMeta(source=SID, via="lrv", layout="equirect", width=960,
+                                                                  height=480, fps=10.0, duration_s=4.0))
     with pytest.raises(TrackError, match="bad range"):
-        run_track(project, SID, CFG, from_s=3.0, to_s=2.0, detector=BrightBlobDetector(), tracker=NearestTracker())
+        run_track(project, proxy_input(project, SID), CFG, from_s=3.0, to_s=2.0, detector=BrightBlobDetector(),
+                  tracker=NearestTracker())
+
+
+KEY = "00000000000000aa"
+
+
+def _stitched_entry(tmp_path: Path, kind: str, ranges: tuple = ((10, 30),)):
+    """A Plan 2a stitched/<key>/ entry for source frames `ranges` (default 10-30: 1-3 s) of the moving box,
+    stitched with the spec defaults (DYNAMICSTITCH + FlowState), as Plan 2a's result.json describes it."""
+    project = new_project(tmp_path)
+    write_probe(project, fps=10.0, duration_s=4.0)
+    clip = moving_box_clip(tmp_path / "box.mp4")
+    entry = project.root / "stitched" / KEY
+    (entry / "frames").mkdir(parents=True)
+    params = StitchParams(output_width=960, output_height=480)  # spec defaults: dynamicstitch + FlowState
+    indices = [i for a, b in ranges for i in range(a, b)]
+    write_json(entry / "job.json", {"job": {"source": SID, "frame_ranges": [list(r) for r in ranges],
+                                            "params": params.model_dump(mode="json")},
+                                    "frames": [list(r) for r in ranges], "key": KEY})
+    result = {"ok": True, "key": KEY, "source": SID, "frame_range": [ranges[0][0], ranges[-1][1]],
+              "frame_ranges": [list(r) for r in ranges], "frames": len(indices)}
+    if kind == "frames":  # the real shim names frames by unpadded source index
+        for i in indices:
+            subprocess.run(["ffmpeg", "-v", "error", "-i", str(clip), "-vf", f"select='eq(n,{i})'", "-frames:v", "1",
+                            str(entry / "frames" / f"{i}.jpg")], check=True)
+        result |= {"kind": "frames", "files": [f"{i}.jpg" for i in indices],
+                   "frame_map": [{"file": f"{i}.jpg", "frame": i} for i in indices], "mapping": "by-name"}
+    else:
+        subprocess.run(["ffmpeg", "-v", "error", "-ss", "1", "-t", "2", "-i", str(clip), "-c:v", "libx264",
+                        "-preset", "ultrafast", str(entry / "clip.mp4")], check=True)
+        result |= {"kind": "video", "imported": True, "file": "clip.mp4"}
+    write_json(entry / "result.json", result)
+    return project
+
+
+@needs_ffmpeg
+def test_track_on_stitched_frames_records_space_and_stabilization(tmp_path: Path):
+    project = _stitched_entry(tmp_path, "frames")
+    inp = stitched_input(project, KEY)
+    assert (inp.space, inp.t0, inp.duration_s) == ("stitched", 1.0, 2.0)
+    result, path = run_track(project, inp, CFG, detector=BrightBlobDetector(), tracker=NearestTracker())
+    assert path == project.root / "tracks" / SID / f"stitched-{KEY}_1.00-3.00.json"
+    assert result.space == "stitched" and result.input == KEY
+    assert result.stabilization == {"by": "mediasdk", "stitch_type": "dynamicstitch", "flowstate": True,
+                                    "direction_lock": False}
+    (track,) = result.tracks
+    assert [s.t for s in track.samples][:3] == [1.0, 1.2, 1.4] and len(track.samples) == 10  # source seconds
+    assert all(s.yaw == pytest.approx(-30 + 60 * s.t / 4, abs=2.0) for s in track.samples)
+
+
+@needs_ffmpeg
+def test_track_on_imported_clip(tmp_path: Path):
+    project = _stitched_entry(tmp_path, "video")
+    result, _ = run_track(project, stitched_input(project, KEY), CFG, from_s=1.5, detector=BrightBlobDetector(),
+                          tracker=NearestTracker())
+    assert result.space == "stitched" and result.stabilization["by"].startswith("import-stitched")
+    (track,) = result.tracks
+    assert track.samples[0].t == 1.5
+    assert all(s.yaw == pytest.approx(-30 + 60 * s.t / 4, abs=2.0) for s in track.samples)
+
+
+@needs_ffmpeg
+def test_track_on_a_multi_range_stitched_entry(tmp_path: Path):
+    project = _stitched_entry(tmp_path, "frames", ranges=((10, 15), (25, 30)))  # 1.0-1.5 s and 2.5-3.0 s
+    result, _ = run_track(project, stitched_input(project, KEY), CFG, detector=BrightBlobDetector(),
+                          tracker=NearestTracker())
+    samples = [s for tr in result.tracks for s in tr.samples]
+    # sample times 2.4 and 2.6 take the frames at 2.5 and 2.6 (within half a sample); nothing comes from the gap
+    assert sorted(s.t for s in samples) == [1.0, 1.2, 1.4, 2.5, 2.6, 2.8]
+    assert all(s.yaw == pytest.approx(-30 + 60 * s.t / 4, abs=2.0) for s in samples)
+
+
+def test_stitched_input_needs_a_usable_entry(tmp_path: Path):
+    project = new_project(tmp_path)
+    with pytest.raises(TrackError, match="no usable stitched entry"):
+        stitched_input(project, KEY)
 ```
 
 - [ ] **Step 3: Run them to verify they fail**
@@ -4277,7 +5511,16 @@ Expected: FAIL with `ModuleNotFoundError: No module named 'editz.track'`
 Create `editz/track.py`:
 
 ```python
-"""editz track: YOLO + ByteTrack on flat views of a proxy -> subject yaw/pitch over time (agent tool).
+"""editz track: YOLO + ByteTrack on flat views -> subject yaw/pitch over time (agent tool).
+
+COORDINATE CONTRACT (decided for Plans 2b/2d/3). Yaw/pitch measured on a proxy (`space: "proxy"`) are
+in the unstabilised camera frame: they are SCOUTING HINTS only (Scout, candidate keyframes, rough
+Cameraman intent). Final frames are stitched by MediaSDK with FlowState (horizon levelling, smoothed
+heading), so angles do not carry over. Authoritative camera paths are computed by the Cameraman on
+low-res samples of the FINAL stitched range: `editz track --stitched <key>` reads a `stitched/<key>/`
+entry (frames or an imported clip) and writes `space: "stitched"` plus the stabilisation that produced
+those frames. Plan 2d's reframe must only consume `space: "stitched"` angles. Times are always source
+seconds.
 
 Each sampled frame is rendered as 4 square flat views (yaw 0/90/180/-90, 100 deg wide, so neighbours
 overlap by 10 deg) in one ffmpeg pass. Detections are mapped back to yaw/pitch with the exact v360
@@ -4285,7 +5528,9 @@ projection (views.flat_to_angles); the same object seen in two overlapping views
 tracker runs in an equirect "canvas" (0.1 deg per pixel), so one track can cross view borders. Its
 seam is at yaw +-180, behind the camera's forward direction: a subject crossing it gets a new id.
 """
+import bisect
 import math
+import shutil
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Literal, Protocol
@@ -4295,8 +5540,10 @@ from pydantic import BaseModel, ConfigDict
 
 from editz.config import Config, TrackConfig, models_root
 from editz.ff import ffmpeg, iter_raw_frames
-from editz.fsutil import write_json
-from editz.project import Project
+from editz.fsutil import read_json, write_json
+from editz.probe import load_probe
+from editz.project import Project, source_dir
+from editz.stitch import StitchError, cached_result, frame_files, require_probe
 from editz.proxy import load_meta, proxy_path
 from editz.views import View, flat_to_angles, wrap_yaw
 
@@ -4343,10 +5590,31 @@ class SubjectTrack(BaseModel):
     samples: list[TrackSample]
 
 
+class TrackInput(BaseModel):
+    """What `editz track` reads: a proxy or a stitched/<key>/ entry, and in which coordinate space."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    space: Literal["proxy", "stitched"]
+    source: str
+    ref: str  # "proxy" or the stitched cache key
+    args: list[str] = []  # ffmpeg input arguments (a video: the proxy or an imported clip)
+    frames: list[tuple[float, str]] = []  # or still frames: (source time, file), from result.json's frame_map
+    links_dir: str | None = None  # where frame inputs get their numbered symlinks
+    t0: float  # source time of the input's first frame, seconds
+    duration_s: float
+    stabilization: dict  # how the pixels were made (FlowState etc.), recorded in the output
+    fingerprint: str  # proxy fingerprint or stitched key
+
+
 class TrackFile(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    version: Literal[1] = 1
+    version: Literal[2] = 2
+    space: Literal["proxy", "stitched"]
+    input: str  # "proxy" or the stitched key
+    input_fingerprint: str
+    stabilization: dict
     source: str
     from_s: float
     to_s: float
@@ -4361,22 +5629,94 @@ def views_for(cfg: TrackConfig) -> list[View]:
     return [View(y, 0.0, cfg.view_fov, cfg.view_size, cfg.view_size) for y in VIEW_YAWS]
 
 
-def frames_cmd(proxy: Path, from_s: float, to_s: float, fps: float, views: list[View]) -> list[str]:
-    n = len(views)
+def proxy_input(project: Project, source_id: str) -> TrackInput:
+    project.source(source_id)
+    meta = load_meta(project, source_id)
+    return TrackInput(
+        space="proxy", source=source_id, ref="proxy", args=["-i", str(proxy_path(project, source_id))],
+        t0=0.0, duration_s=meta.duration_s, fingerprint=meta.fingerprint,
+        stabilization={"by": f"proxy ({meta.via})", "flowstate": False, "note": "camera frame, unstabilised"},
+    )
+
+
+def stitched_input(project: Project, key: str) -> TrackInput:
+    """A stitched/<key>/ cache entry (Plan 2a): SDK frames (kind "frames") or an imported clip (kind "video")."""
+    entry = source_dir(project.root, "stitched", key)
+    result = cached_result(project, key)
+    if result is None:
+        raise TrackError(f"no usable stitched entry {key}; run `editz stitch-frames` (or import-stitched)")
+    sid = result["source"]
+    try:
+        fps = require_probe(load_probe(project), project.source(sid)).fps
+    except StitchError as e:
+        raise TrackError(str(e)) from e
+    start, end = result["frame_range"]
+    job = read_json(entry / "job.json")["job"] if (entry / "job.json").exists() else None
+    params = (job or {}).get("params", {})
+    common = {"space": "stitched", "source": sid, "ref": key, "fingerprint": key}
+    if result.get("kind") == "video":
+        return TrackInput(**common, args=["-i", str(entry / result["file"])], t0=start / fps,
+                          duration_s=(end - start) / fps,
+                          stabilization={"by": "import-stitched (Insta360 Studio export)",
+                                         "flowstate": params.get("flowstate")})
+    fmap = result.get("frame_map") or [
+        {"file": f, "frame": start + i}
+        for i, f in enumerate(result.get("files") or frame_files(entry / "frames", params.get("image_type", "jpg")))]
+    frames = sorted((m["frame"] / fps, str(entry / "frames" / m["file"])) for m in fmap)
+    return TrackInput(**common, frames=frames, t0=frames[0][0], duration_s=frames[-1][0] - frames[0][0] + 1 / fps,
+                      links_dir=str(source_dir(project.root, "tracks", sid) / "inputs" / key),
+                      stabilization={"by": "mediasdk", "stitch_type": params.get("stitch_type"),
+                                     "flowstate": params.get("flowstate"),
+                                     "direction_lock": params.get("direction_lock")})
+
+
+def sample_frames(frames: list[tuple[float, str]], from_s: float, to_s: float, fps: float) -> list[tuple[float, str]]:
+    """The frame nearest each sample time from_s + k/fps (within half a sample); gaps between ranges are skipped."""
+    times = [f[0] for f in frames]
+    picked: list[tuple[float, str]] = []
+    k = 0
+    while (t := from_s + k / fps) < to_s - 1e-9:
+        i = bisect.bisect_left(times, t)
+        near = min((c for c in (i - 1, i) if 0 <= c < len(frames)), key=lambda c: abs(times[c] - t))
+        if abs(times[near] - t) <= 0.5 / fps + 1e-9 and (not picked or picked[-1] != frames[near]):
+            picked.append(frames[near])
+        k += 1
+    return picked
+
+
+def _graph(n: int, fps: float, views: list[View]) -> str:
     graph = f"[0:v]fps={fps:g},split={n}" + "".join(f"[s{i}]" for i in range(n)) + ";"
     graph += "".join(f"[s{i}]{v.v360()}[o{i}];" for i, v in enumerate(views))
-    graph += "".join(f"[o{i}]" for i in range(n)) + f"hstack=inputs={n},format=bgr24[out]"
-    return ffmpeg("-ss", f"{from_s:.3f}", "-t", f"{to_s - from_s:.3f}", "-i", str(proxy),
-                  "-filter_complex", graph, "-map", "[out]", "-f", "rawvideo", "-")
+    return graph + "".join(f"[o{i}]" for i in range(n)) + f"hstack=inputs={n},format=bgr24[out]"
+
+
+def frames_cmd(inp: TrackInput, from_s: float, to_s: float, fps: float, views: list[View]) -> tuple[list[str], list[float]]:
+    """(ffmpeg argv giving the 4 views side by side as raw BGR, the source time of each output frame)."""
+    out = ["-filter_complex", _graph(len(views), fps, views), "-map", "[out]", "-f", "rawvideo", "-"]
+    if not inp.frames:
+        n = max(0, math.ceil((to_s - from_s) * fps - 1e-9))
+        times = [round(from_s + k / fps, 3) for k in range(n)]
+        return ffmpeg("-ss", f"{from_s - inp.t0:.3f}", "-t", f"{to_s - from_s:.3f}", *inp.args, *out), times
+    picked = sample_frames(inp.frames, from_s, to_s, fps)
+    links = Path(inp.links_dir)
+    shutil.rmtree(links, ignore_errors=True)
+    links.mkdir(parents=True)
+    ext = Path(picked[0][1]).suffix if picked else ".jpg"
+    for i, (_, path) in enumerate(picked):  # numbered symlinks: image2 reads them at exactly `fps`
+        (links / f"{i:06d}{ext}").symlink_to(path)
+    return ffmpeg("-framerate", f"{fps:g}", "-i", str(links / f"%06d{ext}"), *out), [round(p[0], 3) for p in picked]
 
 
 def iter_view_frames(
-    proxy: Path, from_s: float, to_s: float, fps: float, views: list[View], reader: Reader = iter_raw_frames
+    inp: TrackInput, from_s: float, to_s: float, fps: float, views: list[View], reader: Reader = iter_raw_frames
 ) -> Iterator[tuple[float, list[np.ndarray]]]:
     s = views[0].width
-    for k, chunk in enumerate(reader(frames_cmd(proxy, from_s, to_s, fps, views), len(views) * s * s * 3)):
+    cmd, times = frames_cmd(inp, from_s, to_s, fps, views)
+    if not times:
+        return
+    for t, chunk in zip(times, reader(cmd, len(views) * s * s * 3)):
         strip = np.frombuffer(chunk, dtype=np.uint8).reshape(s, len(views) * s, 3)
-        yield round(from_s + k / fps, 3), [strip[:, i * s:(i + 1) * s] for i in range(len(views))]
+        yield t, [strip[:, i * s:(i + 1) * s] for i in range(len(views))]
 
 
 def to_angles(view: View, det: np.ndarray) -> tuple[float, float, float, float]:
@@ -4451,20 +5791,20 @@ def primary_track(tracks: list[SubjectTrack]) -> int | None:
     return max(long_enough, key=lambda t: t.score).id if long_enough else None
 
 
-def track_path(project: Project, source_id: str, from_s: float, to_s: float) -> Path:
-    return project.root / "tracks" / f"{source_id}_{from_s:.2f}-{to_s:.2f}.json"
+def track_path(project: Project, inp: TrackInput, from_s: float, to_s: float) -> Path:
+    return source_dir(project.root, "tracks", inp.source) / f"{inp.space}-{inp.ref}_{from_s:.2f}-{to_s:.2f}.json"
 
 
 def run_track(
-    project: Project, source_id: str, cfg: Config, from_s: float | None = None, to_s: float | None = None,
+    project: Project, inp: TrackInput, cfg: Config, from_s: float | None = None, to_s: float | None = None,
     detector: Detector | None = None, tracker: Tracker | None = None, reader: Reader = iter_raw_frames,
 ) -> tuple[TrackFile, Path]:
-    project.source(source_id)
-    meta = load_meta(project, source_id)
-    a = 0.0 if from_s is None else from_s
-    b = meta.duration_s if to_s is None else min(to_s, meta.duration_s)
-    if not 0 <= a < b:
-        raise TrackError(f"bad range {a:g}-{b:g}s for {source_id} (0-{meta.duration_s:g}s)")
+    """Track subjects in [from_s, to_s) source seconds of the input (default: all of it)."""
+    end = inp.t0 + inp.duration_s
+    a = inp.t0 if from_s is None else from_s
+    b = end if to_s is None else min(to_s, end)
+    if not inp.t0 <= a < b:
+        raise TrackError(f"bad range {a:g}-{b:g}s for {inp.source} {inp.space} ({inp.t0:g}-{end:g}s)")
     tc = cfg.track
     if detector is None or tracker is None:
         from editz.vision import ByteTracker, YoloDetector  # needs the `vision` extra
@@ -4472,14 +5812,14 @@ def run_track(
         detector = detector or YoloDetector(models_root(cfg) / tc.model, tc.conf, tc.view_size)
         tracker = tracker or ByteTracker(tc.fps)
     views = views_for(tc)
-    tracks = track_subjects(iter_view_frames(proxy_path(project, source_id), a, b, tc.fps, views, reader),
-                            views, detector, tracker, tc.classes)
+    tracks = track_subjects(iter_view_frames(inp, a, b, tc.fps, views, reader), views, detector, tracker, tc.classes)
     result = TrackFile(
-        source=source_id, from_s=a, to_s=b, fps=tc.fps, model=tc.model,
+        space=inp.space, input=inp.ref, input_fingerprint=inp.fingerprint, stabilization=inp.stabilization,
+        source=inp.source, from_s=a, to_s=b, fps=tc.fps, model=tc.model,
         views=[{"yaw": v.yaw, "pitch": v.pitch, "fov": v.fov, "size": v.width} for v in views],
         tracks=tracks, primary=primary_track(tracks),
     )
-    path = track_path(project, source_id, a, b)
+    path = track_path(project, inp, a, b)
     write_json(path, result.model_dump(mode="json"))
     return result, path
 ```
@@ -4487,18 +5827,18 @@ def run_track(
 - [ ] **Step 5: Run the tests**
 
 Run: `uv run pytest tests/test_track.py -q`
-Expected: PASS (`7 passed`)
+Expected: PASS (`11 passed`)
 
 - [ ] **Step 6: Commit**
 
 ```bash
 git add editz/track.py tests/test_track.py
-git commit -m "feat: subject tracking on four flat views of the proxy"
+git commit -m "feat: subject tracking on proxy or stitched frames, with coordinate space"
 ```
 
 ---
 
-### Task 16: Vision extra and `editz track`
+### Task 18: Vision extra and `editz track`
 
 **Files:**
 - Modify: `pyproject.toml` (via `uv add --optional`)
@@ -4548,34 +5888,58 @@ from typer.testing import CliRunner
 
 import editz.cli as cli
 from editz.cli import app
-from editz.track import SubjectTrack, TrackFile, TrackSample
+from editz.track import SubjectTrack, TrackFile, TrackInput, TrackSample
 from editz.vision import VisionMissing
 
 runner = CliRunner()
 
 
+def _input(space: str, ref: str) -> TrackInput:
+    return TrackInput(space=space, source=SID, ref=ref, args=[], t0=0.0, duration_s=4.0, stabilization={},
+                      fingerprint=ref)
+
+
+def _patch_inputs(monkeypatch):
+    monkeypatch.setattr(cli, "proxy_input", lambda project, sid: _input("proxy", "proxy"))
+    monkeypatch.setattr(cli, "stitched_input", lambda project, key: _input("stitched", key))
+
+
 def test_track_prints_primary(tmp_path: Path, monkeypatch):
     cli_new(tmp_path)
+    _patch_inputs(monkeypatch)
     samples = [TrackSample(t=t, yaw=y, pitch=0, w_deg=10, h_deg=20, conf=0.9) for t, y in ((0, -10), (0.2, 5), (0.4, 12))]
-    tf = TrackFile(source=SID, from_s=0, to_s=1, fps=5, model="yolo26n.pt", views=[], primary=7,
-                   tracks=[SubjectTrack(id=7, label="person", score=3.0, samples=samples)])
     seen = {}
 
-    def fake(project, sid, cfg, from_s, to_s):
-        seen.update(sid=sid, from_s=from_s, to_s=to_s)
+    def fake(project, inp, cfg, from_s, to_s):
+        seen.update(space=inp.space, ref=inp.ref, from_s=from_s, to_s=to_s)
+        tf = TrackFile(space=inp.space, input=inp.ref, input_fingerprint=inp.ref, stabilization={}, source=SID,
+                       from_s=0, to_s=1, fps=5, model="yolo26n.pt", views=[], primary=7,
+                       tracks=[SubjectTrack(id=7, label="person", score=3.0, samples=samples)])
         return tf, tmp_path / "t.json"
 
     monkeypatch.setattr(cli, "run_track", fake)
     result = runner.invoke(app, ["track", "trip", SID, "--from", "1.5", "--to", "4"])
     assert result.exit_code == 0, result.output
-    assert seen == {"sid": SID, "from_s": 1.5, "to_s": 4.0}
-    assert "primary #7 person: 3 samples, yaw -10..12" in result.output
+    assert seen == {"space": "proxy", "ref": "proxy", "from_s": 1.5, "to_s": 4.0}
+    assert "primary #7 person: 3 samples, yaw -10..12 (proxy)" in result.output
+    result = runner.invoke(app, ["track", "trip", "--stitched", "0123456789abcdef"])
+    assert result.exit_code == 0, result.output
+    assert seen["space"] == "stitched" and seen["ref"] == "0123456789abcdef"
+    assert "(stitched)" in result.output
+
+
+def test_track_needs_exactly_one_input(tmp_path: Path):
+    cli_new(tmp_path)
+    for args in (["track", "trip"], ["track", "trip", SID, "--stitched", "abc"]):
+        result = runner.invoke(app, args)
+        assert result.exit_code == 1 and "either a source id" in result.output
 
 
 def test_track_without_vision_extra(tmp_path: Path, monkeypatch):
     cli_new(tmp_path)
+    _patch_inputs(monkeypatch)
 
-    def missing(project, sid, cfg, from_s, to_s):
+    def missing(project, inp, cfg, from_s, to_s):
         raise VisionMissing("editz track needs the vision extra: run `uv sync --extra vision`")
 
     monkeypatch.setattr(cli, "run_track", missing)
@@ -4678,7 +6042,7 @@ with:
 
 ```python
 from editz.telemetry import TelemetryError, run_telemetry
-from editz.track import TrackError, run_track
+from editz.track import TrackError, proxy_input, run_track, stitched_input
 ```
 
 Then replace:
@@ -4704,29 +6068,37 @@ Append to the end of `editz/cli.py`:
 @app.command()
 def track(
     project_name: ProjectArg,
-    source_id: Annotated[str, typer.Argument(help="Source id, as in project.json.")],
-    from_s: Annotated[float | None, typer.Option("--from", min=0, help="Start, seconds (default 0).")] = None,
-    to_s: Annotated[float | None, typer.Option("--to", min=0, help="End, seconds (default: clip end).")] = None,
+    source_id: Annotated[str | None, typer.Argument(help="Source id: track on its proxy (scouting hints).")] = None,
+    stitched: Annotated[str | None, typer.Option(help="stitched/<key>: track on final stitched frames.")] = None,
+    from_s: Annotated[float | None, typer.Option("--from", min=0, help="Start, source seconds.")] = None,
+    to_s: Annotated[float | None, typer.Option("--to", min=0, help="End, source seconds.")] = None,
 ) -> None:
-    """Track subjects (YOLO + ByteTrack) on flat views of the proxy -> tracks/<id>_<from>-<to>.json (agent tool)."""
+    """Track subjects (YOLO + ByteTrack) on flat views of a proxy or a stitched range -> tracks/<id>/*.json.
+
+    Proxy angles are camera-frame scouting hints; camera paths must come from --stitched (FlowState) frames.
+    """
     cfg, project = _project(project_name)
+    if (source_id is None) == (stitched is None):
+        raise _fail("give either a source id (proxy) or --stitched <key>, not both")
     try:
-        result, path = run_track(project, source_id, cfg, from_s, to_s)
+        inp = proxy_input(project, source_id) if stitched is None else stitched_input(project, stitched)
+        result, path = run_track(project, inp, cfg, from_s, to_s)
     except (TrackError, ProxyError, ProjectError, FFmpegError, VisionMissing) as e:
         raise _fail(str(e)) from e
     typer.echo(str(path))
     main = next((t for t in result.tracks if t.id == result.primary), None)
     if main is None:
-        typer.echo(f"no subject followed for 3+ samples in {result.from_s:g}-{result.to_s:g} s")
+        typer.echo(f"no subject followed for 3+ samples in {result.from_s:g}-{result.to_s:g} s ({result.space})")
     else:
         yaws = [s.yaw for s in main.samples]
-        typer.echo(f"primary #{main.id} {main.label}: {len(main.samples)} samples, yaw {min(yaws):g}..{max(yaws):g}")
+        typer.echo(f"primary #{main.id} {main.label}: {len(main.samples)} samples, yaw {min(yaws):g}..{max(yaws):g} "
+                   f"({result.space})")
 ```
 
 - [ ] **Step 8: Run the suite**
 
 Run: `uv run pytest -q`
-Expected: PASS (`277 passed, 4 skipped`)
+Expected: PASS (`404 passed, 10 skipped`)
 
 - [ ] **Step 9: Write the opt-in real test**
 
@@ -4746,10 +6118,9 @@ import pytest
 from media import SID, VIDEO, needs_ffmpeg
 
 from editz.config import Config, PathsConfig
-from editz.fsutil import write_json
 from editz.project import create_project
-from editz.proxy import ProxyMeta, meta_path, proxy_path
-from editz.track import run_track
+from editz.proxy import ProxyMeta, publish_proxy
+from editz.track import proxy_input, run_track
 
 REPO_MODELS = Path(__file__).resolve().parent.parent / "models"
 
@@ -4768,15 +6139,14 @@ def test_yolo_bytetrack_finds_people_in_a_projected_photo(tmp_path: Path, monkey
     card.mkdir()
     (card / VIDEO).write_bytes(b"x")
     project, _ = create_project(tmp_path / "projects", "trip", [card])
-    proxy = proxy_path(project, SID)
-    proxy.parent.mkdir(parents=True)
+    proxy = tmp_path / "bus360.mp4"
     # ultralytics' bus.jpg (810x1080) projected onto the sphere around yaw 40, 3 s long
     subprocess.run(["ffmpeg", "-v", "error", "-loop", "1", "-i", str(bus), "-t", "3", "-r", "10",
                     "-vf", "v360=flat:e:ih_fov=60:iv_fov=75.2:yaw=-40:w=1920:h=960,format=yuv420p", "-c:v", "libx264",
                     "-preset", "ultrafast", str(proxy)], check=True)
-    write_json(meta_path(project, SID), ProxyMeta(source=SID, via="lrv", layout="equirect", width=1920, height=960,
-                                                  fps=10.0, duration_s=3.0).model_dump(mode="json"))
-    result, _ = run_track(project, SID, Config(paths=PathsConfig(models_dir=REPO_MODELS)))
+    publish_proxy(project, SID, proxy, ProxyMeta(source=SID, via="lrv", layout="equirect", width=1920, height=960,
+                                                 fps=10.0, duration_s=3.0))
+    result, _ = run_track(project, proxy_input(project, SID), Config(paths=PathsConfig(models_dir=REPO_MODELS)))
     main = next(t for t in result.tracks if t.id == result.primary)
     assert main.label in {"person", "bus"}
     assert len(main.samples) >= 10
@@ -4802,7 +6172,7 @@ git commit -m "feat: editz track with YOLO + ByteTrack (optional vision extra)"
 
 ---
 
-### Task 17: `editz doctor` checks the analysis tools
+### Task 19: `editz doctor` checks the analysis tools
 
 **Files:**
 - Modify: `editz/doctor.py`
@@ -4850,6 +6220,7 @@ Expected: FAIL with `ImportError: cannot import name 'analysis_checks' from 'edi
 In `editz/doctor.py`, replace:
 
 ```python
+import re
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -4860,6 +6231,7 @@ with:
 
 ```python
 import importlib.util
+import re
 import shutil
 import subprocess
 from collections.abc import Callable
@@ -4888,7 +6260,7 @@ def analysis_checks(weights: Path, find_spec: Callable[[str], object | None] = i
 - [ ] **Step 4: Run the doctor tests**
 
 Run: `uv run pytest tests/test_doctor.py -q`
-Expected: PASS (`12 passed`)
+Expected: PASS (`13 passed`)
 
 - [ ] **Step 5: Show them in `editz doctor`**
 
@@ -4931,7 +6303,7 @@ The vision checks are always `ok` (the extra is optional); their detail says wha
 - [ ] **Step 6: Run the suite**
 
 Run: `uv run pytest -q`
-Expected: PASS (`279 passed, 5 skipped`)
+Expected: PASS (`406 passed, 11 skipped`)
 
 - [ ] **Step 7: Commit**
 
@@ -4942,19 +6314,20 @@ git commit -m "feat: doctor checks librosa and the vision extra"
 
 ---
 
-### Task 18: End-to-end check on synthetic footage and wrap-up
+### Task 20: End-to-end check, real-sample check and wrap-up
 
 **Files:**
+- Create: `tests/test_real_sample.py`
 - Modify: `docs/spike/2026-10-18-results.md`
 
 - [ ] **Step 1: Full unit suite**
 
 Run: `uv run pytest -q`
-Expected: PASS (`279 passed, 5 skipped`)
+Expected: PASS (`406 passed, 11 skipped`)
 
 - [ ] **Step 2: Walk a synthetic clip through the CLI**
 
-This makes a fake card (a placeholder `.insv` plus a real dual-fisheye "LRV" made from the 12 s test pattern) and runs every new stage on it through the real CLI, with projects and music in `/tmp`.
+This makes a fake card holding one synthetic two-stream `.insv` (the X5 container layout, made from the 12 s test pattern) and runs the new stages on it through the real CLI, with projects and music in `/tmp`.
 
 Run:
 
@@ -4963,59 +6336,115 @@ mkdir -p /tmp/editz-e2e/card
 uv run python -c "
 import sys; sys.path.insert(0, 'tests')
 from pathlib import Path
-from media import LRV, VIDEO, dual_fisheye, equirect_clip
+from media import VIDEO, equirect_clip, two_stream_insv
 d = Path('/tmp/editz-e2e')
-dual_fisheye(equirect_clip(d / 'eq.mp4', width=960), d / 'card' / LRV)
-(d / 'card' / VIDEO).write_bytes(b'x')
+two_stream_insv(equirect_clip(d / 'eq.mp4', width=960), d / 'card' / VIDEO)
 "
 printf '[paths]\nprojects_dir = "/tmp/editz-e2e/projects"\nmusic_dir = "/tmp/editz-e2e/music"\n[proxy]\nwidth = 960\n' > /tmp/editz-e2e/config.toml
 export EDITZ_CONFIG=/tmp/editz-e2e/config.toml
 uv run editz new trip /tmp/editz-e2e/card
 uv run editz proxy trip
+uv run editz proxy trip
 uv run editz preview-view trip VID_20261012_101500_007 -t 5 --yaw 30 --size 540x960
 uv run editz candidates trip
 uv run editz candidates trip
-ls /tmp/editz-e2e/projects/trip /tmp/editz-e2e/projects/trip/keyframes/*
+ls /tmp/editz-e2e/projects/trip /tmp/editz-e2e/projects/trip/candidates /tmp/editz-e2e/projects/trip/candidates/gen-1/keyframes/*
+grep status /tmp/editz-e2e/projects/trip/status/candidates.status.json
 uv run editz doctor | tail -3
 unset EDITZ_CONFIG
 rm -rf /tmp/editz-e2e
 ```
 
 Expected:
-- `proxy`: `VID_20261012_101500_007: 960x480 10 fps 12 s (LRV dfisheye)` (after a progress line ending at `100%`).
-- `preview-view`: prints `/tmp/editz-e2e/projects/trip/previews/VID_20261012_101500_007_t5.00_y30_p0_f90_540x960.png`.
-- `candidates` (both runs, the second one from the existing file): `VID_20261012_101500_007: travel (median speed n/a, gyro variance n/a: below action thresholds); 2 window(s)`, then `#1 VID_20261012_101500_007-0005500  4-8 s  score 0.699  yaw -157.5` and `#2 VID_20261012_101500_007-0011500  10-12 s  score 0.206  yaw -157.5`, then `2 candidate(s) -> …/candidates.json`.
-- `ls`: `analysis candidates.json keyframes previews project.json proxy sources status`, and `k1.jpg` … `k6.jpg` for the first candidate (`k1`–`k5` for the 2 s one).
+- First `proxy`: a progress line ending at `100%`, then `VID_20261012_101500_007: 960x480 10 fps 12 s (INSV two_streams)`. Second `proxy`: `proxies up to date`.
+- `preview-view`: prints `/private/tmp/editz-e2e/projects/trip/previews/VID_20261012_101500_007/VID_20261012_101500_007_t5.00_y30_p0_f90_540x960.png`.
+- Both `candidates` runs (the second one reuses the result) print:
+  - `VID_20261012_101500_007: travel (median speed n/a, gyro variance n/a: below action thresholds); 2 window(s)`
+  - `#1 VID_20261012_101500_007-0005500  4-8 s  score 0.699  yaw -157.5`
+  - `#2 VID_20261012_101500_007-0011500  10-12 s  score 0.206  yaw -157.5`
+  - `2 candidate(s) -> /tmp/editz-e2e/projects/trip/candidates/gen-1/candidates.json`
+- `ls`: `analysis candidates previews project.json proxy sources status`, then `current.json gen-1`, then `k1.jpg`…`k6.jpg` for the 4 s window and `k1.jpg`…`k5.jpg` for the 2 s one.
+- `grep`: `"status": "skipped"`.
 - `doctor` ends with `[ok  ] librosa` and the `vision extra` line (plus `YOLO weights` when the extra is installed).
 
-- [ ] **Step 3: Record what to verify on the first real clip**
+- [ ] **Step 3: Add the opt-in real-sample test**
+
+Create `tests/test_real_sample.py`:
+
+```python
+"""Opt-in: the analysis stages on a real Insta360 .insv. EDITZ_SAMPLE_INSV=/path/to/VID_..._00_..insv uv run pytest
+tests/test_real_sample.py -v (the 2026-10-18 check used VID_20250416_143628_00_005.insv, X5, 24.44 s, no LRV).
+"""
+import os
+from pathlib import Path
+
+import pytest
+from media import needs_ffmpeg
+
+from editz.config import Config
+from editz.ff import video_streams
+from editz.ffprobe import probe_file
+from editz.project import create_project
+from editz.proxy import proxy_path, run_proxy
+
+INSV = os.environ.get("EDITZ_SAMPLE_INSV")
+pytestmark = [pytest.mark.skipif(not INSV, reason="set EDITZ_SAMPLE_INSV"), needs_ffmpeg]
+
+
+def test_real_insv_proxy(tmp_path: Path):
+    src = Path(INSV).expanduser()
+    streams = video_streams(src)
+    assert len(streams) == 2 and streams[0]["width"] == streams[0]["height"]  # one square stream per lens
+    project, _ = create_project(tmp_path / "projects", "real", [src])
+    (meta,), _ = run_proxy(project, Config())
+    assert (meta.via, meta.layout, meta.width, meta.height) == ("insv", "two_streams", 1920, 960)
+    info = probe_file(proxy_path(project, meta.source))
+    assert info.duration_s == pytest.approx(probe_file(src).duration_s, abs=0.1)
+```
+
+- [ ] **Step 4: Run it on the real X5 file (skips without the variable)**
+
+Run: `EDITZ_SAMPLE_INSV=~/Movies/editz/samples/downloaded/VID_20250416_143628_00_005.insv uv run pytest tests/test_real_sample.py -v`
+Expected: `test_real_insv_proxy PASSED` in about 12 s (`-hwaccel auto` → VideoToolbox). Without the variable: `1 skipped`.
+
+- [ ] **Step 5: Full suite**
+
+Run: `uv run pytest -q`
+Expected: PASS (`406 passed, 12 skipped`)
+
+- [ ] **Step 6: Record what Plan 2b verified, and what still needs a real clip**
 
 Append to the end of `docs/spike/2026-10-18-results.md`:
 
 ```markdown
 
-## Plan 2b: verify on the first real X5 clip
+## Plan 2b: analysis facts (real X5 file VID_20250416_143628_00_005.insv, fw v0.8.50_build1, 24.44 s)
 
-Plan 2b (analysis) was built and tested on synthetic footage only. On the first real `.insv` + LRV:
+Verified on the real main `.insv` (no LRV exists):
+- `hstack` of the two lens streams + `v360=dfisheye:e` at 193 deg gives a coherent equirect (visual check only,
+  not a FOV calibration); mirroring stream 1 first makes it worse.
+- Host ffmpeg proxy (1920x960) from the `.insv`: 11 s with VideoToolbox, 30 s in software. The SDK TEMPLATE
+  proxy costs ~1 s per source frame decoded whatever the stride (50 of 150 frames: 146 s), so it is opt-in.
+- Telemetry units now carry provenance (`timestamp_unit` + `unit_source`): gyro, exposure and `first_timestamp`
+  are microseconds on one clock for the X5 (gyro starts 0.209 s before t = 0), despite the headers' "ms".
+  Per-second gyro RMS on this ride: 0.36-1.21 rad/s; variance 0.15.
 
-- **LRV layout:** `ffprobe` the LRV (streams, size); check `editz proxy` picks the right `lrv_layout`, then
-  `editz preview-view <p> <id> -t 5 --yaw 90` and `--yaw -90` (the lens seams): if they don't line up, tune
-  `[proxy] fisheye_fov` (assumed 193) and, if the image is rotated or mirrored, `lrv_v360_extra`.
-- **Front direction:** compare an LRV proxy with an SDK proxy of the same clip (`editz proxy --force` after
-  removing the LRV link) at yaw 0; set `[proxy] lrv_yaw` so they match.
-- **Telemetry units:** `analysis/<id>.signals.json` gyro should be ~0.1–1 rad/s for handheld walking, and the
-  burst of a jump should land at the right second; check GPS speed against the known pace, and whether GPS
-  timestamps are epoch (then `golden_basis` is `sun`).
-- **SDK proxy speed:** time `editz proxy` without an LRV (TEMPLATE, every 3rd frame); if too slow, consider an
-  `output_video` mode in `ins-stitch-frames`.
-- **Orientation vs FlowState:** yaw from proxies (unstabilised) vs final FlowState stitches; see Plan 2b's spec gap 1.
+Still to verify when the clips exist:
+- **LRV:** layout (`ffprobe` streams/size), `[proxy] layout` auto-detect, seams at `editz preview-view -t 5
+  --yaw 90` / `--yaw -90`; tune `fisheye_fov` (assumed 193) and `v360_extra` if rotated/mirrored.
+- **Front direction:** compare `no_lrv = "insv"` and `no_lrv = "sdk"` proxies of one clip at yaw 0; set `[proxy] yaw`.
+- **GPS units/clock** on an X5 clip with GPS (`ms|s`; camera clock or UTC?), and other firmware's units.
+- **Coordinate contract acceptance test:** a tilted, rotating real clip: track the subject with
+  `editz track --stitched <key>` on a low-res FlowState stitch of the range, reframe it (Plan 2d) and check the
+  subject stays framed; compare with proxy-space angles to size the error.
+- **Content type on real rides:** the motorbike clip has gyro variance 0.15 (< 0.5): tune `action_gyro_var`.
 ```
 
-- [ ] **Step 4: Commit**
+- [ ] **Step 7: Commit**
 
 ```bash
-git add docs/spike/2026-10-18-results.md
-git commit -m "docs: what plan 2b must verify on a real clip"
+git add tests/test_real_sample.py docs/spike/2026-10-18-results.md
+git commit -m "test: opt-in real-sample check; docs: plan 2b verified facts"
 ```
 
 ---
@@ -5026,41 +6455,66 @@ git commit -m "docs: what plan 2b must verify on a real clip"
 
 | Requirement | Task |
 | --- | --- |
-| `editz proxy`: LRV → ffmpeg `v360` dual-fisheye → equirect 1920×960; no LRV → MediaSDK TEMPLATE at 1920×960 → `proxy/` | 4, 5 |
-| LRV layout auto-detect + `[proxy] lrv_layout` override | 4 (`detect_layout`, `lrv_filter`), 1 (config) |
-| `editz preview-view` (yaw/pitch/fov at time t, agent tool) | 3 (`View`), 5 |
-| Per-second score `w_gyro·gyro_energy + w_speed·gps_speed_peak + w_scene·scene_change + w_look·exposure_colour_appeal`, smoothed, peak-picked | 7, 8, 9 |
-| Default weights travel `{0.15, 0.15, 0.30, 0.40}`, action `{0.35, 0.25, 0.20, 0.20}`, set in `config.toml` | 1, 8 |
-| Content type per clip from telemetry (sustained speed or gyro variance above a threshold → action) | 8 (`classify`) |
-| 2–8 s windows, 4–6 flat keyframes each, top 40 across all sources → `candidates.json` | 8, 9 |
-| Golden hour from exposure/white balance + GPS timestamp; degrades without GPS | 6 (`sun`), 7 (warmth/luma), 9 (`golden_hour`) |
-| `editz music scan` (BPM, beat grid, energy curve, duration, mood/genre tags, `trending`/`no-copyright`) → `music/music.json` | 11, 12, 14 |
-| `editz music fetch --mood <mood> [--bpm <range>]` from Jamendo (client id in `config.toml`) | 13, 14 |
-| `editz music add <file> --trending`, `music/trending/`; per-platform `platforms` (`reels`/`shorts`/`tiktok`, empty = any) | 12, 14 |
-| `editz beats` (beat grid + energy curve for one track, cached; agent tool) | 11, 14 |
-| `editz track`: YOLO + ByteTrack on proxy frames → subject yaw/pitch over time (agent tool) | 15, 16 |
-| `editz doctor` checks librosa and models | 17 |
-| Stage status files and skip-if-exists for `proxy`, `candidates` | 5, 10 |
-| Unit tests without media/models; golden tests (frame count, duration, resolution) on footage | every task; synthetic footage in 2 |
+| `editz proxy`: LRV → ffmpeg `v360` dual-fisheye → equirect 1920×960; no LRV → MediaSDK TEMPLATE (here `no_lrv = "sdk"`; default ffmpeg on the `.insv`, see deviation 3) | 6, 7 |
+| LRV layout auto-detect + `[proxy] layout` override, ambiguity error | 6 (`detect_layout`, `layout_samples`), 1 |
+| `editz preview-view` (yaw/pitch/fov at time t, agent tool) | 4 (`View`), 7 |
+| Per-second score `w_gyro·gyro_energy + w_speed·gps_speed_peak + w_scene·scene_change + w_look·exposure_colour_appeal`, smoothed, peak-picked | 9, 10, 11 |
+| Default weights travel `{0.15, 0.15, 0.30, 0.40}`, action `{0.35, 0.25, 0.20, 0.20}`, set in `config.toml` | 1, 10 |
+| Content type per clip from telemetry (sustained speed or gyro variance above a threshold → action) | 10 (`classify`) |
+| 2–8 s windows, 4–6 flat keyframes each, top 40 across all sources → `candidates.json` | 10, 11 |
+| Golden hour from exposure/white balance + GPS timestamp; degrades without GPS | 8 (`sun`), 9 (warmth/luma), 11 (`golden_hour`) |
+| `editz music scan` (BPM, beat grid, energy curve, duration, mood/genre tags, `trending`/`no-copyright`, per-platform `platforms`) → `music/music.json` | 13, 14, 16 |
+| `editz music fetch --mood <mood> [--bpm <range>]` from Jamendo (client id in `config.toml`) | 15, 16 |
+| `editz music add <file> --trending [--platforms …]`, `music/trending/` | 14, 16 |
+| `editz beats` (beat grid + energy curve for one track, cached; agent tool) | 13, 16 |
+| `editz track`: YOLO + ByteTrack → subject yaw/pitch over time, on a proxy or a stitched range, with coordinate space | 17, 18 |
+| `editz doctor` checks librosa and models | 19 |
+| Stage status files and skip-if-valid for `proxy`, `candidates` (fingerprints, artifact checks) | 6, 7, 11, 12 |
+| Unit tests without media/models; golden tests (frame count, duration, resolution) on footage | every task; synthetic footage in 3; opt-in real file in 20 |
 
-**Placeholder scan:** none. Every code step has full content; the only `<…>` left are user-supplied names in the verification checklist (`<p>`, `<id>`).
+**Reviewer findings and where they are fixed (ported tests named):**
 
-**Type/name consistency (checked by the replay):** `ProxyMeta`/`load_meta`/`proxy_path` (Task 4) feed `preview.py`, `candidates.py` and `track.py`. `View.v360()` is the only filter string used for flat views (keyframes, previews, tracking). `Telemetry`/`FrameSeries` (Task 7) are what `scoring.classify` and `candidates.golden_hour` read. `Window` (Task 8) is what `candidates` and the keyframe/golden helpers take. `BeatInfo` (Task 11) is what `music.new_track`, `jamendo.fetch` and `tests/fakes.py` build on. `Config` sections (Task 1) are read as `cfg.proxy`, `cfg.candidates`, `cfg.music.jamendo_client_id`, `cfg.track`, `music_root`, `models_root`.
+| Finding | Fix | Tests |
+| --- | --- | --- |
+| B1 late samples shifted to zero; origin compared before unit conversion | Task 8 `to_seconds(ts, unit, origin_s)`, `origin_seconds` validation; Task 2 units with provenance (X5 verified µs) | `test_late_samples_keep_their_offset_from_video_start`, `test_pre_roll_and_late_start_keep_video_time`, `test_delayed_gps_fix_is_not_shifted_to_zero`, `test_real_x5_layout_with_pre_roll`, `test_other_camera_falls_back_to_documented_units_and_cadence`, `test_unaligned_telemetry_drops_per_second_signals` |
+| B2 sparse stream flips units | Task 8: declared units win, cadence only for undocumented/contradictory, never coverage | `test_documented_unit_wins_and_is_never_replaced_by_coverage` |
+| B3 `add` never invalidates candidates | Task 11 `candidates_fingerprint`, `current_candidates`; Task 12 CLI | `test_adding_a_source_invalidates_candidates`, `test_changed_config_invalidates_candidates`, `test_candidates_travel_without_telemetry` |
+| B3b failed rebuild deletes referenced keyframes | Task 11 generations + validation | `test_failed_regeneration_keeps_the_previous_result` |
+| B3c failed metadata publish leaves dangling references | Task 5 single commit point; Task 11 | `test_failed_commit_keeps_the_previous_result`, `test_failed_commit_keeps_the_old_generation` |
+| B3d Ctrl-C during cleanup deletes the new live generation | Task 5 `discard()` re-reads the manifest; `collect()` separate | `test_interrupt_during_cleanup_keeps_the_new_live_generation` |
+| B4 proxy reused after geometry/size/input change | Task 6 `proxy_fingerprint` | `test_changed_projection_config_rebuilds_proxy`, `test_fingerprint_covers_geometry_inputs_and_lrv`, `test_missing_proxy_file_is_rebuilt` |
+| B5 proxy angles vs FlowState finals | Coordinate contract; Task 17/18 `--stitched`, `space`, `stabilization` | `test_track_on_stitched_frames_records_space_and_stabilization`, `test_track_on_imported_clip`, CLI tests |
+| B6 black opening misclassifies LRV layout | Task 6 multi-frame voting + ambiguity error | `test_black_opening_does_not_misclassify_dual_fisheye_lrv`, `test_detect_layout` |
+| Integration: fixtures vs final 2a (`inputs`, `source_dir`, `kind`) | `write_probe` fills `inputs`; all per-source paths via `source_dir`; stitched input reads `kind`/`files` | replay on `plan-2a` @ 8627056 |
+| Found while replaying: keyframe paths broke behind a symlinked project folder | Task 11 relative paths from the unresolved generation | `test_project_behind_a_symlink` |
+
+**Placeholder scan:** none. Every code step has full content; the only `<…>` left are user-supplied names in the checklist and in comments describing layouts.
+
+**Type/name consistency (checked by the replay):**
+- `ProxyMeta`/`load_meta`/`proxy_path`/`publish_proxy` (Task 6) feed `preview.py`, `candidates.py`, `track.py` and the fixtures.
+- `View.v360()` is the only flat-view filter.
+- `timestamp_units` (Task 2) is what `signals.declared_unit` falls back to, and what `media.write_telemetry` writes.
+- `Telemetry`/`FrameSeries` (Task 9) are what `scoring.classify`, `candidates.golden_hour` and the signal cache use.
+- `Window` (Task 10) is what candidates take.
+- `generations.new/commit/discard/current` (Task 5) are the only publishing path.
+- `TrackInput` (Task 17) is built by `proxy_input`/`stitched_input` and taken by `run_track` and the CLI.
 
 **Deviations from the spec (deliberate):**
-1. Missing signals (no telemetry, no GPS fix) are dropped and the remaining weights rescaled to sum to 1, instead of contributing 0 (Task 8). Without this, every clip without GPS would rank 15–25% lower.
-2. Gyro is normalised by the project-wide 95th percentile (floored at 1 rad/s) because its unit and range are unverified; speed and scene use fixed full-scale values (20 m/s, scdet 25).
-3. The proxy without an LRV is the SDK's TEMPLATE frames at 10 fps, encoded by ffmpeg, not a full-rate SDK MP4 (Task 4's reasoning).
-4. Golden hour uses the warmth and luma of the proxy frames as the "white balance and exposure" signal: InsMetaDataSDK (as wrapped by Plan 2a) exposes shutter speed but no white balance.
-5. Synthetic ffmpeg footage replaces the spec's 10 s Git LFS X5 sample for the golden tests (none exists yet).
+1. Missing *or unaligned* signals are dropped and the remaining weights rescaled to sum to 1, instead of contributing 0 (Task 10). Without this, every clip without usable GPS would rank 15–25% lower.
+2. Gyro is normalised by the project-wide 95th percentile, floored at 1 rad/s; speed and scene use fixed full-scale values (20 m/s, scdet 25).
+3. **No-LRV proxies default to ffmpeg on the `.insv`'s lens streams**, not the spec's MediaSDK TEMPLATE stitch. The measured SDK cost (~1 s per source frame) would make a 10-minute card take hours, while ffmpeg takes about half real time. Proxies are scouting-only under the coordinate contract, so calibrated geometry isn't needed there; `no_lrv = "sdk"` keeps the spec's path.
+4. Golden hour uses the proxy frames' warmth and luma as the "white balance and exposure" signal (InsMetaDataSDK exposes shutter speed but no white balance), and the clip-level GPS UTC time for the sun.
+5. `candidates.json` lives at `candidates/gen-<n>/candidates.json` behind `candidates/current.json`, not at the project root, so that it and its keyframes publish atomically. Proxies likewise live at `proxy/<id>/gen-<n>/`. Always read through `load_candidates()`/`proxy_path()`.
+6. Synthetic ffmpeg footage replaces the spec's 10 s Git LFS X5 sample for golden tests; the real X5 file backs one opt-in test.
 
 **Spec gaps / questions found while planning:**
-1. **Proxy yaw vs final stitch yaw.** LRV and SDK proxies are unstabilised (camera frame). Plan 2a's `StitchParams` defaults to FlowState on, which levels the horizon and smooths heading, so Scout's best yaw/pitch, `editz track` angles and Cameraman keyframes measured on proxies can be off on the final frames (pitch/roll by the camera's tilt, yaw by shake). Options for Plan 2d/3: stitch finals with `direction_lock` off and treat proxy yaw as approximate; or rotate proxy angles by the gyro-integrated orientation; or make proxies through the SDK with FlowState too (slow, and not possible for LRV proxies). Needs a decision once a real clip shows the size of the error.
-2. **LRV front direction.** Which fisheye circle is the front lens, and whether yaw 0 of an LRV proxy matches yaw 0 of an SDK stitch, is unknown (`[proxy] lrv_yaw`).
-3. **"Golden hour from exposure and white-balance data".** The SDK's exposure stream is only shutter speed; there is no white balance in Plan 2a's telemetry. If InsMetaDataSDK exposes white balance elsewhere, `ins-telemetry` could add it.
-4. **Track scope.** The spec says `editz track` gives "subject yaw/pitch over time"; it doesn't say how to pick the subject. This plan returns every track plus a `primary` heuristic; the Cameraman may need a `--near <yaw>` hint later.
-5. **`fov` meaning.** The spec doesn't define whether `fov` in `camera.json` is horizontal, vertical or diagonal. This plan defines it as horizontal everywhere (`views.View`); Plan 2d's reframe should reuse `View`.
-6. **Music mood vocabulary.** The spec lists moods for fonts (bold, energetic, elegant, calm, playful, adventurous, minimal) but not for music. This plan's heuristic uses energetic/upbeat/chill/calm/dramatic plus whatever Jamendo tag was fetched; the Director must read free-form moods.
-7. **Licences.** The spec says no licensing checks; Jamendo tracks keep their `license_url` (some are NonCommercial). Worth surfacing at checkpoint 1 if videos are monetised.
-8. **Platforms.** editz targets short-form vertical video in general (Reels, Shorts, TikTok). This plan hard-codes nothing platform-specific; the only platform data is the music catalogue's optional `platforms` list. Safe zones, durations and export presets belong in Plan 2d's `[platforms.<name>]` config tables.
-9. **ultralytics is AGPL-3.0.** Fine for local personal use; worth knowing before distributing editz.
+1. **Coordinate contract.** Decided above (proxy = hints, stitched = authoritative). Plans 2d/3 must follow it: Plan 3's Cameraman needs a low-res FlowState stitch of each chosen range before it can write camera.json, which adds a stitch step before checkpoint 2.
+2. **LRV unknowns.** The layout, FOV and front direction of X5 LRVs are unverified (no LRV here).
+3. **"Golden hour from exposure and white-balance data".** No white balance is exposed by Plan 2a's telemetry; if InsMetaDataSDK has it elsewhere, `ins-telemetry` could add it.
+4. **GPS on X5.** The unit and clock are unknown (the real file has none). With UTC-only GPS, speed can't be placed on the timeline, so only the content type and the sun use it.
+5. **Track scope.** The spec doesn't say how to pick the subject; this plan returns all tracks plus a `primary` heuristic. The Cameraman may want a `--near <yaw>` hint later.
+6. **`fov` meaning.** The spec doesn't define it; this plan makes it horizontal everywhere (`views.View`), and Plan 2d's reframe should reuse `View`.
+7. **Music moods.** No vocabulary in the spec. The heuristic uses energetic/upbeat/chill/calm/dramatic plus the fetched Jamendo tag; trending is per platform via `platforms` (empty = any).
+8. **Licences.** No checks per spec; Jamendo `license_url` is kept (some are NonCommercial). Worth surfacing at checkpoint 1 if videos are monetised.
+9. **Platform specifics** (safe zones, durations, export presets) belong to Plan 2d's `[platforms.<name>]` tables; nothing here assumes one platform.
+10. **ultralytics is AGPL-3.0.** Fine for local personal use; worth knowing before distributing editz.
