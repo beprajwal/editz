@@ -1,7 +1,8 @@
 """editz telemetry: ins-telemetry in the container -> telemetry/<id>/{gyro,gps,exposure,timelapse}.parquet.
 
 Timestamps are stored exactly as InsMetaDataSDK reports them; unit normalisation is Plan 2b's job
-(candidates), once it can be checked against a real clip's duration.
+(candidates). Units have only been checked for gyro, exposure and the origin timestamp on one X5 sample; its GPS and
+timelapse streams were empty, so those units are unverified.
 """
 import shutil
 from pathlib import Path
