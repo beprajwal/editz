@@ -78,11 +78,13 @@ def scout_batch(ctx: RunContext, batch: list[Candidate], index: int, total: int)
     return ctx.call(req).items
 
 
-def run_scout(ctx: RunContext, out: Path | None = None) -> ScoutFile:
+def run_scout(ctx: RunContext, out: Path | None = None, rescore: bool = False) -> ScoutFile:
+    """Score the selected sources' candidates. Scores already in scout.json for the same candidates are reused
+    unless `rescore` (a forced `--from scout`) or an explicit `out` (evals) asks for fresh ones."""
     cands = load_candidates(ctx.project)
     pool = [c for c in cands.candidates if c.source in ctx.sources]
     kept: list[ScoutItem] = []
-    if out is None:  # reuse what scout.json already has for these candidates; score only what is missing
+    if out is None and not rescore:  # reuse what scout.json already has for these candidates; score only what is missing
         old = load_scout(ctx)
         if old is not None and old.candidates_fingerprint == cands.fingerprint:
             kept = list(old.items)

@@ -16,6 +16,7 @@ from editz.reel import reel_dir
 
 HELP = "Submit {passed, issues: [{stage, clip, time_s, issue, severity}], notes}."
 MAX_ISSUES = 30  # QAOutput.issues
+AGENT_SLOTS = 5  # issue slots always left for the agent: automatic issues are cut (majors kept first) to fit
 SUBJECT_OVERLAP = 0.1  # share of a caption box covering a tracked subject that counts as covering it
 
 
@@ -53,13 +54,15 @@ def run_qa(ctx: RunContext, reel: int, plan: ReelPlan) -> QAOutput:
     a = ctx.agent("qa")
     frames = sample_video(gen / "draft.mp4", report["duration_s"], ctx.cfg.agents.qa_fps, ctx.cfg.agents.qa_width,
                           a.max_images, reel_dir(ctx.project, reel) / "qa" / "frames")
-    auto = static_issues(report)
+    auto_all = static_issues(report)
+    auto = sorted(auto_all, key=lambda i: i.severity != "major")[:MAX_ISSUES - AGENT_SLOTS]
     content = [task(f"Check the draft of reel {reel} ({report['duration_s']}s). Frames are labelled with their "
                     "reel time."),
                untrusted("plan", {"clips": report["clips"], "cues": [c.model_dump(mode="json", exclude={"placed"})
                                                                       for c in plan.cues],
                                   "look": plan.look, "music": plan.music.model_dump(mode="json")}),
                untrusted("automatic_checks", {"issues": [i.model_dump(mode="json") for i in auto],
+                                              "more_issues_not_shown": len(auto_all) - len(auto),
                                               "captions": [{k: v for k, v in c.items() if k in (
                                                   "role", "text", "start_s", "end_s", "x", "y", "size",
                                                   "inside_safe_zone", "subject_overlap", "contrast_ok")}
@@ -79,7 +82,7 @@ def run_qa(ctx: RunContext, reel: int, plan: ReelPlan) -> QAOutput:
 
     req = ctx.request("qa", "qa", "qa", reel, content, QAOutput, HELP, check=check)
     out = ctx.call(req)
-    passed = out.passed and not any(i.severity == "major" for i in auto)
-    merged = QAOutput(passed=passed, issues=[*auto, *out.issues][:MAX_ISSUES], notes=out.notes)
+    passed = out.passed and not any(i.severity == "major" for i in auto_all)
+    merged = QAOutput(passed=passed, issues=[*auto, *out.issues], notes=out.notes)
     write_json(qa_path(ctx, reel), merged.model_dump(mode="json"))
     return merged

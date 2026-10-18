@@ -288,6 +288,25 @@ def test_a_draft_off_the_loudness_target_fails_clearly(tmp_path: Path, monkeypat
 
 
 @needs_ffmpeg
+@pytest.mark.parametrize("message, plan_problem", [("the music from 5s for 8s (t.mp3) is silent", True),
+                                                   ("ffmpeg failed (exit 1): boom", False)])
+def test_only_plan_caused_audio_errors_are_plan_problems(tmp_path: Path, monkeypatch, message, plan_problem):
+    import editz.compose as compose_mod
+    from editz.audio import AudioError
+    from editz.compose import PlanProblem
+
+    def broken(*a, **k):
+        raise AudioError(message)
+
+    cfg = cfg_for(tmp_path)
+    project, _ = reel(tmp_path, CLIPS, cfg)
+    monkeypatch.setattr(compose_mod, "render_bed", broken)
+    with pytest.raises(ComposeError) as e:
+        run_compose(project, 1, cfg)
+    assert isinstance(e.value, PlanProblem) is plan_problem
+
+
+@needs_ffmpeg
 def test_a_changed_subject_track_file_invalidates_the_draft(tmp_path: Path):
     cfg = cfg_for(tmp_path)
     project, _ = reel(tmp_path, CLIPS, cfg)

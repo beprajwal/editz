@@ -47,3 +47,23 @@ def test_many_clips_lower_the_stills_per_clip(tmp_path: Path, built: Path):
     twenty = plan.model_copy(update={"clips": [plan.clips[0].model_copy(update={"id": f"k{i}"}) for i in range(20)]})
     stills = colorist.base_stills(ctx, 1, twenty, [])
     assert len(stills) == 20 and len(stills) + colorist.PREVIEW_RESERVE <= 40
+
+
+def test_too_many_clips_show_an_even_subset_and_say_so(tmp_path: Path, built: Path):
+    project, cfg = copy_template(built, tmp_path)
+    cfg.agents.colorist.max_images = 16  # room for 10 clips' stills after the preview reserve
+    ctx = context(project, cfg, FakeRunner({}))
+    plan = ReelPlan.model_validate_json(json.dumps(director_plan(project, cfg)))
+    many = plan.model_copy(update={"clips": [plan.clips[0].model_copy(update={"id": f"k{i}"}) for i in range(30)]})
+    shown = colorist.shown_clips(ctx, many.clips)
+    ids = [c.id for c in shown]
+    assert len(ids) == 10 and ids[0] == "k0" and ids[-1] == "k29" and ids == sorted(ids, key=lambda x: int(x[1:]))
+    stills = colorist.base_stills(ctx, 1, many, [])
+    assert len(stills) == 10
+    runner = FakeRunner({"colorist": [lambda call: colorist_script()(call)]})
+    try:
+        colorist.run_base(context(project, cfg, runner), 1, many, [])
+    except Exception:  # the scripted answer is for three clips; only the prompt matters here
+        pass
+    text = " ".join(b for b in runner.calls[0].content if isinstance(b, str))
+    assert "stills are given for 10 of them" in text

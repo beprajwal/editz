@@ -255,7 +255,9 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
             audio = render_bed(track, plan.music, duration, bed, cfg.compose.loudness_lufs, cfg.compose.true_peak_db,
                                cfg.compose.audio_kbps, run)
         except AudioError as e:
-            raise PlanProblem(str(e)) from e
+            if "is silent" in str(e):  # the passage (past the track's end, or a gap) has no sound: another plan
+                raise PlanProblem(str(e)) from e
+            raise ComposeError(str(e)) from e
         captions = None
         if text == "rendered":
             subjects = subject_lookup(project, camera, inputs, timings, size, cfg.reframe.angle_step)

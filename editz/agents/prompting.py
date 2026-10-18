@@ -35,6 +35,22 @@ def user_feedback(text: str) -> str:
     return f"<user_feedback>\n{encode(text)}\n</user_feedback>"
 
 
+class Untrusted(str):
+    """Feedback text that is data, not the user's own words (QA issues written by an agent, compose errors that
+    quote plan text). The prompt helpers put it in an escaped <untrusted_data> block instead of <user_feedback>."""
+
+    name: str
+
+    def __new__(cls, text: str, name: str) -> "Untrusted":
+        obj = super().__new__(cls, text)
+        obj.name = name
+        return obj
+
+
+def feedback_block(feedback: str) -> str:
+    return untrusted(feedback.name, str(feedback)) if isinstance(feedback, Untrusted) else user_feedback(feedback)
+
+
 def task(text: str) -> str:
     return f"<task>\n{text.strip()}\n</task>"
 

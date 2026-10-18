@@ -31,11 +31,13 @@ def test_agent_issue_limit_leaves_room_for_automatic_issues(tmp_path, monkeypatc
               "captions": [{"text": f"c{k}", "start_s": 1.0, "overflow": True} for k in range(29)]}
     monkeypatch.setattr(qa, "load_draft", lambda project, reel: (tmp_path, report))
     monkeypatch.setattr(qa, "sample_video", lambda *a, **k: [])
-    two = {"passed": True, "issues": [{"stage": "compose", "issue": "x", "severity": "minor"}] * 2}
-    one = {"passed": True, "issues": [{"stage": "compose", "issue": "x", "severity": "minor"}]}
+    two = {"passed": True, "issues": [{"stage": "compose", "issue": "x", "severity": "minor"}] * 6}
+    one = {"passed": True, "issues": [{"stage": "compose", "issue": "x", "severity": "minor"}] * 5}
     runner = FakeRunner({"qa": [[FakeStep("submit_result", two), FakeStep("submit_result", one)]]})
     out = qa.run_qa(context(project, cfg, runner), 1, plan)  # no ValidationError after acceptance
-    assert "at most 1 issues" in runner.results[0][0].text and len(out.issues) == 30
+    assert "at most 5 issues" in runner.results[0][0].text and len(out.issues) == 30
+    assert sum(i.stage == "director" for i in out.issues) == 25  # 29 automatic issues cut to leave 5 slots
+    assert out.passed is False  # the automatic majors that were cut still block the pass
 
 
 def _mk(p):

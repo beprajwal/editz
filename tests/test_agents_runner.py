@@ -111,3 +111,11 @@ def test_rejection_texts_carry_no_absolute_paths(tmp_path: Path):
     sub = Submission(QAOutput, lambda v: [f"could not read /Users/me/secret/file.json (known: {', '.join('abcdef')})"])
     r = sub.handle(GOOD)
     assert "/Users" not in r.text and "file.json" in r.text and "6 known" in r.text
+
+
+def test_no_call_starts_inside_the_reserve(tmp_path: Path):
+    led = ledger(tmp_path, max_usd=1.0)
+    runner = FakeRunner({"qa": [submit(GOOD)]}, cost_usd=0.96)
+    run_agent(req(), runner, led, tmp_path)
+    with pytest.raises(BudgetExceeded, match=r"less than the \$0.05 reserve is left"):
+        run_agent(req(), runner, led, tmp_path)

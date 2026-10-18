@@ -6,7 +6,7 @@ what compose applies. --look <name> skips pass 2's proposals and uses that libra
 from pathlib import Path
 
 from editz.agents.context import RunContext
-from editz.agents.prompting import image, task, untrusted, user_feedback
+from editz.agents.prompting import feedback_block, image, task, untrusted
 from editz.agents.runner import ImageBudget
 from editz.agents.schemas import BaseGrade, ColoristBaseOutput, ColoristLookOutput, GradeFile, LookRecord
 from editz.agents.scout import hint_for
@@ -41,17 +41,30 @@ def save_grade(ctx: RunContext, reel: int, grade: GradeFile) -> None:
 PREVIEW_RESERVE = 6  # images of the call's budget kept for grade_preview results
 
 
+def shown_clips(ctx: RunContext, clips: list) -> list:
+    """The clips whose stills the Colorist sees: all of them while they fit max_images (less a reserve for
+    previews) at one still each, else an evenly spaced subset that always includes the first and the last."""
+    room = max(1, ctx.agent("colorist").max_images - PREVIEW_RESERVE)
+    if len(clips) <= room:
+        return list(clips)
+    if room == 1:
+        return [clips[0]]
+    picks = sorted({round(i * (len(clips) - 1) / (room - 1)) for i in range(room)})
+    return [clips[i] for i in picks]
+
+
 def stills_per_clip(ctx: RunContext, clips: int) -> int:
-    """[agents] stills_per_clip, lowered so every clip's stills (plus a reserve for previews) fit max_images."""
+    """[agents] stills_per_clip, lowered so every shown clip's stills (plus a reserve for previews) fit max_images."""
     room = max(1, (ctx.agent("colorist").max_images - PREVIEW_RESERVE) // max(1, clips))
     return min(ctx.cfg.agents.stills_per_clip, room)
 
 
 def base_stills(ctx: RunContext, reel: int, plan: ReelPlan, pairs) -> dict[str, Path]:
-    n = stills_per_clip(ctx, len(plan.clips))
+    shown = shown_clips(ctx, plan.clips)
+    n = stills_per_clip(ctx, len(shown))
     out_dir = reel_dir(ctx.project, reel) / "stills" / "base"
     stills = {}
-    for clip in plan.clips:
+    for clip in shown:
         yaw, pitch = hint_for(pairs, clip.source, clip.in_s, clip.out_s)
         for i in range(n):
             t = clip.in_s + (clip.out_s - clip.in_s) * (i + 0.5) / n
@@ -64,12 +77,17 @@ def run_base(ctx: RunContext, reel: int, plan: ReelPlan, pairs, feedback: str | 
     stills = base_stills(ctx, reel, plan, pairs)
     budget = ImageBudget(0)
     tctx = ctx.tools(budget)
+    shown = {c.id for c in shown_clips(ctx, plan.clips)}
+    subset = ("" if len(shown) == len(plan.clips) else
+              f" There are too many clips to show them all: stills are given for {len(shown)} of them, evenly "
+              "spaced. Still give every clip an entry; for a clip without stills reuse the correction of the "
+              "nearest shown clip from the same source (or 0).")
     content = [task(f"Set the base correction for the {len(plan.clips)} clips of reel {reel}. Stills are labelled "
-                    "'<clip id>-<k>'."),
+                    f"'<clip id>-<k>'.{subset}"),
                untrusted("clips", [{"id": c.id, "source": c.source, "in_s": c.in_s, "out_s": c.out_s,
                                     "intent": c.intent} for c in plan.clips])]
     if feedback:
-        content.append(user_feedback(feedback))
+        content.append(feedback_block(feedback))
     content += [image(p, label) for label, p in stills.items()]
     want = {c.id for c in plan.clips}
 
@@ -132,7 +150,7 @@ def run_looks(ctx: RunContext, reel: int, plan: ReelPlan, feedback: str | None =
                untrusted("reel", {"clips": [{"id": c.id, "intent": c.intent} for c in plan.clips],
                                   "music": plan.music.reason, "fonts": plan.fonts.reason if plan.fonts else ""})]
     if feedback:
-        content.append(user_feedback(feedback))
+        content.append(feedback_block(feedback))
     content += [image(p, label) for label, p in stills.items()]
 
     def check(out: ColoristLookOutput) -> list[str]:

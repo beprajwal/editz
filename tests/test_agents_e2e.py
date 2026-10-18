@@ -131,7 +131,7 @@ def test_a_plan_problem_in_compose_goes_back_to_the_director(tmp_path: Path, bui
     assert Pipeline(context(project, cfg, runner), console, engines).run() == [1]
     directors = [c for c in runner.calls if c.agent == "director"]
     assert len(directors) == 2 and state["n"] == 2
-    assert any("LUFS" in b and "<user_feedback>" in b for b in directors[1].content if isinstance(b, str))
+    assert any("LUFS" in b and "compose_error" in b for b in directors[1].content if isinstance(b, str))
     assert any("back to the Director (1/2)" in s for s in console.said)
 
 
@@ -221,3 +221,23 @@ def test_from_an_analysis_stage_forces_it(tmp_path: Path, built: Path):
     Pipeline(context(project, cfg, agents(project, cfg), from_stage="proxy"), ScriptedConsole([]),
              fake_engines(tmp_path, calls)).run()
     assert calls[:4] == ["probe", "telemetry", "proxy!", "candidates!"]
+
+
+def test_from_scout_calls_scout_again(tmp_path: Path, built: Path):
+    project, cfg = copy_template(built, tmp_path)
+    Pipeline(context(project, cfg, agents(project, cfg)), ScriptedConsole([]), fake_engines(tmp_path)).run()
+    again = agents(project, cfg)
+    Pipeline(context(project, cfg, again, from_stage="scout"), ScriptedConsole([]), fake_engines(tmp_path)).run()
+    assert [c.agent for c in again.calls][0] == "scout"
+
+
+def test_compose_errors_reach_the_director_as_untrusted_data(tmp_path: Path, built: Path):
+    project, cfg = copy_template(built, tmp_path)
+    runner = agents(project, cfg)
+    runner.scripts["director"] = [runner.scripts["director"][0]] * 2
+    engines = fake_engines(tmp_path)
+    _flaky_compose(engines, 1)
+    Pipeline(context(project, cfg, runner), ScriptedConsole([]), engines).run()
+    second = [c for c in runner.calls if c.agent == "director"][1]
+    text = " ".join(b for b in second.content if isinstance(b, str))
+    assert '<untrusted_data name="compose_error">' in text and "<user_feedback>" not in text
