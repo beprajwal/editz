@@ -10,7 +10,7 @@
   jump (a "drop").
 - write_telemetry / write_probe: the files Plan 2a's probe/telemetry stages would have written, laid out like
   the real X5 file (one microsecond clock, unit metadata), with pre-roll / late-start / other-camera options.
-- new_project: a project with placeholder .insv files (or a real synthetic .insv/LRV).
+- new_project / install_proxy: a project with placeholder .insv files, and a clip installed as a proxy.
 - cli_new: the same project made through `editz new` (lands under the tests' patched REPO_ROOT).
 """
 import math
@@ -26,9 +26,11 @@ from typer.testing import CliRunner
 
 import editz.config as config_mod
 from editz.cli import app
+from editz.ffprobe import probe_file
 from editz.fsutil import write_json
 from editz.probe import SourceProbe, load_probe
 from editz.project import Project, create_project
+from editz.proxy import ProxyMeta, publish_proxy
 from editz.telemetry import SCHEMAS, timestamp_units
 
 needs_ffmpeg = pytest.mark.skipif(shutil.which("ffmpeg") is None, reason="ffmpeg not on PATH")
@@ -207,3 +209,10 @@ def write_telemetry(
         "files": {s: f"{s}.parquet" for s in SCHEMAS},
     })
     return out
+
+
+def install_proxy(project: Project, sid: str, clip: Path) -> None:
+    """Use an equirect clip as the source's proxy, as if `editz proxy` had made it from an LRV."""
+    info = probe_file(clip)
+    publish_proxy(project, sid, clip, ProxyMeta(source=sid, via="lrv", layout="equirect", width=info.width,
+                                                height=info.height, fps=info.fps, duration_s=round(info.duration_s, 3)))
