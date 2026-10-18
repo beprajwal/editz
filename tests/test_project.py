@@ -38,6 +38,7 @@ def test_create_project_links_sources_and_writes_manifest(tmp_path: Path, card: 
         "files": ["VID_20261012_101500_00_007.insv"],
         "lrv": "LRV_20261012_101500_01_007.lrv",
         "added_at": "2026-10-18T09:00:00Z",
+        "key": "video:20261012_101500_007",
         "sizes": {"VID_20261012_101500_00_007.insv": 1, "LRV_20261012_101500_01_007.lrv": 1},
     }]
 

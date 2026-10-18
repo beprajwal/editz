@@ -102,12 +102,16 @@ def import_stitched(
         else:
             meta = {**base, "file": v.name}
             plans.append(_Plan(v, project.stitched_dir / "imported", v.name, f"{v.stem}.json", meta, False))
-    seen: set[Path] = set()
+    seen: set[str] = set()
     for plan in plans:
         target = plan.dest_dir if plan.is_entry else plan.dest_dir / plan.dest_name
-        if target in seen:
-            raise StitchError(f"two inputs would write {target}")
-        seen.add(target)
+        # every file written (clip AND sidecar), case-insensitively: studio.mp4 and studio.mov share studio.json,
+        # and foo.MP4 / foo.mp4 are one file on case-insensitive APFS
+        written = [plan.dest_dir] if plan.is_entry else [plan.dest_dir / plan.dest_name, plan.dest_dir / plan.meta_name]
+        for w in written:
+            if str(w).lower() in seen:
+                raise StitchError(f"two inputs would write {w}; import them separately or rename one")
+            seen.add(str(w).lower())
         if _collides(plan) and not force:
             raise StitchError(f"{target} already exists (use --force to replace)")
 
