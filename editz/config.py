@@ -141,19 +141,77 @@ class SafeZone(BaseModel):
 
 
 class PlatformConfig(BaseModel):
+    """One target platform: its UI safe zone (Plan 2c) and its export preset (Plan 2d)."""
+
     model_config = ConfigDict(extra="forbid")
 
     safe_zone: SafeZone
+    max_duration_s: float = Field(180.0, gt=0, le=3600)  # longest upload the platform treats as short-form
+    width: int = Field(1080, ge=16, multiple_of=2)
+    height: int = Field(1920, ge=16, multiple_of=2)
+    fps: Annotated[int, Field(ge=1, le=120)] | Literal["source"] = "source"  # "source": keep the footage frame rate
+    video_kbps: int = Field(12000, ge=500, le=100000)  # x264 target bitrate; maxrate 1.5x, VBV buffer 2x
+    level: Literal["4.0", "4.1", "4.2"] = "4.1"  # H.264 High profile at this level
+    gop_s: float = Field(0.5, gt=0, le=10)  # closed GOP of half a second (YouTube's upload recommendation)
+    audio_kbps: int = Field(192, ge=64, le=512)  # AAC-LC, 48 kHz stereo
+    loudness_lufs: float = Field(-14.0, ge=-30, le=-5)
+    true_peak_db: float = Field(-1.0, ge=-9, le=0)
+    filename: Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")] | None = None  # default: the name
 
 
-# Defaults for 1080x1920 organic posts (no platform publishes these; see the plan's sources). The intersection
-# is top 14%, bottom 22%, left 6%, right 15%, as in the spec.
+# Export presets (Plan 2d) keep the spec's defaults (1080x1920, source fps, H.264 High, 12 Mbps, AAC 48 kHz,
+# +faststart, -14 LUFS). Duration caps: Reels 3 min (Instagram, Jan 2025), Shorts 3 min (YouTube, Oct 2024),
+# TikTok 10 min (Feb 2022). Shorts audio is 384 kbps, YouTube's upload recommendation; the others publish none.
 DEFAULT_PLATFORMS: dict[str, dict] = {
-    "reels": {"safe_zone": {"top": 0.12, "bottom": 0.20, "left": 0.05, "right": 0.12}},
-    "shorts": {"safe_zone": {"top": 0.12, "bottom": 0.20, "left": 0.05, "right": 0.15}},
-    "tiktok": {"safe_zone": {"top": 0.14, "bottom": 0.22, "left": 0.06, "right": 0.15}},
+    "reels": {"safe_zone": {"top": 0.12, "bottom": 0.20, "left": 0.05, "right": 0.12}, "max_duration_s": 180.0},
+    "shorts": {"safe_zone": {"top": 0.12, "bottom": 0.20, "left": 0.05, "right": 0.15}, "max_duration_s": 180.0,
+               "audio_kbps": 384},
+    "tiktok": {"safe_zone": {"top": 0.14, "bottom": 0.22, "left": 0.06, "right": 0.15}, "max_duration_s": 600.0},
 }
 PlatformName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,31}$")]
+Blend = Literal["none", "blend", "mci"]
+
+
+class ReframeConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    width: int = Field(1080, ge=16, multiple_of=2)
+    height: int = Field(1920, ge=16, multiple_of=2)
+    interp: Literal["line", "cubic", "lanczos"] = "cubic"  # v360 interpolation
+    crf: int = Field(12, ge=0, le=51)  # an intermediate: compose re-encodes it
+    preset: str = "fast"
+
+
+class ComposeConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    crf: int = Field(14, ge=0, le=51)  # the textless graded video that placement samples
+    draft_crf: int = Field(16, ge=0, le=51)
+    preset: str = "medium"
+    base_blend: Blend = "none"  # frame-rate change at 1x or faster (e.g. 25 -> 30 fps): repeat/drop frames
+    slow_blend: Blend = "blend"  # segments slower than 1x: blend neighbouring frames (ffmpeg `framerate`)
+    loudness_lufs: float = Field(-14.0, ge=-30, le=-5)
+    true_peak_db: float = Field(-1.0, ge=-9, le=0)
+    audio_kbps: int = Field(256, ge=64, le=512)
+    beat_tolerance_frames: float = Field(1.0, ge=0, le=10)  # cuts must sit this close to a beat
+
+
+class PlacementConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    mode: Literal["auto", "top", "middle", "bottom"] = "auto"  # project default (per reel: --captions)
+    align: Literal["left", "center", "right"] = "center"
+    max_width: float = Field(1.0, ge=0.3, le=1.0)  # share of the safe area's width a line may use
+    rows: int = Field(9, ge=2, le=40)  # candidate rows inside the safe area
+    samples_per_s: float = Field(2.0, gt=0, le=30)
+    min_samples: int = Field(3, ge=1, le=100)
+    max_samples: int = Field(12, ge=1, le=100)
+    analysis_width: int = Field(270, ge=16, multiple_of=2)  # frames are scored at 270x480 for 1080x1920
+    w_subject: float = Field(4.0, ge=0)
+    w_edges: float = Field(1.0, ge=0)
+    w_contrast: float = Field(0.6, ge=0)
+    w_centre: float = Field(0.1, ge=0)
+    hysteresis: float = Field(0.15, ge=0)  # a caption only moves when the new spot is this much better
 
 
 class Config(BaseModel):
@@ -167,6 +225,9 @@ class Config(BaseModel):
     track: TrackConfig = TrackConfig()
     looks: LooksConfig = LooksConfig()
     text: TextConfig = TextConfig()
+    reframe: ReframeConfig = ReframeConfig()
+    compose: ComposeConfig = ComposeConfig()
+    placement: PlacementConfig = PlacementConfig()
     platforms: dict[PlatformName, PlatformConfig] = Field(default_factory=dict, validate_default=True)
 
     @field_validator("platforms", mode="before")
@@ -175,7 +236,7 @@ class Config(BaseModel):
         """[platforms.reels.safe_zone] top = 0.1 changes only that key; other platforms keep their defaults."""
         if not isinstance(value, dict):
             return value
-        merged = {name: {"safe_zone": dict(p["safe_zone"])} for name, p in DEFAULT_PLATFORMS.items()}
+        merged = {name: {**p, "safe_zone": dict(p["safe_zone"])} for name, p in DEFAULT_PLATFORMS.items()}
         for name, p in value.items():
             if isinstance(p, PlatformConfig):
                 p = p.model_dump()
