@@ -128,3 +128,13 @@ def test_load_reframed_needs_a_run(tmp_path: Path):
 
 def test_frame_times():
     assert frame_times(_inp("frames"))[:3] == [0.5, 0.6, 0.7]
+
+
+def test_mixed_image_types_are_refused(tmp_path: Path):
+    inp = _inp("frames")
+    files = tuple(Path(f"/s/frames/{i}.{'png' if i == 7 else 'jpg'}") for i in range(5, 25))
+    inp = ClipInput(inp.clip, inp.key, "frames", 10.0, 5, 25, files, None, 0, {}, "0" * 16)
+    path = CameraPath.model_validate_json(json.dumps(camera_dict({"a": PAN})["clips"]["a"]))
+    from editz.reframe import render_clip
+    with pytest.raises(ReframeError, match=r"mix image types \(\.jpg, \.png\)"):
+        render_clip(inp, path, CFG.reframe, tmp_path / "a.mp4")

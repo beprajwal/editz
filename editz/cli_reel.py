@@ -91,7 +91,8 @@ def compose(
     except ERRORS as e:
         raise _fail(str(e)) from e
     beats = report["beats"]
-    off = [c for c in beats["cuts"] if abs(c["off_frames"]) > cfg.compose.beat_tolerance_frames]
+    off = [c for c in beats["cuts"] if c["off_frames"] is None
+           or abs(c["off_frames"]) > cfg.compose.beat_tolerance_frames]
     typer.echo(f"{len(report['clips'])} clip(s), {report['frames']} frames, {report['duration_s']:g} s @ "
                f"{report['fps']} fps; {len(beats['cuts'])} cut(s) " + ("on the beat" if not off else
                f"with {len(off)} off the beat") + f"; music {report['music']['draft_lufs']:g} LUFS")

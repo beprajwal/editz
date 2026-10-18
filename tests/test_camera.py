@@ -101,3 +101,14 @@ def test_frame_point_matches_ffmpeg(pose):
     wts = img[ys, xs]
     centre = ((xs * wts).sum() / wts.sum() + 0.5, (ys * wts).sum() / wts.sum() + 0.5)
     assert centre == pytest.approx(frame_point(pose, 640, 360, yaw, pitch), abs=1.5)
+
+
+def test_pose_quantisation_cuts_commands():
+    drift = [{"t": 0.0, "yaw": 10.0, "pitch": 0.0, "fov": 70.0, "ease": "linear"},
+             {"t": 2.0, "yaw": 10.12, "pitch": 0.03, "fov": 70.0}]  # a tiny drift: 0.12 degrees over 2 s
+    times = [k / 25 for k in range(51)]
+    fine = poses_for(path(drift), times, 25.0, step=0.01)
+    coarse = poses_for(path(drift), times, 25.0, step=0.05)
+    assert len(sendcmd_script(coarse, 25.0, 1080, 1920).splitlines()) < len(sendcmd_script(fine, 25.0, 1080, 1920).splitlines())
+    assert all(abs(p.yaw / 0.05 - round(p.yaw / 0.05)) < 1e-6 for p in coarse) and max(
+        abs(a.yaw - b.yaw) for a, b in zip(fine, coarse)) <= 0.025 + 1e-9

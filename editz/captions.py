@@ -69,13 +69,13 @@ def load_tracks(project: Project, path: CameraPath) -> tuple[list[SubjectTrack],
 
 
 def subject_lookup(project: Project, camera: CameraFile, inputs: list[ClipInput], timings: list[ClipTiming],
-                   frame: tuple[int, int]) -> Subjects:
+                   frame: tuple[int, int], step: float = 0.01) -> Subjects:
     """reel time -> subject boxes in the reframed frame (through each clip's per-frame camera poses)."""
     per_clip = []
     for inp, tm in zip(inputs, timings):
         path = camera.clips[inp.clip.id]
         tracks, fps = load_tracks(project, path)
-        poses = poses_for(path, frame_times(inp), float(inp.rate)) if tracks else []
+        poses = poses_for(path, frame_times(inp), float(inp.rate), step) if tracks else []
         per_clip.append((tm, inp, tracks, fps, poses))
 
     def at(t: float) -> tuple[Box, ...]:
@@ -133,6 +133,7 @@ def build_captions(plan: ReelPlan, cfg: Config, fonts_root: Path, video: Path, v
     placed: dict[int, Placed] = {}
     fonts: list[Path] = []
     previous: Spot | None = None
+    earlier: list[tuple[float, float, Box]] = []  # (start, end, final box) of the cues placed so far
     for idx, cue in sorted(enumerate(plan.cues), key=lambda p: (p[1].start_s, p[0])):
         if cue.start_s >= duration_s:
             raise CaptionError(f"cue {cue.text!r} starts at {cue.start_s:g}s, after the reel ends ({duration_s:g}s)")
@@ -166,12 +167,18 @@ def build_captions(plan: ReelPlan, cfg: Config, fonts_root: Path, video: Path, v
         def lay(pos, al, _m=metrics, _t=cue.text, _s=size, _p=probe, _w=max_width):
             return ass.layout(_m, _t, _s, _p, rect, frame, pos, al, _w).box
 
-        samples = [Sample(t, grab(video, t, aw, ah, run), subjects(t)) for t in sample_times(cue.start_s, end, pc)]
+        # a cue on screen at the same time is an obstacle, like a subject
+        obstacles = tuple(b for s0, e0, b in earlier if s0 < end and cue.start_s < e0)
+        times = sample_times(cue.start_s, end, pc)
+        real = {t: subjects(t) for t in times}
+        samples = [Sample(t, grab(video, t, aw, ah, run), real[t] + obstacles) for t in times]
         reused, scored = False, None
         if position == "auto":
             basis = _basis(text=cue.text, role=cue.role, style=st.model_dump(mode="json"), size=size, start=cue.start_s,
                            end=end, video=video_fingerprint, rect=[rect.x0, rect.y0, rect.x1, rect.y1], align=align,
-                           max_width=max_width, file=file.sha256, tracks=track_shas or {}, placement=pc.model_dump(mode="json"))
+                           max_width=max_width, file=file.sha256, tracks=track_shas or {}, placement=pc.model_dump(mode="json"),
+                           obstacles=[[round(v, 1) for v in b] for b in obstacles],
+                           previous=list(previous.key) if previous is not None and cue.role == "caption" else None)
             if cue.placed is not None and cue.placed.basis == basis and not replace:
                 spot = Spot(cue.placed.x, cue.placed.y, cue.placed.align, lay((cue.placed.x, cue.placed.y),
                                                                               cue.placed.align))
@@ -199,6 +206,7 @@ def build_captions(plan: ReelPlan, cfg: Config, fonts_root: Path, video: Path, v
         styles[name] = (file.ass_name, size, file.ass_bold, tstyle)
         events.append(ass.Event(name, laid, cue.start_s, end, st.animation))
         fonts.append(fpath)
+        earlier.append((cue.start_s, end, tuple(laid.box)))
         missing = metrics.missing(cue.text)
         inside = laid.inside
         if missing:  # a fallback font draws these: widths are estimates, so demand a 5% margin (as textpreview)
@@ -212,7 +220,8 @@ def build_captions(plan: ReelPlan, cfg: Config, fonts_root: Path, video: Path, v
             "align": al, "reused": reused, "cost": scored.cost if scored else None,
             "parts": scored.parts if scored else None, "lines": laid.lines, "box": list(laid.box),
             "inside_safe_zone": inside, "overflow": laid.overflow,
-            "subject_overlap": round(max(overlap(laid.box, s.subjects) for s in samples), 4),
+            "subject_overlap": round(max(overlap(laid.box, real[s.t]) for s in samples), 4),
+            "cue_overlap": round(max(overlap(laid.box, obstacles) for _ in samples), 4) if obstacles else 0.0,
             "family": family.family, "font_file": file.path, "size": size, "requested_size": requested,
             "min_size": floor, "style": preset,
             "animation": st.animation, "contrast": choice.as_dict(),

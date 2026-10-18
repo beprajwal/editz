@@ -26,7 +26,7 @@ from editz.audio import AudioError, loudness, render_bed
 from editz.beats import BeatsError, beats_for
 from editz.captions import CaptionError, build_captions, subject_lookup
 from editz.config import Config, fonts_root, luts_root, music_root
-from editz.edit import Point, ReelPlan, save_model
+from editz.edit import EditError, Point, ReelPlan, load_plan, save_model
 from editz.fonts import catalog_path
 from editz.fsutil import read_json, write_json
 from editz.grade import AppliedLook, look_filter
@@ -158,6 +158,21 @@ def _look(project: Project, plan: ReelPlan, cfg: Config) -> tuple[AppliedLook | 
     return AppliedLook(plan.look, cube, entry.look.finish, seed), entry.cube_sha256
 
 
+def _write_back(project: Project, reel: int, composed: ReelPlan, placed: dict) -> None:
+    """Record auto placements in plan.json. The file is read again first, so an edit made while compose ran
+    survives: only the `placed` of cues that are still the same cue (role, text, times) are merged in."""
+    try:
+        fresh = load_plan(plan_path(project, reel))
+    except EditError:
+        return  # plan.json is gone or broken now; the next compose places again
+    for idx, spot in placed.items():
+        old, new = composed.cues[idx], fresh.cues[idx] if idx < len(fresh.cues) else None
+        if new is not None and (new.role, new.text, new.start_s, new.end_s) == (old.role, old.text, old.start_s,
+                                                                                 old.end_s):
+            new.placed = spot
+    save_model(plan_path(project, reel), fresh)
+
+
 def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | None = None, replace_text: bool = False,
                 no_text: bool = False, allow_off_beat: bool = False, force: bool = False,
                 run: BytesRunner = run_bytes) -> dict:
@@ -187,8 +202,8 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
     beats_ok, cuts = check_beats(cut_times(timings), info.beats, plan.music.start_s, fps,
                                  cfg.compose.beat_tolerance_frames)
     if not beats_ok and not allow_off_beat:
-        off = ", ".join(f"{c.t:g}s ({c.off_frames:+g} frames)" for c in cuts
-                        if abs(c.off_frames) > cfg.compose.beat_tolerance_frames)
+        off = ", ".join(f"{c.t:g}s ({'no beats' if c.off_frames is None else f'{c.off_frames:+g} frames'})"
+                        for c in cuts if c.off_frames is None or abs(c.off_frames) > cfg.compose.beat_tolerance_frames)
         raise ComposeError(f"cuts off the beat grid of {track.name} (start {plan.music.start_s:g}s, "
                            f"{info.bpm:g} BPM): {off}; fix the clip in/out points or pass --allow-off-beat")
     rect = safe_rect(safe_zone_for(cfg, names), *size)
@@ -238,7 +253,7 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
             raise ComposeError(str(e)) from e
         captions = None
         if text == "rendered":
-            subjects = subject_lookup(project, camera, inputs, timings, size)
+            subjects = subject_lookup(project, camera, inputs, timings, size, cfg.reframe.angle_step)
             try:
                 captions = build_captions(plan, cfg, fonts_root(cfg), video, video_fp, duration, rect, size,
                                           subjects, mode, replace_text, run, track_shas=track_shas)
@@ -290,7 +305,5 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
         generations.discard(gen)
         raise
     if captions is not None and captions.placed:
-        for idx, placed in captions.placed.items():
-            plan.cues[idx].placed = placed
-        save_model(plan_path(project, reel), plan)
+        _write_back(project, reel, plan, captions.placed)
     return report

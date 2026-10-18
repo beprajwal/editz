@@ -120,7 +120,7 @@ def smooth(values: np.ndarray, fps: float, tau: float) -> np.ndarray:
     return x[pad:pad + len(v)]
 
 
-def poses_for(path: CameraPath, times: Sequence[float], fps: float | None = None) -> list[Pose]:
+def poses_for(path: CameraPath, times: Sequence[float], fps: float | None = None, step: float = 0.01) -> list[Pose]:
     """One pose per time (source seconds). `fps` (the frame rate of `times`) enables smoothing."""
     kt = [k.t for k in path.keyframes]
     eases = [k.ease for k in path.keyframes]
@@ -133,7 +133,7 @@ def poses_for(path: CameraPath, times: Sequence[float], fps: float | None = None
     }
     if fps and path.smoothing_s > 0:
         chans = {k: smooth(v, fps, path.smoothing_s) for k, v in chans.items()}
-    r = lambda x: round(float(x), 2) + 0.0  # noqa: E731  (+0.0 turns -0.0 into 0.0)
+    r = lambda x: round(round(float(x) / step) * step, 4) + 0.0  # noqa: E731  (+0.0 turns -0.0 into 0.0)
     return [Pose(r(wrap_yaw(y)), r(min(90.0, max(-90.0, p))), r(min(120.0, max(20.0, f))), r(ro))
             for y, p, f, ro in zip(chans["yaw"], chans["pitch"], chans["fov"], chans["roll"])]
 

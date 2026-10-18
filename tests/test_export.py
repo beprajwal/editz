@@ -176,3 +176,15 @@ def test_export_refuses_a_draft_that_no_longer_matches_the_plan(tmp_path: Path):
     path.write_text(_json.dumps(plan))
     result = run_export(project, 1, cfg, platform="reels")
     assert "start: 0.000 s into the track" in (Path(result["dir"]) / "audio_cue.txt").read_text()
+
+
+@needs_ffmpeg
+def test_export_checks_the_true_peak(tmp_path: Path):
+    from editz.export import check
+    project, cfg = _drafted(tmp_path)
+    result = run_export(project, 1, cfg, platform="reels")
+    assert result["platforms"]["reels"]["checks"]["file"]["true_peak"]["ok"]
+    file = Path(result["dir"]) / "reels.mp4"
+    tight = PlatformConfig(safe_zone=ZONE, true_peak_db=-9.0, loudness_lufs=-14.0)
+    got = check(file, tight, 4.0, False, 30)
+    assert not got["true_peak"]["ok"] and got["true_peak"]["got"] > -8.5
