@@ -19,6 +19,7 @@ import os
 import warnings
 from pathlib import Path
 
+from editz.agents.prompting import untrusted
 from editz.agents.runner import AgentCall, AgentFailed, CallUsage, ImageBlock, RunOutcome, ToolSpec
 
 SERVER = "editz"
@@ -55,10 +56,18 @@ def content_blocks(call: AgentCall) -> list[dict]:
     return blocks
 
 
-def mcp_tool(sdk, spec: ToolSpec):
+def mcp_tool(sdk, spec: ToolSpec, lock: asyncio.Lock | None = None):
+    """Wrap a ToolSpec for the SDK. Every result text goes back to the model inside an escaped
+    <untrusted_data name="tool_result"> block (tool output can carry footage- or metadata-derived text, and
+    submit_result rejections quote what the agent wrote). Handlers touch shared state (image budget, file
+    counters, the submission), so calls run one at a time under `lock`."""
+    lock = lock or asyncio.Lock()
+
     async def handler(args: dict) -> dict:
-        result = await asyncio.to_thread(spec.handler, args)
-        content: list[dict] = [{"type": "text", "text": result.text or ("error" if result.is_error else "ok")}]
+        async with lock:
+            result = await asyncio.to_thread(spec.handler, args)
+        content: list[dict] = [{"type": "text", "text": untrusted(
+            "tool_result", result.text or ("error" if result.is_error else "ok"))}]
         for img in result.images:
             content.append({"type": "text", "text": f"Image: {img.label}"})
             content.append({"type": "image", "data": _b64(img.path), "mimeType": img.media_type})
@@ -73,7 +82,9 @@ def mcp_tool(sdk, spec: ToolSpec):
 def options(call: AgentCall, workdir: Path, sdk=None):
     sdk = sdk or _sdk()
     allowed = [tool_name(t) for t in call.tools]
-    server = sdk.create_sdk_mcp_server(name=SERVER, version="1.0.0", tools=[mcp_tool(sdk, t) for t in call.tools])
+    lock = asyncio.Lock()
+    server = sdk.create_sdk_mcp_server(name=SERVER, version="1.0.0",
+                                       tools=[mcp_tool(sdk, t, lock) for t in call.tools])
     sandbox = workdir / "sandbox"
     sandbox.mkdir(parents=True, exist_ok=True)
 

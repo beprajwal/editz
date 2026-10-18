@@ -10,7 +10,7 @@ from pathlib import Path
 from editz.agents.context import MustSpec, RunContext
 from editz.agents.cuts import SourceInfo, check_reel, snap_plan
 from editz.agents.prompting import image, task, untrusted, user_feedback
-from editz.agents.runner import ImageBudget
+from editz.agents.runner import ImageBudget, scrub
 from editz.agents.schemas import DirectorOutput, ScoutFile
 from editz.agents.scout import ranked
 from editz.agents.stills import proxy_still
@@ -202,7 +202,7 @@ class PlanChecker:
     def dry_run(self, plan: ReelPlan) -> dict:
         reel = plan.reel if plan.reel in self.reels else self.reels[0]
         snapped, errors = self.one(plan, reel)
-        return {"ok": not errors, "problems": errors,
+        return {"ok": not errors, "problems": [scrub(e) for e in errors],
                 "snapped": {"music_start_s": snapped.music.start_s,
                             "clips": [{"id": c.id, "in_s": round(c.in_s, 4), "out_s": round(c.out_s, 4)}
                                       for c in snapped.clips if c.in_s is not None]}}
@@ -267,7 +267,7 @@ def run_director(ctx: RunContext, scout: ScoutFile, reels: list[int], existing: 
     checker = PlanChecker(ctx, tracks, reels, existing, len(pairs))
     tools = [beats_tool(tctx, tracks), text_preview_tool(tctx, stills),
              check_tool("check_plan", "Dry-run one ReelPlan: snaps its cuts to the beat grid and lists every "
-                        "problem submit_result would reject.", ReelPlan, checker.dry_run)]
+                        "problem submit_result would reject.", ReelPlan, checker.dry_run, tctx)]
     req = ctx.request("director", "director", "director", None, content, DirectorOutput, SUBMIT_HELP,
                       tools=tools, check=checker.all, budget=budget)
     ctx.call(req)

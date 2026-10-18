@@ -95,3 +95,19 @@ def test_error_results_are_recorded(tmp_path: Path):
     run_agent(req(), runner, ledger(tmp_path), tmp_path)
     call = json.loads((tmp_path / "usage.json").read_text())["calls"][0]
     assert call["is_error"] is True and call["note"] == "n" and call["accepted"] is True
+
+
+def test_scrub_hides_paths_and_catalog_listings():
+    from editz.agents.runner import scrub
+
+    msg = "no look 'x' in /Users/me/proj/luts/a b (known: a, b, c, d); see /Users/me/proj/music/t.mp3"
+    out = scrub(msg, {"/Users/me/proj": "<project>"})
+    assert "/Users" not in out and "<project>/luts/a b" in out and "(4 known; use one listed in your task)" in out
+    assert scrub("see /etc/hosts and /tmp/x/y.png ok") == "see hosts and y.png ok"
+    assert scrub("x" * 1000).endswith("...") and len(scrub("x" * 1000)) == 600
+
+
+def test_rejection_texts_carry_no_absolute_paths(tmp_path: Path):
+    sub = Submission(QAOutput, lambda v: [f"could not read /Users/me/secret/file.json (known: {', '.join('abcdef')})"])
+    r = sub.handle(GOOD)
+    assert "/Users" not in r.text and "file.json" in r.text and "6 known" in r.text
