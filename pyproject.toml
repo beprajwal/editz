@@ -20,6 +20,9 @@ vision = [
     "lap>=0.5.12",
     "ultralytics==8.4.182",
 ]
+agents = [
+    "claude-agent-sdk==0.2.163",
+]
 
 [dependency-groups]
 dev = ["pytest>=8"]
@@ -36,4 +39,5 @@ markers = [
     "network: downloads from the internet (set EDITZ_NETWORK_TESTS=1)",
     "libass: renders text with an ffmpeg that has libass (skipped when there is none)",
     "vision: real YOLO + ByteTrack (set EDITZ_VISION_TESTS=1; needs `uv sync --extra vision`)",
+    "live_agents: real Claude calls (set EDITZ_LIVE_AGENTS=1 and ANTHROPIC_API_KEY; needs `uv sync --extra agents`)",
 ]
