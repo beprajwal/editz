@@ -92,3 +92,18 @@ def test_candidates_failure(tmp_path: Path, monkeypatch):
     result = runner.invoke(app, ["candidates", "trip"])
     assert result.exit_code == 1 and "editz proxy trip" in result.output
     assert read_status(root, "candidates").status == "failed"
+
+
+def test_candidates_warns_about_a_stale_proxy(tmp_path: Path, monkeypatch):
+    cli_new(tmp_path)
+    monkeypatch.setattr(cli, "proxy_is_stale", lambda project, cfg, source: True)
+
+    def fake(project, cfg):
+        result = _cands(candidates_fingerprint(project, cfg))
+        publish_candidates(project, result)
+        return result
+
+    monkeypatch.setattr(cli, "run_candidates", fake)
+    result = runner.invoke(app, ["candidates", "trip"])
+    assert result.exit_code == 0 and "the proxy was made from other inputs" in result.output
+    assert "editz proxy trip" in result.output

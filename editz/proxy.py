@@ -25,7 +25,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from editz import generations
-from editz.config import Config, ProxyConfig
+from editz.config import Config, ProxyConfig, SdkConfig
 from editz.ff import BytesRunner, FFmpegError, ffmpeg, gray_frame, run_bytes, run_ffmpeg, video_streams
 from editz.ffprobe import probe_file
 from editz.fsutil import read_json, write_json
@@ -44,7 +44,7 @@ Progress = Callable[[str, int], None]
 BLACK = 24.0  # mean luma (0-255) below which a corner counts as outside the fisheye circles
 FLAT = 4.0  # luma std below which a sample frame says nothing about the layout (black/blank frame)
 SAMPLE_AT = (0.1, 0.3, 0.5, 0.7, 0.9)  # fractions of the clip sampled for layout detection
-PROXY_VERSION = 2
+PROXY_VERSION = 3
 
 
 class ProxyError(Exception):
@@ -101,14 +101,30 @@ def proxy_via(source: Source, cfg: ProxyConfig) -> Via:
     return "insv" if cfg.no_lrv == "insv" and len(source.files) == 1 else "sdk"
 
 
-def proxy_fingerprint(project: Project, source: Source, cfg: ProxyConfig) -> str:
-    """Hash of what decides the proxy's pixels and orientation: inputs, LRV, settings, code version."""
-    sized = lambda name: [name, project.host_path(name).stat().st_size]  # noqa: E731
+def sdk_image_id(cfg: SdkConfig, capture: CaptureRunner = run_capture) -> str:
+    """The SDK image's id (so rebuilding the image invalidates SDK proxies); the tag if it can't be read."""
+    code, out, _ = capture([cfg.runtime, "image", "inspect", cfg.image], 30)
+    try:
+        info = json.loads(out)
+        entry = info[0] if isinstance(info, list) else info
+        return str(entry.get("id") or entry.get("Id") or entry.get("digest") or cfg.image)
+    except (ValueError, AttributeError, IndexError):
+        return cfg.image
+
+
+def proxy_fingerprint(project: Project, source: Source, cfg: ProxyConfig, sdk_image: str = "") -> str:
+    """Hash of what decides the proxy's pixels and orientation: inputs (name, size, mtime), LRV, settings,
+    code version and, for SDK proxies, the SDK image id."""
+    def sized(name: str) -> list:
+        st = project.host_path(name).stat()
+        return [name, st.st_size, st.st_mtime_ns]
+
     via = proxy_via(source, cfg)
     settings = cfg.model_dump(include={"width", "crf", "preset"} | (
         {"layout", "fisheye_fov", "yaw", "v360_extra"} if via != "sdk" else {"sdk_fps"}))
     payload = {"v": PROXY_VERSION, "via": via, "inputs": [sized(n) for n in source.files],
-               "lrv": sized(source.lrv) if source.lrv else None, "settings": settings}
+               "lrv": sized(source.lrv) if source.lrv else None, "settings": settings,
+               "sdk_image": sdk_image if via == "sdk" else None}
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -225,6 +241,9 @@ def make_ffmpeg_proxy(
             on_progress(source.id, min(100, int(100 * done / duration)))
 
     code = stream(ffmpeg_proxy_cmd(src, part, layout, cfg, fps), on_line)
+    if 0 < code < 128 and cfg.hwaccel == "auto":  # not a signal: maybe the hardware decoder choked; retry once
+        part.unlink(missing_ok=True)
+        code = stream(ffmpeg_proxy_cmd(src, part, layout, cfg.model_copy(update={"hwaccel": "none"}), fps), on_line)
     if code != 0:
         part.unlink(missing_ok=True)
         raise ProxyError(f"{source.id}: ffmpeg failed on {name} ({explain_exit(code)})")
@@ -319,7 +338,8 @@ def run_proxy(
         if source.kind == "photo":
             photos.append(source.id)
             continue
-        fingerprint = proxy_fingerprint(project, source, cfg.proxy)
+        fingerprint = proxy_fingerprint(project, source, cfg.proxy,
+                                        sdk_image_id(cfg.sdk, capture) if proxy_via(source, cfg.proxy) == "sdk" else "")
         if not force and _current(project, source.id, fingerprint):
             continue
         via = proxy_via(source, cfg.proxy)
@@ -344,3 +364,14 @@ def run_proxy(
             raise
         made.append(meta)
     return made, photos
+
+
+def proxy_is_stale(project: Project, cfg: Config, source: Source, capture: CaptureRunner = run_capture) -> bool:
+    """True when the live proxy was made with different inputs/settings than the current [proxy] config."""
+    try:
+        meta = load_meta(project, source.id)
+    except (ProxyError, ValueError):
+        return False  # none at all: a different problem, reported elsewhere
+    via = proxy_via(source, cfg.proxy)
+    image = sdk_image_id(cfg.sdk, capture) if via == "sdk" else ""
+    return meta.fingerprint != proxy_fingerprint(project, source, cfg.proxy, image)

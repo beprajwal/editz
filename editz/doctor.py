@@ -94,14 +94,49 @@ def run_checks(
     return checks
 
 
-def analysis_checks(weights: Path, find_spec: Callable[[str], object | None] = importlib.util.find_spec) -> list[Check]:
-    """Host-side analysis dependencies: librosa (required) and the optional `vision` extra."""
+FFMPEG_FILTERS = ("v360", "scdet", "signalstats")
+
+
+def ffmpeg_names(run: Runner, flag: str) -> set[str]:
+    """Names listed by `ffmpeg -filters` / `-encoders` (third column of each table row)."""
+    code, out = run(["ffmpeg", "-hide_banner", flag], PROBE_TIMEOUT)
+    names: set[str] = set()
+    for line in out.splitlines():
+        parts = line.split()
+        if code == 0 and len(parts) >= 3 and re.fullmatch(r"[A-Z.]{2,8}", parts[0]):
+            names.add(parts[1])
+    return names
+
+
+def ffmpeg_checks(run: Runner = default_runner) -> list[Check]:
+    filters, encoders = ffmpeg_names(run, "-filters"), ffmpeg_names(run, "-encoders")
+    missing = [f for f in FFMPEG_FILTERS if f not in filters]
+    return [
+        Check("ffmpeg filters", not missing,
+              ", ".join(FFMPEG_FILTERS) if not missing else f"missing: {', '.join(missing)} (needs a full ffmpeg build)"),
+        Check("ffmpeg libx264", "libx264" in encoders, "" if "libx264" in encoders else "no libx264 encoder in this ffmpeg"),
+    ]
+
+
+def analysis_checks(
+    weights: Path, find_spec: Callable[[str], object | None] = importlib.util.find_spec,
+    run: Runner | None = None,
+) -> list[Check]:
+    """Host-side analysis dependencies: librosa (required), the optional `vision` extra and, when a runner
+    is given, the ffmpeg filters/encoder the analysis stages use."""
     has_librosa = find_spec("librosa") is not None
     checks = [Check("librosa", has_librosa, "" if has_librosa else "missing: run `uv sync`")]
+    if run is not None:
+        checks += ffmpeg_checks(run)
     if find_spec("ultralytics") is None:
         checks.append(Check("vision extra", True, "not installed (optional, for `editz track`: uv sync --extra vision)"))
         return checks
-    checks.append(Check("vision extra", True, "ultralytics installed"))
+    missing = [m for m in ("torch", "lap") if find_spec(m) is None]
+    if missing:
+        checks.append(Check("vision extra", False, f"ultralytics installed but {', '.join(missing)} missing: "
+                                                   "run `uv sync --extra vision`"))
+    else:
+        checks.append(Check("vision extra", True, "ultralytics, torch, lap installed"))
     detail = str(weights) if weights.exists() else f"{weights} not downloaded yet (fetched on the first `editz track`)"
     checks.append(Check("YOLO weights", True, detail))
     return checks

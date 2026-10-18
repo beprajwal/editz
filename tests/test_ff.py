@@ -44,3 +44,13 @@ def test_iter_raw_frames(tmp_path: Path):
     assert [len(c) for c in iter_raw_frames(cmd, 32)] == [32, 32, 32]
     with pytest.raises(FFmpegError):
         list(iter_raw_frames(ffmpeg("-i", str(tmp_path / "missing.mp4"), "-f", "rawvideo", "-"), 32))
+
+
+def test_iter_raw_frames_survives_chatty_stderr():
+    """A child writing far more than a pipe buffer to stderr must not deadlock the reader."""
+    import sys
+    script = ("import sys; sys.stderr.write('e' * 300000); sys.stderr.flush(); "
+              "sys.stdout.buffer.write(b'x' * 64); sys.stdout.flush()")
+    assert [len(c) for c in iter_raw_frames([sys.executable, "-c", script], 32)] == [32, 32]
+    with pytest.raises(FFmpegError, match="exit 3.*eeee"):
+        list(iter_raw_frames([sys.executable, "-c", "import sys; sys.stderr.write('e' * 400000); sys.exit(3)"], 32))

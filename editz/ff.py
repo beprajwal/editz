@@ -1,6 +1,7 @@
 """Small ffmpeg/ffprobe helpers shared by the analysis stages (host side, never in the container)."""
 import json
 import subprocess
+import threading
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -63,8 +64,19 @@ def gray_frame(path: Path, t: float, width: int, height: int, run: BytesRunner =
 
 
 def iter_raw_frames(cmd: list[str], frame_bytes: int) -> Iterator[bytes]:
-    """Stream fixed-size raw frames from an ffmpeg argv that writes rawvideo to stdout."""
+    """Stream fixed-size raw frames from an ffmpeg argv that writes rawvideo to stdout.
+
+    stderr is drained concurrently (a thread), so a chatty ffmpeg can't fill the pipe and stall."""
     proc = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    tail: list[bytes] = []
+
+    def drain() -> None:
+        for line in proc.stderr:
+            tail.append(line)
+            del tail[:-50]  # keep the last lines only
+
+    reader = threading.Thread(target=drain, daemon=True)
+    reader.start()
     try:
         while True:
             chunk = proc.stdout.read(frame_bytes)
@@ -73,7 +85,9 @@ def iter_raw_frames(cmd: list[str], frame_bytes: int) -> Iterator[bytes]:
             yield chunk
     finally:
         proc.stdout.close()
-        err = proc.stderr.read().decode(errors="replace")
         code = proc.wait()
+        reader.join(timeout=5)
+        proc.stderr.close()
     if code != 0:
+        err = b"".join(tail).decode(errors="replace")
         raise FFmpegError(f"ffmpeg failed (exit {code}): {err.strip()[-600:]}")
