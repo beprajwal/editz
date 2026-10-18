@@ -87,3 +87,20 @@ def test_stitch_frames_bad_job_file(tmp_path: Path):
     result = runner.invoke(app, ["stitch-frames", "trip", "--job", str(job)])
     assert result.exit_code == 1
     assert "invalid job file" in result.output
+
+
+def test_import_stitched_cli(tmp_path: Path, monkeypatch):
+    import functools
+
+    from editz.ffprobe import VideoInfo
+    from editz.import_stitched import import_stitched
+
+    root = _new(tmp_path)
+    mp4 = tmp_path / "s.mp4"
+    mp4.write_bytes(b"mp4")
+    fake_probe = lambda p: VideoInfo(codec="h264", width=3840, height=1920)  # noqa: E731
+    monkeypatch.setattr(cli, "import_stitched", functools.partial(import_stitched, probe=fake_probe))
+    result = runner.invoke(app, ["import-stitched", "trip", str(mp4)])
+    assert result.exit_code == 0, result.output
+    assert (root / "stitched" / "imported" / "s.mp4").is_file()
+    assert "3840x1920, h264" in result.output
