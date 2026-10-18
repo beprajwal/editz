@@ -1,0 +1,25 @@
+editz/config.py
+  s_e84bd860941f2b::t_2c7efc6bcb8279 219-268,283-284
+pyproject.toml
+  s_e84bd860941f2b::t_105c1a7332bd6c 23-25,42
+tests/test_agents_config.py
+  s_e84bd860941f2b::t_6b7eae576d6184 1-30
+uv.lock
+  s_e84bd860941f2b::t_e69da483c2a82e 5-10,44-52,278-304,403-465,577-579,592,602,704-716,732-757,800-826,1227-1264,1666-1677,2040-2053,2091-2118,2165-2178,2207-2314,2464-2472,2515-2540,2644-2652,2746-2758
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "aa9d147c2348d2b512232ba4e86400b5a9761dae",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
