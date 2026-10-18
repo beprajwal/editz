@@ -12,7 +12,7 @@ MEDIA_LIBS = -L$(MEDIASDK)/lib -lMediaSDK -Wl,-rpath,$(MEDIASDK)/lib -Wl,-rpath-
 META_LIBS = -L$(METASDK)/lib -lInsMetaDataSDK -Wl,-rpath,$(METASDK)/lib
 
 HEADERS = shim_common.h mediasdk_names.h
-BINS = $(OUT)/ins-probe
+BINS = $(OUT)/ins-probe $(OUT)/ins-telemetry
 
 all: $(BINS)
 
@@ -21,6 +21,9 @@ $(OUT):
 
 $(OUT)/ins-probe: ins_probe.cc $(HEADERS) | $(OUT)
 	$(CXX) $(CXXFLAGS) $< -o $@ $(MEDIA_LIBS)
+
+$(OUT)/ins-telemetry: ins_telemetry.cc shim_common.h | $(OUT)
+	$(CXX) $(CXXFLAGS) $< -o $@ $(META_LIBS)
 
 clean:
 	rm -rf $(OUT)
