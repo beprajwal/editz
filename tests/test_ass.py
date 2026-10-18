@@ -145,3 +145,21 @@ def test_fit_shrinks_to_the_floor_and_reports(metrics):
     assert size < 200 and laid.size == size and laid.inside and not laid.overflow
     size, _, laid = fit(metrics, "W " * 80, 200, 150, mk, RECT, FRAME, "middle")  # cannot fit even at the floor
     assert size == 150 and not laid.inside
+
+
+def test_escaped_backslash_is_one_unit(metrics):
+    from editz.ass import units
+    assert units("a\\⁠b") == ["a", "\\⁠", "b"]
+    # never split between the backslash and its joiner, in breaking or in the typewriter reveal
+    assert wrap(metrics, "\\⁠" * 12, 120, 300) == ["\\⁠" * 5, "\\⁠" * 5, "\\⁠" * 2]
+    style = style_for("outline", 96, "#FFFFFF", "#101010")
+    laid = layout(metrics, "a\\b", 96, style, RECT, FRAME, "middle")
+    doc = document(FRAME, {"hook": ("Anton", 96, False, style)}, [Event("hook", laid, 0, 2, "typewriter")])
+    last = doc.splitlines()[-1]
+    assert "\\\u2060" in last and "\\{" not in last and "\\}" not in last  # joiner stays with its backslash
+    assert last.endswith("{\\ko16}a{\\ko16}\\\u2060{\\ko16}b")
+
+
+def test_missing_glyph_widths_are_generous(metrics):
+    assert metrics.width("日", 120) == pytest.approx(100.0)
+    assert metrics.width("é", 120) == pytest.approx(60.0)

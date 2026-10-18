@@ -118,3 +118,13 @@ def test_read_cube_bad_encoding(tmp_path: Path):
     (tmp_path / "x.cube").write_bytes(b"\xff\xfe\x00bad")
     with pytest.raises(CubeError, match="cannot read"):
         read_cube(tmp_path / "x.cube")
+
+
+def test_input_range_must_be_unit():
+    table = identity_grid(2).reshape(2, 2, 2, 3)
+    ok = cube_text(table, "x").replace("LUT_3D_SIZE 2\n", "LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 0.0 1.0\n")
+    assert np.array_equal(parse_cube(ok), table)
+    with pytest.raises(CubeError, match="input range"):
+        parse_cube(ok.replace("0.0 1.0", "0.0 255.0"))
+    with pytest.raises(CubeError):
+        parse_cube("LUT_1D_INPUT_RANGE x y\n")

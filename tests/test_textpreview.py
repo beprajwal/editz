@@ -191,3 +191,33 @@ def test_libass_draws_braces_and_backslashes_literally(tmp_path: Path, families)
     assert len(item["lines"]) == 1  # \N was not interpreted as a line break
     rows = np.nonzero((img[y0:y1, x0:x1] > 0.5).any(axis=1))[0]
     assert rows[-1] - rows[0] < 1.5 * 100  # one line of ink: the \\N was drawn, not turned into a line break
+
+
+@needs_ffmpeg
+def test_missing_glyphs_note_and_conservative_inside(tmp_path: Path, families):
+    root, display, _ = families
+    still = flat(tmp_path / "b.png", "black")
+    ok = _preview(tmp_path, still, [TextSpec("caption", "CAFE", display)], root)["items"][0]
+    assert "fallback_font_note" not in ok
+    item = _preview(tmp_path, still, [TextSpec("caption", "日本語" * 20, display)], root)["items"][0]
+    assert item["missing_glyphs"] and "fallback font" in item["fallback_font_note"]
+    assert item["lines"] and len(item["lines"]) > 1  # full-em CJK advance: wraps rather than overflowing
+
+
+@pytest.mark.libass
+@pytest.mark.skipif(_libass() is None, reason="no ffmpeg with libass (brew install ffmpeg-full)")
+def test_libass_typewriter_shows_no_stray_tags(tmp_path: Path, families):
+    """Typewriter text with a backslash and braces renders exactly like the same text without animation."""
+    root, display, _ = families
+    still = flat(tmp_path / "b.png", "black", 1080, 1920)
+    outs = {}
+    for anim in ("none", "typewriter"):
+        text_preview(still, tmp_path / f"{anim}.png",
+                     [TextSpec("hook", "a\\b \\N c\\{d}", display, size=100, animation=anim)],
+                     Config(), root, ZONE, ["reels"], size=(1080, 1920))
+        outs[anim] = read_rgb(tmp_path / f"{anim}.png", 1080, 1920).mean(axis=2)
+    ink = lambda img: (img > 0.5)  # noqa: E731
+    a, b = ink(outs["none"]), ink(outs["typewriter"])
+    assert a.sum() > 0 and abs(int(a.sum()) - int(b.sum())) < 0.05 * a.sum()  # same glyphs, no raw "{\ko3}" text
+    rows_a, rows_b = np.nonzero(a.any(axis=1))[0], np.nonzero(b.any(axis=1))[0]
+    assert (rows_a[0], rows_a[-1]) == pytest.approx((rows_b[0], rows_b[-1]), abs=3)

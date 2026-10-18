@@ -11,6 +11,7 @@ Text width is measured from the font's advance widths (no kerning: slightly wide
 editz breaks lines itself (WrapStyle 2 = no libass wrapping) so the layout here is the layout rendered.
 """
 import re
+import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
@@ -54,8 +55,15 @@ class Metrics:
         return size * self.upem / self.win_height
 
     def width(self, text: str, size: float) -> float:
-        units = sum(0 if c == WORD_JOINER else self.advances.get(ord(c), self.fallback) for c in text)
-        return units * self.em_px(size) / self.upem
+        total = sum(0 if c == WORD_JOINER else self.advances.get(ord(c), self._missing_advance(c)) for c in text)
+        return total * self.em_px(size) / self.upem
+
+    def _missing_advance(self, c: str) -> int:
+        """Advance (font units) for a character the font lacks: a fallback font will draw it, so be generous:
+        wide East-Asian characters take a full em, others at least 0.6 em."""
+        if unicodedata.east_asian_width(c) in ("W", "F"):
+            return self.upem
+        return max(self.fallback, round(0.6 * self.upem))
 
     def missing(self, text: str) -> list[str]:
         return sorted({c for c in text if ord(c) not in self.advances and not c.isspace() and c != WORD_JOINER})
@@ -75,11 +83,19 @@ def load_metrics(path: Path) -> Metrics:
     return Metrics(upem, win, advances, fallback)
 
 
+_UNIT = re.compile(r"\\\u2060|.", re.S)
+
+
+def units(text: str) -> list[str]:
+    """Characters, except that an escaped backslash (backslash + word joiner) is one indivisible unit."""
+    return _UNIT.findall(text)
+
+
 def _break_word(metrics: Metrics, word: str, size: float, max_width: float) -> list[str]:
     """Split a token wider than max_width by character (also what CJK text without spaces needs)."""
     parts: list[str] = []
     cur = ""
-    for ch in word:
+    for ch in units(word):
         if cur and metrics.width(cur + ch, size) > max_width:
             parts.append(cur)
             cur = ch
@@ -232,13 +248,13 @@ def _entry_tags(ev: Event) -> tuple[str, list[str]]:
     if ev.animation == "pop":
         return tags + rf"\fscx70\fscy70\t(0,{ms * 2 // 3},\fscx108\fscy108)\t({ms * 2 // 3},{ms},\fscx100\fscy100)", [text]
     if ev.animation == "typewriter":
-        chars = [c for line in ev.laid.lines for c in line] or [""]
+        chars = [c for line in ev.laid.lines for c in units(line)] or [""]
         per_cs = max(1, round(ms * 2 / 10 / len(chars)))  # whole text revealed in ~2x the entry time
         parts = []
         for i, line in enumerate(ev.laid.lines):
             if i:
                 parts.append(r"\N")
-            parts += [rf"{{\ko{per_cs}}}{c}" for c in line]
+            parts += [rf"{{\ko{per_cs}}}{c}" for c in units(line)]
         return tags + r"\2a&HFF&", ["".join(parts)]
     return tags, [text]
 

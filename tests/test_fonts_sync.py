@@ -193,3 +193,16 @@ def test_downloads_are_https_github_only_and_capped(monkeypatch):
     monkeypatch.setattr(fonts_mod, "_open_url", lambda req: Resp(b"x" * 50))
     with pytest.raises(FontError, match="larger than"):
         fonts_mod.http_get("https://raw.githubusercontent.com/google/fonts/x")
+
+
+def test_changed_instancing_params_trigger_reinstall(tmp_path: Path, repo):
+    curated, get, calls, _ = repo
+    root = tmp_path / "fonts"
+    sync_fonts(root, get=get, curated=curated)
+    n = len(calls)
+    assert sync_fonts(root, get=get, curated=curated).unchanged == ["test-display", "test-sans"]
+    changed = (curated[0], replace(curated[1], roles=("display",)))  # display -> opsz=max: different instancing
+    report = sync_fonts(root, get=get, curated=changed)
+    assert report.installed == ["test-sans"] and report.unchanged == ["test-display"] and len(calls) > n
+    cur2 = replace(curated[1], files=(replace(curated[1].files[0], instances=(400, 700)),))
+    assert sync_fonts(root, get=get, curated=(curated[0], cur2)).installed == ["test-sans"]  # new weights

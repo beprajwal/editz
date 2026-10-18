@@ -117,7 +117,27 @@ def _iter(root: Path) -> Iterator[tuple[Entry | None, np.ndarray | None, str | N
         yield entry, table, None
 
 
+def recover_all(root: Path) -> None:
+    """Finish or roll back any interrupted --replace swap (cheap: only looks for `.prev` backups)."""
+    if not root.is_dir() or not any(root.glob(".*.prev")):
+        return
+    names = {p.name[1:].rsplit(".", 2)[0] for p in root.glob(".*.prev")}
+    with _locked(root):
+        for name in sorted(names):
+            if _name_ok(name):
+                _recover(root, name)
+
+
+def _name_ok(name: str) -> bool:
+    try:
+        validate_look_name(name)
+        return True
+    except ValueError:
+        return False
+
+
 def list_entries(root: Path) -> Listing:
+    recover_all(root)
     with _shared(root):
         listing = Listing()
         for entry, _, problem in _iter(root):
@@ -130,6 +150,7 @@ def list_entries(root: Path) -> Listing:
 
 def load_entry(root: Path, name: str) -> Entry:
     _, json_path, _ = entry_paths(root, name)
+    recover_all(root)
     with _shared(root):
         if not json_path.is_file():
             known = ", ".join(e.look.name for e, _, _ in _iter(root) if e) or "none"
@@ -241,7 +262,10 @@ def _recover(root: Path, name: str) -> None:
 def _publish_locked(root: Path, look: Look, table: np.ndarray, filters: str, replace: bool) -> Entry:
     _sweep_stale(root)
     cube, json_path, thumb = entry_paths(root, look.name)
-    _recover(root, look.name)
+    for p in root.glob(".*.prev"):  # any name, not just this one
+        stem = p.name[1:].rsplit(".", 2)[0]
+        if _name_ok(stem):
+            _recover(root, stem)
     exists = json_path.exists() or cube.exists()
     if exists and not replace:
         raise LibraryError(f"a look named {look.name!r} already exists in {root}; pick another name or "

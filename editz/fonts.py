@@ -487,11 +487,20 @@ def http_get(url: str) -> bytes:
     return data
 
 
+def _origin(cur: Curated, cf: CuratedFile) -> str:
+    """Where a synced file came from, including how it was instanced: a change of weights or optical size
+    changes this string, so `fonts sync` re-instances without --force."""
+    base = f"{cur.folder}/{cf.name}@{cf.sha256}"
+    if not cf.instances:
+        return base
+    return f"{base}#wght={','.join(str(w) for w in cf.instances)};opsz={'max' if 'display' in cur.roles else 'default'}"
+
+
 def _family_ok(root: Path, fam: FontFamily | None, cur: Curated) -> bool:
     """Is this synced family already installed exactly as pinned (no download needed)?"""
     if fam is None or fam.source != "google-fonts":
         return False
-    want = {f"{cur.folder}/{cf.name}@{cf.sha256}" for cf in cur.files}
+    want = {_origin(cur, cf) for cf in cur.files}
     if {f.origin for f in fam.files} != want:
         return False
     for f in fam.files:
@@ -527,7 +536,7 @@ def _install_family(root: Path, cur: Curated, get: Getter, commit: str) -> FontF
             if sha256_bytes(data) != cf.sha256:
                 raise FontError(f"{cur.folder}/{cf.name}: sha256 mismatch (got {sha256_bytes(data)[:12]}..., "
                                 f"pinned {cf.sha256[:12]}...); refusing to install")
-            origin = f"{cur.folder}/{cf.name}@{cf.sha256}"
+            origin = _origin(cur, cf)
             outputs = ([(w, instantiate(data, cur.family, w, opsz), {"wght": float(w)}) for w in cf.instances]
                        if cf.instances else [(None, data, None)])
             for w, blob, inst in outputs:

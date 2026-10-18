@@ -67,8 +67,9 @@ def parse_cube(text: str) -> np.ndarray:
                     raise CubeError(f"line {lineno}: LUT_3D_SIZE {size} is outside 2..256")
             elif key == "LUT_1D_SIZE":
                 raise CubeError("1D LUTs are not supported")
-            elif key in ("LUT_1D_INPUT_RANGE", "LUT_3D_INPUT_RANGE"):
-                continue  # Resolve extension: input range; the 0..1 DOMAIN check below is what matters
+            elif key in ("LUT_1D_INPUT_RANGE", "LUT_3D_INPUT_RANGE"):  # Resolve extension: same meaning as DOMAIN
+                if [float(v) for v in rest] != [0.0, 1.0]:
+                    raise CubeError(f"line {lineno}: only a 0..1 input range is supported (got {key} {' '.join(rest)})")
             elif key in ("DOMAIN_MIN", "DOMAIN_MAX"):
                 want = [0.0] * 3 if key == "DOMAIN_MIN" else [1.0] * 3
                 if [float(v) for v in rest] != want:
