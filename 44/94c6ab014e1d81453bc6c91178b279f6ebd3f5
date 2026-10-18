@@ -1,0 +1,37 @@
+editz/ass.py
+  s_e84bd860941f2b::t_2397c20f6c5b9d 14,58-66,86-93,98,251,257
+editz/fonts.py
+  s_e84bd860941f2b::t_32264b955fb84a 490-498,503,539
+editz/library.py
+  s_e84bd860941f2b::t_ba01f62b117184 120-138,140,153,265-268
+editz/lut.py
+  s_e84bd860941f2b::t_d7eb579be2c021 70-72
+editz/textpreview.py
+  s_e84bd860941f2b::t_81590c5b4a009a 114-120,128,135-138
+tests/test_ass.py
+  s_e84bd860941f2b::t_0834e3e9c1a4e4 148-165
+tests/test_fonts_sync.py
+  s_e84bd860941f2b::t_c76d9acad81027 196-208
+tests/test_library.py
+  s_e84bd860941f2b::t_cbfc76b6e64140 153-170
+tests/test_lut.py
+  s_e84bd860941f2b::t_8df236051463ad 121-130
+tests/test_textpreview.py
+  s_e84bd860941f2b::t_1acbbfd2faf066 194-223
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4494c6ab014e1d81453bc6c91178b279f6ebd3f5",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
