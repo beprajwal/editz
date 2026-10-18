@@ -1,0 +1,87 @@
+import json
+from pathlib import Path
+
+import pytest
+from agentfix import agents, context, copy_template, director_plan, fake_engines, template, write_config
+from media import needs_ffmpeg
+from typer.testing import CliRunner
+
+import editz.cli_agents as cli_agents
+from editz.agents.evals import run_evals
+from editz.agents.runner import FakeStep, submit
+from editz.cli import app
+
+pytestmark = needs_ffmpeg
+runner = CliRunner()
+
+
+@pytest.fixture(scope="module")
+def built(tmp_path_factory) -> Path:
+    return template(tmp_path_factory.mktemp("template"))
+
+
+def test_eval_harness_reports_the_spec_checks(tmp_path: Path, built: Path):
+    project, cfg = copy_template(built, tmp_path)
+    fake = agents(project, cfg)
+    bad_then_good = [lambda c: [FakeStep("submit_result", {"plans": []})] + submit({"plans": [director_plan(project, cfg)]})]
+    fake.scripts["director"] = [fake.scripts["director"][0], bad_then_good[0]]
+    report = run_evals(context(project, cfg, fake), runs=2)
+    s = report["summary"]
+    assert (s["director_runs"], s["schema_ok"], s["first_try"], s["reels_ok"], s["reels"]) == (2, 2, 2, 2, 2)
+    reel = report["director"][0]["reels"][0]
+    assert reel["length_ok"] and reel["cuts_ok"] and reel["hook_ok"] and reel["hook_end_s"] == 1.5
+    assert not (project.root / "scout.json").exists() and not (project.root / "reels").exists()
+    saved = next((project.root / "runs").iterdir()) / "eval"
+    assert json.loads((saved / "eval.json").read_text())["summary"] == s and (saved / "run-1" / "plan-1.json").is_file()
+
+
+def test_run_needs_the_api_key(tmp_path: Path, built: Path, monkeypatch):
+    project, cfg = copy_template(built, tmp_path)
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    r = runner.invoke(app, ["run", str(project.root), "--auto"])
+    assert r.exit_code == 1 and "ANTHROPIC_API_KEY" in r.output
+
+
+def test_run_flags_are_checked(tmp_path: Path, built: Path):
+    project, _ = copy_template(built, tmp_path)
+    r = runner.invoke(app, ["run", str(project.root), "--from", "polish"])
+    assert r.exit_code == 2 and "--from must be one of" in r.output
+    r = runner.invoke(app, ["run", str(project.root), "--must", "OTHER.insv"])
+    assert r.exit_code == 1 and "no source 'OTHER.insv'" in r.output
+
+
+def test_budget_stops_the_run(tmp_path: Path, built: Path, monkeypatch):
+    project, cfg = copy_template(built, tmp_path)
+    fake = agents(project, cfg)
+    fake.cost_usd = 0.4
+    monkeypatch.setenv("EDITZ_CONFIG", str(write_config(tmp_path)))
+    monkeypatch.setattr(cli_agents, "SdkRunner", lambda: fake)
+    monkeypatch.setattr(cli_agents, "ENGINES", fake_engines(tmp_path))
+    r = runner.invoke(app, ["run", str(project.root), "--auto", "--budget-usd", "0.5", "--length", "6",
+                            "--platforms", "reels"])
+    assert r.exit_code == 1 and "agent budget spent" in r.output
+    assert [c.agent for c in fake.calls] == ["scout", "director"]
+    assert "agents: $0.800 of $0.50" in r.output and "resume with: editz run trip --from colorist-base" in r.output
+
+
+def test_run_end_to_end_through_the_cli(tmp_path: Path, built: Path, monkeypatch):
+    project, cfg = copy_template(built, tmp_path)
+    fake = agents(project, cfg)
+    monkeypatch.setenv("EDITZ_CONFIG", str(write_config(tmp_path)))
+    monkeypatch.setattr(cli_agents, "SdkRunner", lambda: fake)
+    monkeypatch.setattr(cli_agents, "ENGINES", fake_engines(tmp_path))
+    r = runner.invoke(app, ["run", "trip", "--auto", "--length", "6", "--platforms", "reels", "--captions", "top"])
+    assert r.exit_code == 0, r.output
+    assert "done: reel(s) 1" in r.output and "reels: " in r.output and "agents: $0.060 of $5.00" in r.output
+    plan = json.loads((project.root / "reels/1/plan.json").read_text())
+    assert plan["placement"] == "top" and plan["look"] == "warm-test"
+
+
+def test_agents_check_reports_without_calling(monkeypatch):
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-not-printed")
+    r = runner.invoke(app, ["agents", "check"])
+    assert "director: claude-opus-5-5 effort high" in r.output and "sk-test" not in r.output
+    pytest.importorskip("claude_agent_sdk")
+    assert r.exit_code == 0 and "claude-agent-sdk 0.2.163" in r.output
+    monkeypatch.delenv("ANTHROPIC_API_KEY")
+    assert runner.invoke(app, ["agents", "check"]).exit_code == 1
