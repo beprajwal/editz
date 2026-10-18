@@ -1,0 +1,19 @@
+docs/superpowers/plans/2026-10-18-plan-2b-analysis.md
+  s_e84bd860941f2b::t_166ceade9f0907 1-5066
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "639a00b5e4bd489f1670dc8fc4114e6554011efd",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "unknown"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
