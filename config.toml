@@ -7,3 +7,6 @@ cpus = 8
 memory = "16g"             # 8K stitching needs well above the 1 GB apple/container default
 gl = "xvfb"                # "xvfb" (GLX on a virtual X server) or "egl" (surfaceless EGL)
 # rosetta = false          # apple/container only: pass --rosetta to `run`
+
+[paths]
+# projects_dir = "projects"  # default: <repo>/projects; relative paths are relative to the repo root

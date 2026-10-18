@@ -7,7 +7,7 @@ from pydantic import ValidationError
 
 from editz import __version__
 from editz import config as config_mod
-from editz.config import SdkConfig, find_config_path, load_config
+from editz.config import Config, SdkConfig, find_config_path, load_config
 from editz.doctor import run_checks
 from editz.proc import run_passthrough
 from editz.runtime import build_build_cmd, build_run_cmd, parse_mount
@@ -31,12 +31,12 @@ def main(
     """editz: turn 360° footage into short-form vertical video."""
 
 
-def _load_config() -> tuple[SdkConfig, Path | None]:
+def _load_config() -> tuple[Config, Path | None]:
     """Resolve and load config; on any problem print one line to stderr and exit 2."""
     path: Path | None = None
     try:
         path = find_config_path()
-        return load_config(path).sdk, path
+        return load_config(path), path
     except FileNotFoundError as e:
         msg = str(e)
     except ValidationError as e:
@@ -51,7 +51,7 @@ def _load_config() -> tuple[SdkConfig, Path | None]:
 
 def _sdk_config(gl: str | None) -> SdkConfig:
     cfg, _ = _load_config()
-    return cfg if gl is None else cfg.model_copy(update={"gl": gl})
+    return cfg.sdk if gl is None else cfg.sdk.model_copy(update={"gl": gl})
 
 
 @app.command("build-image")
@@ -63,7 +63,7 @@ def build_image() -> None:
     if not containerfile.exists():
         typer.echo(f"editz must run from a git checkout: {containerfile} not found", err=True)
         raise typer.Exit(1)
-    cmd = build_build_cmd(cfg, container_dir)
+    cmd = build_build_cmd(cfg.sdk, container_dir)
     typer.echo(" ".join(cmd))
     raise typer.Exit(run_passthrough(cmd))
 
@@ -87,7 +87,7 @@ def doctor() -> None:
     """Check the runtime, Rosetta, SDK image, ffmpeg and software GL."""
     cfg, path = _load_config()
     typer.echo(f"config: {path}" if path else "config: defaults (no config.toml found)")
-    checks = run_checks(cfg)
+    checks = run_checks(cfg.sdk)
     for c in checks:
         mark = "ok  " if c.ok else "FAIL"
         typer.echo(f"[{mark}] {c.name}" + (f"  {c.detail}" if c.detail else ""))

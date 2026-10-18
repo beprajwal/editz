@@ -19,10 +19,26 @@ class SdkConfig(BaseModel):
     rosetta: bool = False
 
 
+class PathsConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    projects_dir: Path | None = None  # default: <repo root>/projects; relative paths are relative to the repo root
+
+
 class Config(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     sdk: SdkConfig = SdkConfig()
+    paths: PathsConfig = PathsConfig()
+
+
+def projects_root(cfg: Config) -> Path:
+    """Where `editz new` creates projects. Read REPO_ROOT at call time so tests can patch it."""
+    p = cfg.paths.projects_dir
+    if p is None:
+        return REPO_ROOT / "projects"
+    p = p.expanduser()
+    return p if p.is_absolute() else REPO_ROOT / p
 
 
 def find_config_path() -> Path | None:
