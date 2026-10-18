@@ -28,7 +28,7 @@ from editz.agents.stills import StitchedClip, proxy_still
 from editz.agents.usage import BudgetExceeded
 from editz.beats import BeatsError
 from editz.candidates import CandidatesError, current_candidates, load_candidates, run_candidates
-from editz.compose import ComposeError, load_draft, run_compose
+from editz.compose import ComposeError, PlanProblem, load_draft, run_compose
 from editz.config import Config, fonts_root, music_root
 from editz.edit import EditError, ReelPlan, load_plan, save_model
 from editz.export import ExportError, run_export
@@ -421,8 +421,25 @@ class Pipeline:
         self.step("colorist-look", n, go)
 
     def stage_compose(self, n: int, feedback: str | None):
-        self.step("compose", n, lambda: self.engines.compose(self.project, n, self.cfg, self.opts.captions,
-                                                             feedback is not None) and None)
+        try:
+            self.step("compose", n, lambda: self.engines.compose(self.project, n, self.cfg, self.opts.captions,
+                                                                 feedback is not None) and None)
+        except StageFailed as e:
+            if not isinstance(e.__cause__, PlanProblem):
+                raise
+            # the plan can't be composed (reel too short, loudness unreachable, text overflow, ...): back to the
+            # Director with the message, like a QA send-back (counted against redo_limit)
+            counts = self.state.redos.setdefault(n, {})
+            if counts.get("director", 0) >= self.cfg.agents.redo_limit:
+                raise StageFailed("compose", n, ComposeError(
+                    f"{e.__cause__} (the Director already redid this reel {counts['director']} time(s); edit "
+                    f"reels/{n}/plan.json, then `editz run {self.project.name} --from compose`)")) from e.__cause__
+            counts["director"] = counts.get("director", 0) + 1
+            self.log(compose_sendback=n, redo="director", count=counts["director"])
+            self.console.say(f"  ~ compose cannot use reel {n}'s plan; back to the Director "
+                             f"({counts['director']}/{self.cfg.agents.redo_limit}): {e.__cause__}")
+            return "director", f"Composing the draft failed because of the plan: {e.__cause__}"
+        return None
 
     def stage_qa(self, n: int, feedback: str | None):
         result: QAOutput = self.step("qa", n, lambda: qa.run_qa(self.ctx, n, self.plan(n)))
@@ -469,7 +486,9 @@ class Pipeline:
                 grade = colorist.load_grade(self.ctx, n)
                 colorist.save_grade(self.ctx, n, grade.model_copy(update={"chosen": name}))
                 self.save_plan(self.plan(n).model_copy(update={"look": name}))
-                self.stage_compose(n, None)  # the look is applied by compose: no re-stitch, no re-reframe
+                jump = self.stage_compose(n, None)  # the look is applied by compose: no re-stitch, no re-reframe
+                if jump is not None:
+                    return jump
                 continue
             return decision.stage, decision.text
 

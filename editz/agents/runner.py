@@ -111,6 +111,8 @@ class RunOutcome:
     tool_calls: list[str] = field(default_factory=list)
     text: str = ""
     error: str | None = None
+    is_error: bool = False  # the SDK's ResultMessage.is_error, or a failure before any result
+    note: str | None = None  # e.g. the cost is an estimate
 
 
 class AgentRunner(Protocol):
@@ -242,7 +244,8 @@ def run_agent(req: AgentRequest[T], runner: AgentRunner, ledger: Ledger, workdir
                       input_tokens=u.input_tokens, output_tokens=u.output_tokens,
                       cache_read_tokens=u.cache_read_tokens, cache_write_tokens=u.cache_write_tokens,
                       turns=u.turns, images=req.max_images - req.budget.left,
-                      tool_calls=last.tool_calls, duration_s=round(time.monotonic() - t0, 3), started_at=started)
+                      tool_calls=last.tool_calls, is_error=last.is_error, note=last.note,
+                      duration_s=round(time.monotonic() - t0, 3), started_at=started)
         if sub.accepted is not None:
             return sub.accepted
         if last.subtype in FATAL_SUBTYPES:

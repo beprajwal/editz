@@ -75,7 +75,9 @@ def run_cmd(
         console.say(str(e))
     except StageFailed as e:
         typer.echo(f"editz: {e}", err=True)
-        typer.echo(f"resume with: editz run {project.name} --from {e.stage}", err=True)
+        # finished stages are skipped from their status files, so the plain command resumes at the failed stage
+        # (with the same options); `--from` would also redo every later stage of every reel
+        typer.echo(f"resume with: editz run {project.name}", err=True)
         code = 1
     except BudgetExceeded as e:
         typer.echo(f"editz: {e}", err=True)

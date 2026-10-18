@@ -16,6 +16,7 @@ Images go in as base64 image blocks of one streamed user message (the SDK's stre
 import asyncio
 import base64
 import os
+import warnings
 from pathlib import Path
 
 from editz.agents.runner import AgentCall, AgentFailed, CallUsage, ImageBlock, RunOutcome, ToolSpec
@@ -106,7 +107,11 @@ def options(call: AgentCall, workdir: Path, sdk=None):
 
 def usage_of(result) -> CallUsage:
     u = (result.usage or {}) if result is not None else {}
-    return CallUsage(cost_usd=float(result.total_cost_usd or 0.0) if result is not None else 0.0,
+    cost = float(result.total_cost_usd or 0.0) if result is not None else 0.0
+    if result is not None and cost <= 0 and (u.get("input_tokens") or u.get("output_tokens")):
+        warnings.warn("the SDK reported tokens but no cost for this call; the run's budget may be under-counted",
+                      stacklevel=2)
+    return CallUsage(cost_usd=cost,
                      input_tokens=int(u.get("input_tokens", 0)), output_tokens=int(u.get("output_tokens", 0)),
                      cache_read_tokens=int(u.get("cache_read_input_tokens", 0)),
                      cache_write_tokens=int(u.get("cache_creation_input_tokens", 0)),
@@ -142,11 +147,18 @@ class SdkRunner:
                     result = m
         except Exception as e:  # query() raises after yielding an error result; keep that result's usage
             if result is None:
-                return RunOutcome("error_during_execution", CallUsage(), calls, "\n".join(texts), str(e))
+                return self.lost(call, "error_during_execution", calls, texts, str(e))
         if result is None:
-            return RunOutcome("error_during_execution", CallUsage(), calls, "\n".join(texts), "no result message")
+            return self.lost(call, "error_during_execution", calls, texts, "no result message")
         return RunOutcome(result.subtype, usage_of(result), calls, "\n".join(texts),
-                          "; ".join(result.errors or []) or None)
+                          "; ".join(result.errors or []) or None, is_error=bool(result.is_error))
+
+    @staticmethod
+    def lost(call: AgentCall, subtype: str, calls: list[str], texts: list[str], error: str) -> RunOutcome:
+        """No result message (timeout, crash): the real cost is unknown, so the call's cap is charged. That is
+        the most it could have spent (max_budget_usd), and it keeps the run budget a hard stop."""
+        return RunOutcome(subtype, CallUsage(cost_usd=call.max_usd), calls, "\n".join(texts), error,
+                          is_error=True, note="no result message: charged the call's cap")
 
     def run(self, call: AgentCall, workdir: Path) -> RunOutcome:
         async def bounded():
@@ -155,4 +167,4 @@ class SdkRunner:
         try:
             return asyncio.run(bounded())
         except TimeoutError:
-            return RunOutcome("error_timeout", CallUsage(), error=f"no result within {call.timeout_s}s")
+            return self.lost(call, "error_timeout", [], [], f"no result within {call.timeout_s}s")

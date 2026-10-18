@@ -69,7 +69,8 @@ def test_budget_is_a_hard_stop(tmp_path: Path):
     led = ledger(tmp_path, max_usd=0.015)
     runner = FakeRunner({"qa": [submit(GOOD)]})
     run_agent(req(), runner, led, tmp_path)
-    assert runner.calls[0].max_usd == pytest.approx(0.015)  # per-call cap = min(agent cap, what is left)
+    # per-call cap = min(agent cap, what is left minus the 5% reserve one overshooting turn may eat)
+    assert runner.calls[0].max_usd == pytest.approx(0.015 * 0.95, abs=1e-4)
     with pytest.raises(BudgetExceeded, match="agent budget spent"):
         run_agent(req(), runner, led, tmp_path)
     assert len(runner.calls) == 1 and "budget" in json.loads((tmp_path / "usage.json").read_text())["stopped"]
@@ -81,3 +82,16 @@ def test_images_over_the_cap_and_unlisted_tools(tmp_path: Path):
         run_agent(req(content=imgs), FakeRunner({"qa": [[]]}), ledger(tmp_path), tmp_path)
     with pytest.raises(AssertionError, match="not in its allowlist"):
         run_agent(req(), FakeRunner({"qa": [[FakeStep("Bash", {"command": "ls"})]]}), ledger(tmp_path), tmp_path)
+
+
+def test_error_results_are_recorded(tmp_path: Path):
+    class Erroring(FakeRunner):
+        def run(self, call, workdir):
+            out = super().run(call, workdir)
+            out.subtype, out.is_error, out.note = "error_max_turns", True, "n"
+            return out
+
+    runner = Erroring({"qa": [[FakeStep("submit_result", GOOD)]]})
+    run_agent(req(), runner, ledger(tmp_path), tmp_path)
+    call = json.loads((tmp_path / "usage.json").read_text())["calls"][0]
+    assert call["is_error"] is True and call["note"] == "n" and call["accepted"] is True

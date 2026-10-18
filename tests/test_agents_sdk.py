@@ -96,3 +96,33 @@ def test_an_error_result_keeps_its_cost(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(sdk, "query", fake_query)
     out = runner_sdk.SdkRunner(environ={"ANTHROPIC_API_KEY": "test"}).run(call(tmp_path), tmp_path)
     assert out.subtype == "error_max_turns" and out.usage.cost_usd == 0.2
+
+
+def test_a_session_without_a_result_is_charged_its_cap(tmp_path: Path, monkeypatch):
+    async def dies(prompt, options):
+        yield sdk.AssistantMessage(content=[sdk.TextBlock("thinking")], model="m")
+        raise RuntimeError("connection lost")
+
+    monkeypatch.setattr(sdk, "query", dies)
+    out = runner_sdk.SdkRunner(environ={"ANTHROPIC_API_KEY": "test"}).run(call(tmp_path), tmp_path)
+    assert out.is_error and out.usage.cost_usd == 0.4 and "connection lost" in out.error and "cap" in out.note
+
+    async def hangs(prompt, options):
+        await asyncio.sleep(30)
+        yield
+
+    monkeypatch.setattr(sdk, "query", hangs)
+    out = runner_sdk.SdkRunner(environ={"ANTHROPIC_API_KEY": "test"}).run(call(tmp_path, timeout_s=0.05), tmp_path)
+    assert out.subtype == "error_timeout" and out.is_error and out.usage.cost_usd == 0.4
+
+
+def test_error_flag_and_missing_cost_warning(tmp_path: Path, monkeypatch):
+    async def errs(prompt, options):
+        yield sdk.ResultMessage(subtype="error_max_turns", duration_ms=1, duration_api_ms=1, is_error=True,
+                                num_turns=3, session_id="s", total_cost_usd=None,
+                                usage={"input_tokens": 500, "output_tokens": 5})
+
+    monkeypatch.setattr(sdk, "query", errs)
+    with pytest.warns(UserWarning, match="no cost"):
+        out = runner_sdk.SdkRunner(environ={"ANTHROPIC_API_KEY": "test"}).run(call(tmp_path), tmp_path)
+    assert out.is_error and out.subtype == "error_max_turns"

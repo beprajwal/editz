@@ -65,3 +65,31 @@ def test_run_options_parse(tmp_path: Path, built: Path):
     assert select_sources(project, ["VID_2026*"]) == [SID]
     with pytest.raises(OptionsError, match="matches no video source"):
         select_sources(project, ["IMG_*"])
+
+
+def test_use_runs_neither_rescout_nor_clobber(tmp_path: Path, built: Path):
+    project, cfg = copy_template(built, tmp_path)
+    base = load_candidates(project).candidates[0]
+    other = base.model_copy(update={"id": "S2-0000001", "source": "S2", "rank": 2})
+    cands = CandidatesFile(fingerprint="fp", candidates=[base, other])
+    publish_candidates(project, cands)
+
+    def answer(call):
+        ids = sorted({b.label.split(" kf")[0] for b in call.content if hasattr(b, "label")})
+        return submit({"items": [{"candidate": i, "score": 5, "tags": [], "yaw": 0, "pitch": 0,
+                                  "description": "x"} for i in ids]})
+
+    runner = FakeRunner({"scout": [answer]})
+    ctx = context(project, cfg, runner)
+    ctx.sources = [SID]  # --use: one source
+    assert not scout.is_current(ctx, cands)
+    scout.run_scout(ctx)
+    assert scout.is_current(ctx, cands) and len(runner.calls) == 1
+    ctx.sources = [SID, "S2"]  # a later full run: only the missing candidate is scored
+    assert not scout.is_current(ctx, cands)
+    result = scout.run_scout(ctx)
+    assert len(runner.calls) == 2 and {i.candidate for i in result.items} == {base.id, "S2-0000001"}
+    ctx.sources = [SID]  # a --use run after that: nothing to do, and nothing lost
+    assert scout.is_current(ctx, cands)
+    assert {i.candidate for i in scout.load_scout(ctx).items} == {base.id, "S2-0000001"}
+    assert not scout.is_current(ctx, cands.model_copy(update={"fingerprint": "other"}))
