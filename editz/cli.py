@@ -905,3 +905,6 @@ def text_preview_cmd(
     except (TextError, FontError, RasterError) as e:
         raise _fail(str(e)) from e
     typer.echo(json.dumps(report))
+
+
+from editz import cli_reel  # noqa: E402,F401  (registers schema, reframe, compose, export)
