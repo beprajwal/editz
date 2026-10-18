@@ -1,0 +1,491 @@
+"""`editz run`: a deterministic state machine over the pipeline's stages.
+
+    probe -> telemetry -> proxy -> candidates -> scout -> director -> checkpoint-1
+    per reel: colorist-base -> stitch-frames -> track -> cameraman -> reframe -> colorist-look -> compose
+              -> qa (-> back to a stage, at most [agents] redo_limit times each) -> checkpoint-2 -> export
+
+Every stage records status/<stage>.status.json (per reel: status/<n>/<stage>.status.json) through Plan 2a's
+stage(). A re-run skips a stage whose status is ok/skipped and whose outputs are there, unless `--from`
+names it or an earlier stage, or an earlier stage of the same reel ran again in this run. The orchestrator
+stops at the first failure and prints the command that resumes there. Media work goes through Engines, so
+tests can stand in for the container (probe, telemetry, stitch) and the vision extra (track).
+"""
+import json
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from editz.agents import cameraman, colorist, director, qa, scout
+from editz.agents.checkpoints import CheckpointUnavailable, Console, Decision, checkpoint1, checkpoint2
+from editz.agents.context import RunContext
+from editz.agents.cuts import timings
+from editz.agents.review import draft_page, plan_page, plan_section
+from editz.agents.runner import AgentFailed
+from editz.agents.schemas import REDO_ORDER, QAOutput
+from editz.agents.stills import StitchedClip, proxy_still
+from editz.agents.usage import BudgetExceeded
+from editz.beats import BeatsError
+from editz.candidates import CandidatesError, current_candidates, load_candidates, run_candidates
+from editz.compose import ComposeError, load_draft, run_compose
+from editz.config import Config, fonts_root, music_root
+from editz.edit import EditError, ReelPlan, load_plan, save_model
+from editz.export import ExportError, run_export
+from editz.ff import FFmpegError
+from editz.fonts import FontError, find_family
+from editz.fonts import load_catalog as load_font_catalog
+from editz.fsutil import read_json, write_json
+from editz.grade import GradeError
+from editz.library import LibraryError
+from editz.music import MusicError, load_catalog
+from editz.platforms import PlatformError, safe_zone_for
+from editz.preview import PreviewError
+from editz.probe import ProbeError, load_probe, run_probe
+from editz.project import Project, ProjectError
+from editz.proxy import ProxyError, run_proxy
+from editz.raster import RasterError
+from editz.reel import ReelError, camera_path, plan_path, reel_dir, resolve_clip
+from editz.reframe import ReframeError, load_reframed, run_reframe
+from editz.status import read_status, stage
+from editz.stitch import StitchError, StitchJob, StitchParams, cached_result, run_stitch_jobs
+from editz.telemetry import TelemetryError, run_telemetry
+from editz.textpreview import TextError, TextSpec, text_preview
+from editz.timeline import TimelineError, clip_frames
+from editz.track import TrackError, TrackFile, run_track, stitched_input
+from editz.vision import VisionMissing
+
+PROJECT_STAGES = ("probe", "telemetry", "proxy", "candidates", "scout", "director", "checkpoint-1")
+REEL_STAGES = ("colorist-base", "stitch-frames", "track", "cameraman", "reframe", "colorist-look", "compose", "qa",
+               "checkpoint-2", "export")
+STAGES = PROJECT_STAGES + REEL_STAGES
+STAGE_ERRORS = (AgentFailed, BudgetExceeded, director.DirectorError, BeatsError, CandidatesError, ComposeError, EditError, ExportError,
+                FFmpegError, FontError, GradeError, LibraryError, MusicError, PlatformError, PreviewError,
+                ProbeError, ProjectError, ProxyError, RasterError, ReelError, ReframeError, StitchError,
+                TelemetryError, TimelineError, TrackError, CheckpointUnavailable)
+
+
+class StageFailed(Exception):
+    def __init__(self, stage: str, reel: int | None, error: Exception):
+        super().__init__(f"{stage}{f' (reel {reel})' if reel else ''}: {error}")
+        self.stage, self.reel = stage, reel
+
+
+class Stopped(Exception):
+    """The user quit at a checkpoint; everything so far is saved."""
+
+
+def _probe(project: Project, cfg: Config) -> bool:
+    result, probed = run_probe(project, cfg.sdk)
+    bad = [p.id for p in result.sources.values() if not p.ok]
+    if bad:
+        raise ProbeError(f"probe failed for: {', '.join(bad)}")
+    return bool(probed)
+
+
+def _candidates(project: Project, cfg: Config) -> bool:
+    if current_candidates(project, cfg) is not None:
+        return False
+    run_candidates(project, cfg)
+    return True
+
+
+@dataclass
+class Engines:
+    """The media side. Defaults are the real editz functions."""
+
+    probe: Callable[[Project, Config], bool] = _probe
+    telemetry: Callable[[Project, Config], bool] = lambda p, c: bool(run_telemetry(p, c.sdk))
+    proxy: Callable[[Project, Config], bool] = lambda p, c: bool(run_proxy(p, c)[0])
+    candidates: Callable[[Project, Config], bool] = _candidates
+    stitch: Callable[[Project, Config, list[StitchJob]], list[dict]] = \
+        lambda p, c, jobs: run_stitch_jobs(p, c.sdk, jobs)
+    track: Callable = lambda p, inp, c, a, b: run_track(p, inp, c, a, b)
+    reframe: Callable = lambda p, n, c: run_reframe(p, n, c)
+    compose: Callable = lambda p, n, c, mode, replace: run_compose(p, n, c, mode=mode, replace_text=replace)
+    export: Callable = lambda p, n, c, platforms, platform: run_export(p, n, c, platforms=platforms,
+                                                                       platform=platform)
+
+
+@dataclass
+class RunState:
+    """runs/<ts>/run.json: what this run decided (QA send-backs count against redo_limit per stage)."""
+
+    redos: dict[int, dict[str, int]] = field(default_factory=dict)
+    events: list[dict] = field(default_factory=list)
+
+
+class Pipeline:
+    def __init__(self, ctx: RunContext, console: Console, engines: Engines | None = None):
+        self.ctx, self.console, self.engines = ctx, console, engines or Engines()
+        self.project, self.cfg, self.opts = ctx.project, ctx.cfg, ctx.opts
+        self.state = RunState()
+        self.start = STAGES.index(self.opts.from_stage) if self.opts.from_stage else len(STAGES)
+        self._scout = None
+
+    # ---- bookkeeping ---------------------------------------------------------------------------------------
+
+    def log(self, **event) -> None:
+        self.state.events.append(event)
+        write_json(self.ctx.run_dir / "run.json", {"options": _jsonable(self.opts), "redos": self.state.redos,
+                                                   "events": self.state.events})
+
+    def forced(self, name: str) -> bool:
+        return STAGES.index(name) >= self.start
+
+    def ok(self, name: str, reel: int | None = None) -> bool:
+        s = read_status(self.project.root, name, reel)
+        return s is not None and s.status in ("ok", "skipped")
+
+    def step(self, name: str, reel: int | None, fn: Callable[[], object], skip: str | None = None):
+        """Run fn inside stage(); `skip` records a skipped status instead. Known errors become StageFailed."""
+        label = f"{name}" + (f" [reel {reel}]" if reel else "")
+        try:
+            with stage(self.project.root, name, reel) as run:
+                if skip is not None:
+                    run.skip(skip)
+                    self.console.say(f"  = {label}: {skip}")
+                    return None
+                self.console.say(f"  > {label}")
+                result = fn()
+                if isinstance(result, str):  # a stage may report why it did nothing
+                    run.skip(result)
+                return result
+        except STAGE_ERRORS as e:
+            self.log(stage=name, reel=reel, failed=str(e))
+            raise StageFailed(name, reel, e) from e
+
+    def plan(self, reel: int) -> ReelPlan:
+        return load_plan(plan_path(self.project, reel))
+
+    def save_plan(self, plan: ReelPlan) -> None:
+        save_model(plan_path(self.project, plan.reel), plan)
+
+    # ---- the run ---------------------------------------------------------------------------------------------
+
+    def run(self) -> list[int]:
+        """Run to the end; returns the reels exported. Raises StageFailed or Stopped."""
+        for name in ("probe", "telemetry", "proxy", "candidates"):
+            fn = getattr(self.engines, name)
+            self.step(name, None, lambda fn=fn: None if fn(self.project, self.cfg) else "up to date")
+        cands = load_candidates(self.project)
+        if self.forced("scout") or not scout.is_current(self.ctx, cands):
+            self._scout = self.step("scout", None, lambda: scout.run_scout(self.ctx))
+        else:
+            self.step("scout", None, lambda: None, skip="scout.json matches the candidates")
+        self._scout = scout.load_scout(self.ctx)
+        reels = list(range(1, self.opts.reels + 1))
+        todo = [r for r in reels if self.forced("director") or not plan_path(self.project, r).is_file()
+                or not self.ok("director", r)]
+        if todo:
+            self.direct(todo)
+        pending = [r for r in reels if r in todo or self.forced("checkpoint-1") or not self.ok("checkpoint-1", r)]
+        if pending:
+            self.checkpoint1(pending)
+        done = []
+        for r in reels:
+            self.reel(r, rerun=r in todo or r in pending)
+            done.append(r)
+        return done
+
+    def direct(self, reels: list[int], feedback: str | None = None) -> None:
+        existing = {r: p for r, p in director.project_plans(self.project, list(range(1, 21))).items()
+                    if r not in reels}
+        previous = director.project_plans(self.project, reels) if feedback else None
+        for r in reels:
+            reel_dir(self.project, r).mkdir(parents=True, exist_ok=True)
+
+        def go():
+            plans = director.run_director(self.ctx, self._scout, reels, existing, feedback, previous)
+            for p in plans.values():
+                self.save_plan(p)
+            return None
+
+        self.step("director", reels[0], go)  # one call plans every reel; each reel records the outcome
+        for r in reels[1:]:
+            self.step("director", r, lambda: None)
+
+    # ---- checkpoint 1 ----------------------------------------------------------------------------------------
+
+    def render_plans(self, reels: list[int]) -> Path:
+        page = self.project.root / "review" / "plan.html"
+        sections = [self.plan_section(page, r) for r in reels]
+        return plan_page(page, self.project.name, sections)
+
+    def plan_section(self, page: Path, reel: int) -> str:
+        plan = self.plan(reel)
+        sources = self.ctx.source_info()
+        ts = timings(plan, sources, self.cfg)
+        spans = [(t.start_s, t.end_s) for t in ts]
+        cands = load_candidates(self.project)
+        pairs = scout.ranked(self.ctx, self._scout, cands) if self._scout else []
+        assets = self.project.root / "review" / "assets" / f"reel-{reel}"
+        thumbs = {}
+        for c in plan.clips:
+            yaw, pitch = scout.hint_for(pairs, c.source, c.in_s, c.out_s)
+            thumbs[c.id] = [proxy_still(self.project, c.source, c.in_s + (c.out_s - c.in_s) * f, yaw, pitch,
+                                        assets / f"{c.id}-{k}.jpg", size=(320, 180))
+                            for k, f in enumerate((0.1, 0.5, 0.9))]
+        hook, note = self.hook_preview(plan, pairs, assets / "hook.png")
+        probe = load_probe(self.project)
+        ranges = []
+        for c in plan.clips:
+            sp = probe.sources[c.source]
+            ranges.append({"source": c.source, "files": self.project.source(c.source).files, "in_s": c.in_s,
+                           "out_s": c.out_s, "frames": clip_frames(c, sp.fps, sp.frame_count)})
+        track = load_catalog(music_root(self.cfg)).find(plan.music.track)
+        return plan_section(page, plan, spans, thumbs, hook, note, ranges,
+                            f"{track.title} ({track.id})" if track else plan.music.track, self.ctx.cap_s)
+
+    def hook_preview(self, plan: ReelPlan, pairs, out: Path) -> tuple[Path | None, str]:
+        hooks = [c for c in plan.cues if c.role == "hook"]
+        if not hooks or plan.fonts is None:
+            return None, "no hook text"
+        first = plan.clips[0]
+        yaw, pitch = scout.hint_for(pairs, first.source, first.in_s, first.out_s)
+        still = proxy_still(self.project, first.source, first.in_s, yaw, pitch, out.with_name("hook-still.png"),
+                            fov=70, size=(540, 960))
+        try:
+            catalog = load_font_catalog(fonts_root(self.cfg))
+            spec = TextSpec("hook", hooks[0].text, find_family(catalog, plan.fonts.display), position="middle")
+            text_preview(still, out, [spec], self.cfg, fonts_root(self.cfg),
+                         safe_zone_for(self.cfg, self.ctx.platforms), self.ctx.platforms, size=(540, 960))
+            return out, f"{plan.fonts.display} on the first clip"
+        except (TextError, FontError, RasterError) as e:
+            return None, f"hook preview unavailable: {e}"
+
+    def checkpoint1(self, reels: list[int]) -> None:
+        while True:
+            page = self.render_plans(reels)
+            decision = Decision("approve") if self.opts.auto else checkpoint1(self.console, str(page))
+            self.log(checkpoint=1, reels=reels, decision=decision.action, text=decision.text)
+            if decision.action == "approve":
+                for r in reels:
+                    self.step("checkpoint-1", r, lambda: None)
+                return
+            if decision.action == "quit":
+                raise Stopped(f"stopped at checkpoint 1; resume with `editz run {self.project.name}`")
+            if decision.action == "edited":
+                problems = self.recheck(reels)
+                for p in problems:
+                    self.console.say(f"  ! {p}")
+                continue
+            self.direct(reels, decision.text)
+
+    def recheck(self, reels: list[int]) -> list[str]:
+        """Hand-edited plans: strict schema, then the Director's checks; good plans are saved snapped."""
+        checker = director.PlanChecker(self.ctx, director.allowed_tracks(self.ctx), reels, {}, 0)
+        problems = []
+        for r in reels:
+            try:
+                plan = self.plan(r)
+            except EditError as e:
+                problems.append(str(e))
+                continue
+            snapped, errors = checker.one(plan, r)
+            if errors:
+                problems += [f"reel {r}: {e}" for e in errors]
+            else:
+                self.save_plan(snapped)
+        return problems
+
+    # ---- per reel --------------------------------------------------------------------------------------------
+
+    def reel(self, n: int, rerun: bool = False) -> None:
+        i, ran, feedback = 0, rerun, {}
+        while i < len(REEL_STAGES):
+            name = REEL_STAGES[i]
+            if not (ran or self.forced(name) or not self.done(n, name)):
+                self.step(name, n, lambda: None, skip="done")
+                i += 1
+                continue
+            jump = getattr(self, "stage_" + name.replace("-", "_"))(n, feedback.pop(name, None))
+            ran = True
+            if jump is None:
+                i += 1
+                continue
+            target, text = jump
+            if target == "director":
+                self.redo_director(n, text)
+                i = 0
+            else:
+                feedback[target] = text
+                i = REEL_STAGES.index(target)
+
+    def done(self, n: int, name: str) -> bool:
+        if not self.ok(name, n):
+            return False
+        try:
+            plan = self.plan(n)
+            if name == "colorist-base":
+                return set(colorist.load_grade(self.ctx, n).base) == {c.id for c in plan.clips}
+            if name == "stitch-frames":
+                return all(c.stitched and cached_result(self.project, c.stitched) for c in plan.clips)
+            if name == "cameraman":
+                return camera_path(self.project, n).is_file()
+            if name == "reframe":
+                load_reframed(self.project, n)
+            if name == "colorist-look":
+                return plan.look is not None
+            if name in ("compose", "qa", "checkpoint-2", "export"):
+                load_draft(self.project, n)
+            if name == "qa":
+                return qa.qa_path(self.ctx, n).is_file()
+        except (EditError, ReframeError, ComposeError, ReelError, OSError, ValueError):
+            return False
+        return True
+
+    def redo_director(self, n: int, text: str) -> None:
+        self.direct([n], text)
+        self.checkpoint1([n])
+
+    def pairs(self):
+        return scout.ranked(self.ctx, self._scout, load_candidates(self.project)) if self._scout else []
+
+    def stage_colorist_base(self, n: int, feedback: str | None):
+        self.step("colorist-base", n, lambda: colorist.run_base(self.ctx, n, self.plan(n), self.pairs(), feedback)
+                  and None)
+
+    def stage_stitch_frames(self, n: int, feedback: str | None):
+        def go():
+            plan = self.plan(n)
+            base = colorist.load_grade(self.ctx, n).base
+            jobs = [StitchJob(source=c.source, in_s=c.in_s, out_s=c.out_s,
+                              params=StitchParams(color=base[c.id].color)) for c in plan.clips]
+            results = self.engines.stitch(self.project, self.cfg, jobs)
+            clips = [c.model_copy(update={"stitched": r["key"]}) for c, r in zip(plan.clips, results)]
+            self.save_plan(plan.model_copy(update={"clips": clips}))
+            return None
+
+        self.step("stitch-frames", n, go)
+
+    def stitched(self, plan: ReelPlan) -> tuple[dict[str, StitchedClip], dict[str, dict]]:
+        probe = load_probe(self.project)
+        clips, stab = {}, {}
+        for c in plan.clips:
+            inp = resolve_clip(self.project, c, probe)
+            clips[c.id] = StitchedClip(inp.key, inp.fps, inp.f0, inp.f1)
+            stab[c.id] = inp.stabilization
+        return clips, stab
+
+    def tracks_path(self, n: int) -> Path:
+        return reel_dir(self.project, n) / "tracks.json"
+
+    def stage_track(self, n: int, feedback: str | None):
+        def go():
+            plan = self.plan(n)
+            out = {}
+            for c in plan.clips:
+                inp = stitched_input(self.project, c.stitched)
+                try:
+                    _, path = self.engines.track(self.project, inp, self.cfg, c.in_s, c.out_s)
+                except VisionMissing as e:
+                    write_json(self.tracks_path(n), {})
+                    return f"no tracking ({e}); the Cameraman frames from stitched views only"
+                out[c.id] = str(path.relative_to(self.project.root))
+            write_json(self.tracks_path(n), out)
+            return None
+
+        self.step("track", n, go)
+
+    def load_tracks(self, n: int) -> dict[str, cameraman.ClipTrack]:
+        p = self.tracks_path(n)
+        rels = read_json(p) if p.is_file() else {}
+        return {cid: cameraman.ClipTrack(TrackFile.model_validate(read_json(self.project.root / rel)), rel)
+                for cid, rel in rels.items()}
+
+    def stage_cameraman(self, n: int, feedback: str | None):
+        def go():
+            plan = self.plan(n)
+            clips, stab = self.stitched(plan)
+            camera = cameraman.run_cameraman(self.ctx, n, plan, clips, self.load_tracks(n), stab, self.pairs(),
+                                             feedback)
+            save_model(camera_path(self.project, n), camera)
+            return None
+
+        self.step("cameraman", n, go)
+
+    def stage_reframe(self, n: int, feedback: str | None):
+        self.step("reframe", n, lambda: self.engines.reframe(self.project, n, self.cfg) and None)
+
+    def stage_colorist_look(self, n: int, feedback: str | None):
+        def go():
+            plan = self.plan(n)
+            if self.opts.look:
+                self.save_plan(colorist.use_library_look(self.ctx, n, plan, self.opts.look))
+            else:
+                self.save_plan(colorist.run_looks(self.ctx, n, plan, feedback)[0])
+            return None
+
+        self.step("colorist-look", n, go)
+
+    def stage_compose(self, n: int, feedback: str | None):
+        self.step("compose", n, lambda: self.engines.compose(self.project, n, self.cfg, self.opts.captions,
+                                                             feedback is not None) and None)
+
+    def stage_qa(self, n: int, feedback: str | None):
+        result: QAOutput = self.step("qa", n, lambda: qa.run_qa(self.ctx, n, self.plan(n)))
+        if result.passed:
+            return None
+        counts = self.state.redos.setdefault(n, {})
+        majors = [i for i in result.issues if i.severity == "major"]
+        for s in REDO_ORDER:
+            mine = [i for i in majors if i.stage == s]
+            if mine and counts.get(s, 0) < self.cfg.agents.redo_limit:
+                counts[s] = counts.get(s, 0) + 1
+                text = "QA found these problems:\n" + "\n".join(
+                    f"- {i.issue}" + (f" (clip {i.clip})" if i.clip else "") +
+                    (f" at {i.time_s:g}s" if i.time_s is not None else "") for i in mine)
+                self.log(qa=n, redo=s, count=counts[s])
+                self.console.say(f"  ~ QA sends reel {n} back to {s} ({counts[s]}/{self.cfg.agents.redo_limit})")
+                return s, text
+        self.console.say(f"  ! reel {n}: {len(majors)} QA issue(s) left for checkpoint 2")
+        return None
+
+    def render_draft(self, n: int) -> Path:
+        gen, report = load_draft(self.project, n)
+        grade = colorist.load_grade(self.ctx, n)
+        looks = [{"name": lk.name, "reason": lk.reason,
+                  "still": str(self.project.root / lk.still) if lk.still else None} for lk in grade.looks]
+        qa_file = qa.qa_path(self.ctx, n)
+        issues = json.loads(qa_file.read_text())["issues"] if qa_file.is_file() else []
+        return draft_page(self.project.root / "review" / f"reel-{n}.html", self.project.name, n, gen / "draft.mp4",
+                          report, looks, grade.chosen, issues)
+
+    def stage_checkpoint_2(self, n: int, feedback: str | None):
+        while True:
+            page = self.render_draft(n)
+            looks = colorist.load_grade(self.ctx, n).looks
+            decision = Decision("approve") if self.opts.auto else checkpoint2(self.console, str(page), len(looks))
+            self.log(checkpoint=2, reel=n, decision=decision.action, text=decision.text, look=decision.look)
+            if decision.action == "approve":
+                self.step("checkpoint-2", n, lambda: None)
+                return None
+            if decision.action == "quit":
+                raise Stopped(f"stopped at checkpoint 2; resume with `editz run {self.project.name}`")
+            if decision.action == "look":
+                name = looks[decision.look].name
+                grade = colorist.load_grade(self.ctx, n)
+                colorist.save_grade(self.ctx, n, grade.model_copy(update={"chosen": name}))
+                self.save_plan(self.plan(n).model_copy(update={"look": name}))
+                self.stage_compose(n, None)  # the look is applied by compose: no re-stitch, no re-reframe
+                continue
+            return decision.stage, decision.text
+
+    def stage_export(self, n: int, feedback: str | None):
+        def go():
+            result = self.engines.export(self.project, n, self.cfg, self.opts.platforms, self.opts.platform)
+            for name, item in result["platforms"].items():
+                self.console.say(f"    {name}: {Path(result['dir']) / item['file']}")
+            return None
+
+        self.step("export", n, go)
+
+
+def _jsonable(opts) -> dict:
+    out = {}
+    for k, v in vars(opts).items():
+        if hasattr(v, "model_dump"):
+            v = v.model_dump()
+        elif isinstance(v, list):
+            v = [x.label() if hasattr(x, "label") else x for x in v]
+        out[k] = v
+    return out
