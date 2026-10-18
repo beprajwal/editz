@@ -1,0 +1,31 @@
+editz/cli.py
+  s_e84bd860941f2b::t_b97da0400245a0 533-534
+editz/generations.py
+  s_e84bd860941f2b::t_8862b39150ab1b 15,123-127,152-158
+editz/jamendo.py
+  s_e84bd860941f2b::t_5de9c353c02dc6 194-197
+editz/track.py
+  s_e84bd860941f2b::t_050e7356488120 117,197,211-212,226-230,370-371,376
+tests/test_generations.py
+  s_e84bd860941f2b::t_344aeac71aab6b 113-128
+tests/test_jamendo.py
+  s_e84bd860941f2b::t_9874407fd65398 172-179
+tests/test_track.py
+  s_e84bd860941f2b::t_f2ea64e47ce51c 309-348
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c488d5d3e0d75fe3a5edec1326f0e684049bfd54",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
