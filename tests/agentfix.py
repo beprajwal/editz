@@ -173,7 +173,7 @@ def scout_script(project: Project):
 def director_plan(project: Project, cfg: Config, reel: int = 1, hook: str = "WATCH THIS") -> dict:
     """Three 2 s clips (4 beats at 120 BPM) from the one candidate, slightly off the grid: snapping fixes it."""
     info = beats_for(project.root.parent.parent / "music" / "click.mp3", cache_dir(project.root.parent.parent / "music"))
-    return {"reel": reel, "clips": [
+    return {"version": 1, "reel": reel, "clips": [
         {"id": "a", "source": SID, "in_s": 4.0, "out_s": 6.05, "intent": "the dark open"},
         {"id": "b", "source": SID, "in_s": 6.5, "out_s": 8.45, "intent": "the pattern"},
         {"id": "c", "source": SID, "in_s": 9.0, "out_s": 11.0, "intent": "the grey end"}],

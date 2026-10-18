@@ -1,0 +1,278 @@
+"""Director: Scout's ranking + music catalog + font catalog + platforms -> one ReelPlan per reel.
+
+Every plan is normalised (reel number, run options), snapped to the beat grid (cuts.snap_plan) and checked
+(length, hook, platform cap, music long enough, fonts and track from the catalogs, sources from --use, --must
+ranges, no overlapping clips) before it is accepted; several reels must keep their overlap low and their
+hooks distinct. The same checks back the agent's `check_plan` tool, so it can fix problems before submitting.
+"""
+from pathlib import Path
+
+from editz.agents.context import MustSpec, RunContext
+from editz.agents.cuts import SourceInfo, check_reel, snap_plan
+from editz.agents.prompting import image, task, untrusted, user_feedback
+from editz.agents.runner import ImageBudget
+from editz.agents.schemas import DirectorOutput, ScoutFile
+from editz.agents.scout import ranked
+from editz.agents.stills import proxy_still
+from editz.agents.tools import beats_tool, check_tool, text_preview_tool
+from editz.beats import BeatInfo, BeatsError, beats_for
+from editz.candidates import load_candidates
+from editz.config import fonts_root, music_root
+from editz.edit import FontPair, ReelPlan, load_plan
+from editz.fonts import FontError, find_family
+from editz.fonts import load_catalog as load_font_catalog
+from editz.music import MusicError, cache_dir, load_catalog, resolve_track
+from editz.project import Project
+from editz.reel import plan_path
+
+SUBMIT_HELP = "Submit all reel plans together: {plans: [ReelPlan, ...], notes}."
+
+
+class DirectorError(Exception):
+    pass
+
+
+def allowed_tracks(ctx: RunContext) -> dict[str, Path]:
+    """Catalog id -> file. With --music, only that track (by id, path under music/, or a file)."""
+    music = music_root(ctx.cfg)
+    catalog = load_catalog(music)
+    if ctx.opts.music:
+        path = resolve_track(music, ctx.opts.music)
+        hit = next((t for t in catalog.tracks if (music / t.path).resolve() == path.resolve()), None)
+        return {hit.id if hit else ctx.opts.music: path}
+    return {t.id: music / t.path for t in catalog.tracks}
+
+
+def music_summary(ctx: RunContext, tracks: dict[str, Path]) -> list[dict]:
+    catalog = load_catalog(music_root(ctx.cfg))
+    out = []
+    for tid in tracks:
+        t = catalog.find(tid)
+        out.append({"id": tid, "title": t.title, "artist": t.artist, "tags": t.tags, "mood": t.mood,
+                    "genre": t.genre, "bpm": t.bpm, "duration_s": t.duration_s, "energy_mean": t.energy_mean,
+                    "trending_on": t.platforms} if t else {"id": tid, "note": "forced with --music"})
+    return out
+
+
+def font_summary(ctx: RunContext) -> list[dict]:
+    catalog = load_font_catalog(fonts_root(ctx.cfg))
+    return [{"family": f.family, "id": f.id, "category": f.category, "moods": f.tags, "roles": f.roles}
+            for f in catalog.families]
+
+
+def _overlap(a: ReelPlan, b: ReelPlan) -> float:
+    """Seconds of source time a's clips share with b's."""
+    total = 0.0
+    for x in a.clips:
+        for y in b.clips:
+            if x.source == y.source:
+                total += max(0.0, min(x.out_s, y.out_s) - max(x.in_s, y.in_s))
+    return total
+
+
+def _source_seconds(p: ReelPlan) -> float:
+    return sum(c.out_s - c.in_s for c in p.clips)
+
+
+class PlanChecker:
+    """The Director's checks, shared by submit_result and the check_plan tool."""
+
+    def __init__(self, ctx: RunContext, tracks: dict[str, Path], reels: list[int], existing: dict[int, ReelPlan],
+                 pool_size: int):
+        self.ctx, self.tracks, self.reels, self.existing, self.pool_size = ctx, tracks, reels, existing, pool_size
+        self.sources: dict[str, SourceInfo] = ctx.source_info()
+        self.fonts = load_font_catalog(fonts_root(ctx.cfg))
+        self._beats: dict[str, BeatInfo] = {}
+        self.snapped: list[ReelPlan] = []
+
+    def beats(self, track: str) -> BeatInfo:
+        if track not in self._beats:
+            self._beats[track] = beats_for(self.tracks[track], cache_dir(music_root(self.ctx.cfg)))
+        return self._beats[track]
+
+    def normalise(self, plan: ReelPlan, reel: int) -> ReelPlan:
+        o = self.ctx.opts
+        update = {"reel": reel, "look": None, "platforms": [], "platform": None, "placement": None,
+                  "clips": [c.model_copy(update={"stitched": None}) for c in plan.clips]}
+        if o.platform:
+            update["platform"] = o.platform
+        elif o.platforms:
+            update["platforms"] = list(self.ctx.platforms)
+        if o.captions in ("auto", "top", "middle", "bottom"):
+            update["placement"] = o.captions
+        if o.font:
+            reason = plan.fonts.reason if plan.fonts else ""
+            update["fonts"] = FontPair(display=o.font[0], body=o.font[1], reason=reason or "forced with --font")
+        return ReelPlan.model_validate_json(plan.model_copy(update=update).model_dump_json())
+
+    def one(self, plan: ReelPlan, reel: int) -> tuple[ReelPlan, list[str]]:
+        errors: list[str] = []
+        plan = self.normalise(plan, reel)
+        cfg, opts = self.ctx.cfg, self.ctx.opts
+        for c in plan.clips:
+            if c.source not in self.ctx.sources:
+                errors.append(f"clip {c.id}: source {c.source} is not in this run (allowed: {self.ctx.sources})")
+            elif c.source not in self.sources:
+                errors.append(f"clip {c.id}: source {c.source} has no probe data")
+            elif c.in_s is None:
+                errors.append(f"clip {c.id}: give in_s/out_s (source seconds), not frames")
+            elif c.out_s > self.sources[c.source].duration_s + 1e-6:
+                errors.append(f"clip {c.id}: out_s {c.out_s:g} is past the end of {c.source} "
+                              f"({self.sources[c.source].duration_s:.2f}s)")
+        if errors:
+            return plan, errors
+        for i, a in enumerate(plan.clips):
+            for b in plan.clips[i + 1:]:
+                if a.source == b.source and min(a.out_s, b.out_s) - max(a.in_s, b.in_s) > 0:
+                    errors.append(f"clips {a.id} and {b.id} overlap in {a.source}")
+        if plan.fonts is not None:
+            for name in (plan.fonts.display, plan.fonts.body):
+                try:
+                    find_family(self.fonts, name)
+                except FontError as e:
+                    errors.append(str(e))
+        if plan.music.track not in self.tracks:
+            errors.append(f"music.track {plan.music.track!r} is not a catalog id you were given")
+            return plan, errors
+        try:
+            info = self.beats(plan.music.track)
+        except (BeatsError, MusicError) as e:
+            return plan, [*errors, f"music.track {plan.music.track}: {e}"]
+        plan, snap_errors = snap_plan(plan, info, self.sources, cfg)
+        errors += snap_errors
+        if snap_errors:
+            return plan, errors
+        rc = check_reel(plan, info, self.sources, cfg, opts.length_s, self.ctx.cap_s)
+        tol = cfg.agents.length_tolerance_s
+        if not rc.length_ok:
+            errors.append(f"the reel is {rc.length_s:.2f}s; it must be {opts.length_s - tol:g}-{opts.length_s + tol:g}s")
+        if not rc.fits_cap:
+            errors.append(f"the reel is {rc.length_s:.2f}s, over the shortest platform cap ({self.ctx.cap_s:g}s)")
+        if not rc.hook_ok:
+            errors.append(f"needs a hook cue starting at 0 and ending by {cfg.agents.hook_max_s:g}s")
+        if not rc.cuts_ok:
+            errors.append(f"cuts are off the beat grid by {rc.cut_offsets} frames")
+        for cue in plan.cues:
+            if cue.end_s > rc.length_s + 1e-6:
+                errors.append(f"cue {cue.text!r} ends at {cue.end_s:g}s, after the reel ({rc.length_s:.2f}s)")
+        if plan.music.start_s + rc.length_s > info.duration_s + 0.05:
+            errors.append(f"the track is {info.duration_s:.1f}s; from start_s {plan.music.start_s:g} it can't cover "
+                          f"{rc.length_s:.1f}s")
+        errors += self.must_errors(plan)
+        return plan, errors
+
+    def must_errors(self, plan: ReelPlan) -> list[str]:
+        out = []
+        for m in self.ctx.opts.must:
+            hit = [c for c in plan.clips if c.source == m.source and (
+                m.in_s is None or min(c.out_s, m.out_s) - max(c.in_s, m.in_s) > 0)]
+            if not hit:
+                out.append(f"--must {m.label()}: no clip uses it")
+        return out
+
+    def all(self, out: DirectorOutput) -> list[str]:
+        if len(out.plans) != len(self.reels):
+            return [f"plan exactly {len(self.reels)} reel(s); got {len(out.plans)}"]
+        errors, snapped = [], []
+        for reel, plan in zip(self.reels, out.plans):
+            s, e = self.one(plan, reel)
+            snapped.append(s)
+            errors += [f"reel {reel}: {x}" for x in e]
+        if errors:
+            return errors
+        everything = {**self.existing, **{r: p for r, p in zip(self.reels, snapped)}}
+        need = sum(len(p.clips) for p in everything.values())
+        if self.pool_size >= 2 * need:  # enough material: reels must be mostly their own
+            for r in self.reels:
+                for other, q in everything.items():
+                    if other != r and _overlap(everything[r], q) > self.ctx.cfg.agents.max_overlap * \
+                            _source_seconds(everything[r]):
+                        errors.append(f"reel {r} reuses too much of reel {other}'s footage; pick other clips")
+        hooks = {}
+        for r, p in everything.items():
+            for cue in (c for c in p.cues if c.role == "hook"):
+                key = cue.text.strip().lower()
+                if key in hooks and hooks[key] != r:
+                    errors.append(f"reels {hooks[key]} and {r} share the hook {cue.text!r}")
+                hooks[key] = r
+        if not errors:
+            self.snapped = snapped
+        return errors
+
+    def dry_run(self, plan: ReelPlan) -> dict:
+        reel = plan.reel if plan.reel in self.reels else self.reels[0]
+        snapped, errors = self.one(plan, reel)
+        return {"ok": not errors, "problems": errors,
+                "snapped": {"music_start_s": snapped.music.start_s,
+                            "clips": [{"id": c.id, "in_s": round(c.in_s, 4), "out_s": round(c.out_s, 4)}
+                                      for c in snapped.clips if c.in_s is not None]}}
+
+
+def _must_still(ctx: RunContext, m: MustSpec, out: Path) -> Path | None:
+    if m.in_s is None:
+        return None
+    return proxy_still(ctx.project, m.source, (m.in_s + m.out_s) / 2, 0.0, 0.0, out)
+
+
+def run_director(ctx: RunContext, scout: ScoutFile, reels: list[int], existing: dict[int, ReelPlan],
+                 feedback: str | None = None, previous: dict[int, ReelPlan] | None = None) -> dict[int, ReelPlan]:
+    cands = load_candidates(ctx.project)
+    pairs = ranked(ctx, scout, cands)[:ctx.cfg.agents.director_candidates]
+    tracks = allowed_tracks(ctx)
+    if not tracks:
+        raise MusicError("the music catalog is empty: run `editz music scan` (or `editz music fetch`) first")
+    if not load_font_catalog(fonts_root(ctx.cfg)).families:
+        raise FontError("the font catalog is empty: run `editz fonts sync` (or `editz fonts add`) first")
+    if not pairs:
+        raise DirectorError("no scored candidates for the selected sources (check --use and `editz candidates`)")
+    budget = ImageBudget(0)
+    tctx = ctx.tools(budget)
+    content = [task(
+        f"Plan {len(reels)} reel(s), numbered {reels}. Target length {ctx.opts.length_s:g}s "
+        f"(allowed {ctx.opts.length_s - ctx.cfg.agents.length_tolerance_s:g}-"
+        f"{ctx.opts.length_s + ctx.cfg.agents.length_tolerance_s:g}s, never above {ctx.cap_s:g}s: the shortest cap "
+        f"of {', '.join(ctx.platforms)}). Output frame rate 30. The hook must be over by "
+        f"{ctx.cfg.agents.hook_max_s:g}s."
+        + (f" Use music track {next(iter(tracks))!r}." if ctx.opts.music else "")
+        + (f" The font pair is fixed: {ctx.opts.font[0]} + {ctx.opts.font[1]}." if ctx.opts.font else "")
+        + (" Every reel must include: " + ", ".join(m.label() for m in ctx.opts.must) + "." if ctx.opts.must else "")
+        + (" Earlier reels exist (see existing_reels): keep new reels distinct from them." if existing else ""))]
+    content.append(untrusted("candidates", [
+        {"id": c.id, "source": c.source, "in_s": c.in_s, "out_s": c.out_s, "peak_s": c.peak_s,
+         "scout_score": s.score, "tags": s.tags, "description": s.description, "content_type": c.content_type,
+         "golden_hour": c.golden_hour} for c, s in pairs]))
+    info = ctx.source_info()
+    content.append(untrusted("sources", [{"id": sid, "duration_s": round(info[sid].duration_s, 3), "fps": info[sid].fps}
+                                         for sid in ctx.sources if sid in info]))
+    content.append(untrusted("music_catalog", music_summary(ctx, tracks)))
+    content.append(untrusted("font_catalog", font_summary(ctx)))
+    if existing:
+        content.append(untrusted("existing_reels", {r: {"hook": [c.text for c in p.cues if c.role == "hook"],
+                                                        "clips": [[c.source, c.in_s, c.out_s] for c in p.clips]}
+                                                    for r, p in existing.items()}))
+    if previous:
+        content.append(untrusted("previous_plans", {r: p.model_dump(mode="json") for r, p in previous.items()}))
+    if feedback:
+        content.append(user_feedback(feedback))
+    stills: dict[str, Path] = {}
+    for c, _ in pairs[:ctx.cfg.agents.director_images]:
+        kf = next((k for k in c.keyframes if k.kind == "moment"), c.keyframes[0] if c.keyframes else None)
+        if kf is not None:
+            stills[c.id] = ctx.project.root / kf.path
+            content.append(image(stills[c.id], c.id))
+    for i, m in enumerate(ctx.opts.must):
+        if len(stills) < ctx.agent("director").max_images and (p := _must_still(ctx, m, ctx.run_dir / f"must-{i}.png")):
+            stills[f"must-{i}"] = p
+            content.append(image(p, f"must-{i} ({m.label()})"))
+    checker = PlanChecker(ctx, tracks, reels, existing, len(pairs))
+    tools = [beats_tool(tctx, tracks), text_preview_tool(tctx, stills),
+             check_tool("check_plan", "Dry-run one ReelPlan: snaps its cuts to the beat grid and lists every "
+                        "problem submit_result would reject.", ReelPlan, checker.dry_run)]
+    req = ctx.request("director", "director", "director", None, content, DirectorOutput, SUBMIT_HELP,
+                      tools=tools, check=checker.all, budget=budget)
+    ctx.call(req)
+    return dict(zip(reels, checker.snapped))
+
+
+def project_plans(project: Project, reels: list[int]) -> dict[int, ReelPlan]:
+    return {r: load_plan(plan_path(project, r)) for r in reels if plan_path(project, r).is_file()}
