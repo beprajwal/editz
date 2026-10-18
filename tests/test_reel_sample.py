@@ -1,0 +1,122 @@
+"""Opt-in: a whole reel from a real Insta360 .insv (local only; the file is never committed).
+
+EDITZ_SAMPLE_INSV=~/Movies/editz/samples/downloaded/VID_20250416_143628_00_005.insv uv run pytest \
+    tests/test_reel_sample.py -v
+(X5, two 3840x3840 HEVC streams in one file, 611 frames @ 25 fps.)
+
+- test_real_reel_from_ffmpeg_frames: (at the source rate, 25 fps, and converted to 30) stands in for the stitch with ffmpeg (Plan 2b's two-stream dfisheye
+  projection), written as a Plan 2a frames entry with three ranges, then reframe -> compose -> export x3.
+- test_real_reel_from_mediasdk_frames: the real path, Plan 2a's stitch-frames in the container (also needs
+  EDITZ_CONTAINER_TESTS=1 and `editz build-image`); slow: the SDK decodes every frame up to the last one asked.
+"""
+import os
+import subprocess
+from pathlib import Path
+
+import pytest
+from fontfix import make_font
+from media import click_track, needs_ffmpeg
+from reelfix import KEY_A, camera_dict, write_reel
+
+from editz.compose import run_compose
+from editz.config import Config, PathsConfig
+from editz.export import run_export
+from editz.fonts import add_font
+from editz.fsutil import write_json
+from editz.probe import SourceProbe, load_probe, run_probe
+from editz.project import create_project
+from editz.reframe import run_reframe
+from editz.stitch import StitchJob, StitchParams, run_stitch_jobs
+from editz.textpreview import TextError, libass_ffmpeg
+
+INSV = os.environ.get("EDITZ_SAMPLE_INSV")
+RANGES = [(25, 75), (150, 200), (275, 325)]  # three 2 s clips at 25 fps
+pytestmark = [pytest.mark.needs_video, pytest.mark.skipif(not INSV, reason="set EDITZ_SAMPLE_INSV"), needs_ffmpeg]
+
+
+def _project(tmp_path: Path):
+    src = Path(INSV).expanduser()
+    card = tmp_path / "card"
+    card.mkdir()
+    (card / src.name).symlink_to(src)
+    project, _ = create_project(tmp_path / "projects", "real", [card])
+    return project, project.manifest.sources[0].id
+
+
+def _cfg(tmp_path: Path) -> Config:
+    return Config(paths=PathsConfig(music_dir=tmp_path / "music", fonts_dir=tmp_path / "fonts",
+                                    luts_dir=tmp_path / "luts"))
+
+
+def _reel(tmp_path: Path, project, sid: str, key: str, fps: int | str = "source") -> dict:
+    """Plan three clips on the beat, pan the camera, reframe, compose and export for all three platforms."""
+    clips = [{"id": f"c{i}", "source": sid, "stitched": key, "frames": list(r)} for i, r in enumerate(RANGES)]
+    plan = {"reel": 1, "fps": fps, "clips": clips, "music": {"track": str(click_track(tmp_path / "click.mp3", seconds=16)),
+                                                "fade_out_s": 0.5}}
+    try:
+        libass_ffmpeg(None)
+        has_text = True
+    except TextError:
+        has_text = False
+    if has_text:  # synthetic block fonts: the point is placement and libass, not typography
+        fonts = tmp_path / "fonts"
+        add_font(fonts, make_font(tmp_path / "D.ttf", family="Test Display"), ["bold"], ["display"])
+        add_font(fonts, make_font(tmp_path / "B.ttf", family="Test Body", advance=500), ["calm"], ["body"])
+        plan["fonts"] = {"display": "Test Display", "body": "Test Body"}
+        plan["cues"] = [{"role": "hook", "text": "RIDE ON", "start_s": 0.0, "end_s": 2.0},
+                        {"role": "caption", "text": "spring roads", "start_s": 2.0, "end_s": 6.0}]
+    pan = {f"c{i}": [{"t": a / 25, "yaw": -30.0 + 40 * i, "pitch": -5.0, "fov": 75.0, "ease": "ease"},
+                     {"t": (b - 1) / 25, "yaw": 0.0 + 40 * i, "pitch": 0.0, "fov": 65.0}]
+           for i, (a, b) in enumerate(RANGES)}
+    write_reel(project, plan, camera_dict(pan, sid=sid, smoothing_s=0.25))
+    cfg = _cfg(tmp_path)
+    clips_out = run_reframe(project, 1, cfg)
+    assert [c.frames for c in clips_out] == [50, 50, 50]
+    report = run_compose(project, 1, cfg, no_text=not has_text)
+    rate = 25 if fps == "source" else fps  # the X5 records 25 fps; "source" keeps it, an integer converts
+    assert (report["fps"], report["frames"], report["duration_s"], report["beats"]["ok"]) == (rate, 6 * rate, 6.0, True)
+    assert all(c["inside_safe_zone"] for c in report["captions"])
+    result = run_export(project, 1, cfg)
+    for name, entry in result["platforms"].items():
+        assert entry["checks"]["file"]["fps"]["got"] == f"{rate}/1"
+        for which in ("file", "silent"):
+            assert all(c["ok"] for c in entry["checks"][which].values()), (name, which, entry["checks"][which])
+    return result
+
+
+@pytest.mark.parametrize("fps", ["source", 30])
+def test_real_reel_from_ffmpeg_frames(tmp_path: Path, fps):
+    project, sid = _project(tmp_path)
+    probe = load_probe(project)
+    probe.sources[sid] = SourceProbe(id=sid, kind="video", ok=True, width=7680, height=3840, fps=25.0,
+                                     duration_ms=24440, frame_count=611, inputs=sorted(project.source(sid).files))
+    write_json(project.probe_path, probe.model_dump(mode="json"))
+    entry = project.root / "stitched" / KEY_A
+    (entry / "frames").mkdir(parents=True)
+    for a, b in RANGES:  # Plan 2b's projection of the two lens streams, frames named by source index like the SDK
+        subprocess.run(["ffmpeg", "-v", "error", "-i", str(Path(INSV).expanduser()), "-filter_complex",
+                        f"[0:v:0][0:v:1]hstack,v360=input=dfisheye:output=e:ih_fov=193:iv_fov=193:w=1920:h=960,"
+                        f"trim=start_frame={a}:end_frame={b}", "-q:v", "3", "-start_number", str(a),
+                        str(entry / "frames" / "%d.jpg")], check=True)
+    indices = [i for a, b in RANGES for i in range(a, b)]
+    params = StitchParams(output_width=1920, output_height=960)
+    write_json(entry / "job.json", {"job": {"source": sid, "frame_ranges": [list(r) for r in RANGES],
+                                            "params": params.model_dump(mode="json")}, "key": KEY_A})
+    write_json(entry / "result.json", {"ok": True, "kind": "frames", "key": KEY_A, "source": sid,
+                                       "frame_range": [RANGES[0][0], RANGES[-1][1]],
+                                       "frame_ranges": [list(r) for r in RANGES], "frames": len(indices),
+                                       "files": [f"{i}.jpg" for i in indices],
+                                       "frame_map": [{"file": f"{i}.jpg", "frame": i} for i in indices]})
+    _reel(tmp_path, project, sid, KEY_A, fps)
+
+
+@pytest.mark.container
+@pytest.mark.skipif(os.environ.get("EDITZ_CONTAINER_TESTS") != "1", reason="set EDITZ_CONTAINER_TESTS=1")
+def test_real_reel_from_mediasdk_frames(tmp_path: Path):
+    project, sid = _project(tmp_path)
+    cfg = _cfg(tmp_path)
+    run_probe(project, cfg.sdk)
+    job = StitchJob(source=sid, frame_ranges=RANGES, params=StitchParams(output_width=1920, output_height=960))
+    (result,) = run_stitch_jobs(project, cfg.sdk, [job])
+    assert result["frames"] == 150 and [m["frame"] for m in result["frame_map"]][:2] == [25, 26]
+    _reel(tmp_path, project, sid, result["key"])
