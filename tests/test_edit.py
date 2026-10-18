@@ -13,6 +13,7 @@ SID = "VID_20261012_101500_007"
 
 def plan_json(**over) -> dict:
     data = {
+        "version": 1,
         "reel": 1,
         "clips": [{"id": "c1", "source": SID, "stitched": KEY, "in_s": 1.0, "out_s": 3.0,
                    "speed": [{"from_s": 2.0, "to_s": 3.0, "speed": 0.5}]}],
@@ -31,7 +32,7 @@ def camera_json(**over) -> dict:
     path = {"space": "stitched", "source": SID, "keyframes": [{"t": 1.0, "yaw": 0.0, "pitch": -5.0, "fov": 75.0},
                                                                {"t": 3.0, "yaw": 40.0, "pitch": 0.0, "fov": 70.0}]}
     path.update(over)
-    return {"reel": 1, "clips": {"c1": path}}
+    return {"version": 1, "reel": 1, "clips": {"c1": path}}
 
 
 def test_plan_roundtrip(tmp_path: Path):
@@ -130,3 +131,99 @@ def test_load_errors_are_one_line(tmp_path: Path):
 def test_clip_frames_accessor():
     clip = ClipPlan.model_validate_json(json.dumps({"id": "a", "source": SID, "in_s": 0.5, "out_s": 1.5}))
     assert (clip.in_s, clip.out_s, clip.frames) == (0.5, 1.5, None)
+
+
+# ---- hardening: what an agent-written file may not do ----------------------------------------------------
+
+
+def _bad_plan(**over):
+    return ReelPlan.model_validate_json(json.dumps(plan_json(**over)))
+
+
+@pytest.mark.parametrize(("raw", "match"), [
+    ('{"version": 1, "clips": {"c1": {"space": "stitched", "source": "S", "keyframes": '
+     '[{"t": NaN, "yaw": 0, "pitch": 0}]}}}', "finite|NaN|nan"),
+    ('{"version": 1, "clips": {"c1": {"space": "stitched", "source": "S", "keyframes": '
+     '[{"t": Infinity, "yaw": 0, "pitch": 0}]}}}', "finite|inf"),
+])
+def test_nan_and_infinity_are_refused(raw, match):
+    with pytest.raises(ValueError, match=match):
+        CameraFile.model_validate_json(raw)
+
+
+def test_bounds_and_caps():
+    with pytest.raises(ValueError, match="less than or equal to 86400"):
+        _bad_plan(music={"track": "x.mp3", "start_s": 1e9})
+    clip = {"id": "c1", "source": SID, "in_s": 0.0, "out_s": 1.0}
+    with pytest.raises(ValueError, match="at most 200"):
+        _bad_plan(clips=[{**clip, "id": f"c{i}"} for i in range(201)])
+    with pytest.raises(ValueError, match="at most 50"):
+        _bad_plan(music={"track": "x.mp3", "duck": [{"start_s": i, "end_s": i + 0.5} for i in range(51)]})
+    with pytest.raises(ValueError, match="at most 20"):
+        _bad_plan(styles={f"s{i}": {"font": "body"} for i in range(21)})
+    with pytest.raises(ValueError, match="must not repeat"):
+        _bad_plan(platforms=["reels", "reels"])
+    with pytest.raises(ValueError, match="at most 8"):
+        _bad_plan(platforms=[f"p{i}" for i in range(9)])
+    with pytest.raises(ValueError, match="at most 16|more than 16"):
+        CameraFile.model_validate_json(json.dumps(camera_json(stabilization={f"k{i}": 1 for i in range(17)})))
+    with pytest.raises(ValueError, match="at most 64"):
+        CameraFile.model_validate_json(json.dumps(camera_json(stabilization={"note": "x" * 65})))
+    with pytest.raises(ValueError, match="at most 50"):
+        CameraFile.model_validate_json(json.dumps(camera_json(subjects=list(range(51)))))
+
+
+@pytest.mark.parametrize(("role", "n", "ok"), [("hook", 120, True), ("hook", 121, False), ("caption", 240, True),
+                                              ("caption", 241, False), ("cta", 80, True), ("cta", 81, False)])
+def test_text_length_caps_per_role(role, n, ok):
+    cue = {"role": role, "text": "a" * n, "start_s": 0.0, "end_s": 1.0}
+    if ok:
+        assert _bad_plan(cues=[cue]).cues[0].text == "a" * n
+    else:
+        with pytest.raises(ValueError, match=f"a {role} cue is at most"):
+            _bad_plan(cues=[cue])
+
+
+@pytest.mark.parametrize(("text", "match"), [
+    ("a\nb", "control character"), ("a\x00b", "control character"), ("a\x1bb", "control character"),
+    ("a\u202eb", "bidirectional"), ("\u2066x", "bidirectional"),
+    ("\u200b\u200d\ufeff", "only spaces or zero-width"), ("  \u200b ", "empty|zero-width"),
+])
+def test_cue_text_hygiene(text, match):
+    with pytest.raises(ValueError, match=match):
+        _bad_plan(cues=[{"role": "caption", "text": text, "start_s": 0.0, "end_s": 1.0}])
+    assert _bad_plan(cues=[{"role": "caption", "text": "Caf\u00e9 \u2014 \u4e2d\u6587", "start_s": 0.0,
+                            "end_s": 1.0}])
+
+
+@pytest.mark.parametrize("track", ["/etc/passwd", "~/x.mp3", "../x.mp3", "a/../../x.mp3", "a\\b.mp3"])
+def test_music_track_must_stay_in_the_music_folder(track):
+    with pytest.raises(ValueError, match="inside the music folder"):
+        _bad_plan(music={"track": track})
+    assert _bad_plan(music={"track": "sub/dir/x.mp3"}).music.track == "sub/dir/x.mp3"
+
+
+def test_version_is_required_with_a_hint(tmp_path: Path):
+    for name, data, loader in (("plan.json", {k: v for k, v in plan_json().items() if k != "version"}, load_plan),
+                               ("camera.json", {k: v for k, v in camera_json().items() if k != "version"},
+                                load_camera)):
+        (tmp_path / name).write_text(json.dumps(data))
+        with pytest.raises(EditError, match=r'version: Field required \(add "version": 1\)'):
+            loader(tmp_path / name)
+
+
+def test_camera_track_must_be_under_the_clips_source():
+    ok = camera_json(track=f"tracks/{SID}/s.json")
+    assert CameraFile.model_validate_json(json.dumps(ok)).clips["c1"].track == f"tracks/{SID}/s.json"
+    with pytest.raises(ValueError, match=f"under tracks/{SID}/"):
+        CameraFile.model_validate_json(json.dumps(camera_json(track="tracks/OTHER/s.json")))
+
+
+def test_speed_segments_on_frames_clips_are_checked():
+    def clip(f, seg):
+        return ClipPlan.model_validate_json(json.dumps({"id": "a", "source": SID, "frames": f, "speed": [seg]}))
+    assert clip([100, 200], {"from_s": 4.0, "to_s": 6.0, "speed": 0.5}).speed  # 25 fps fits
+    with pytest.raises(ValueError, match="not inside the clip's frames"):
+        clip([100, 200], {"from_s": 0.25, "to_s": 0.5, "speed": 0.5})  # would need > 240 fps
+    with pytest.raises(ValueError, match="not inside the clip's frames"):
+        clip([10, 20], {"from_s": 100.0, "to_s": 200.0, "speed": 0.5})  # would need < 1 fps

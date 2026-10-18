@@ -32,7 +32,7 @@ from editz.grade import AppliedLook, look_filter
 from editz.library import LibraryError, cube_path, load_entry
 from editz.looks import look_seed
 from editz.mediainfo import MediaError, count_frames
-from editz.music import MusicError, cache_dir, resolve_track
+from editz.music import MusicError, cache_dir, resolve_plan_track
 from editz.platforms import PlatformError, safe_rect, safe_zone_for, select_platforms
 from editz.project import Project
 from editz.raster import BytesRunner, RasterError, chain, ffmpeg_argv, filter_path, render_to, run_bytes
@@ -165,7 +165,7 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
     frames = sum(t.out_frames for t in timings)
     duration = frames / fps
     try:
-        track = resolve_track(music_root(cfg), plan.music.track)
+        track = resolve_plan_track(music_root(cfg), plan.music.track)
         info = beats_for(track, cache_dir(music_root(cfg)))
         names = select_platforms(cfg, platforms=",".join(plan.platforms) or None, platform=plan.platform)
     except (MusicError, BeatsError, PlatformError) as e:

@@ -31,7 +31,8 @@ def test_pieces_fill_gaps_and_pick_blends():
 
 
 def test_segments_outside_a_frames_clip_are_an_error():
-    c = clip(frames=[25, 50], speed=[{"from_s": 0.0, "to_s": 1.5, "speed": 0.5}])
+    # 0.5-1.0 s fits frames 25-50 only at 50 fps, so the schema accepts it and the timeline (25 fps) refuses it
+    c = clip(frames=[25, 50], speed=[{"from_s": 0.5, "to_s": 1.0, "speed": 0.5}])
     with pytest.raises(TimelineError, match="outside the clip"):
         reel_timeline([(c, 25.0, 25, 50)], 30, "none", "blend")
 

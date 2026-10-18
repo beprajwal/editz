@@ -150,3 +150,19 @@ def test_license_name():
     from editz.music import license_name
     assert license_name("http://creativecommons.org/licenses/by-nc-sa/3.0/") == "CC BY-NC-SA 3.0"
     assert license_name(None) == "-"
+
+
+def test_plan_tracks_stay_inside_the_music_folder(tmp_path):
+    from editz.music import MusicError, resolve_plan_track
+    music = tmp_path / "music"
+    (music / "sub").mkdir(parents=True)
+    (music / "sub" / "a.mp3").write_bytes(b"x")
+    outside = tmp_path / "secret.mp3"
+    outside.write_bytes(b"x")
+    (music / "link.mp3").symlink_to(outside)
+    assert resolve_plan_track(music, "sub/a.mp3") == music / "sub" / "a.mp3"
+    for bad in (str(outside), "~/x.mp3", "../secret.mp3", "link.mp3"):
+        with pytest.raises(MusicError, match="inside|outside"):
+            resolve_plan_track(music, bad)
+    with pytest.raises(MusicError, match="no such file"):
+        resolve_plan_track(music, "nope.mp3")

@@ -43,7 +43,8 @@ def test_stage_errors_are_one_line(tmp_path: Path):
 
 
 @needs_ffmpeg
-def test_reframe_compose_export_through_the_cli(tmp_path: Path):
+def test_reframe_compose_export_through_the_cli(tmp_path: Path, monkeypatch):
+    monkeypatch.chdir(tmp_path)  # ./config.toml (the repo's) would win over the test's
     root = cli_new(tmp_path)
     config_mod.REPO_ROOT.joinpath("config.toml").write_text(
         f'[paths]\nmusic_dir = "{tmp_path / "music"}"\nfonts_dir = "{tmp_path / "fonts"}"\n'
@@ -53,7 +54,9 @@ def test_reframe_compose_export_through_the_cli(tmp_path: Path):
     frames_entry(project, KEY_A, equirect_clip(tmp_path / "eq.mp4"), [(0, 120)])
     plan = plan_dict([{"id": "a", "source": SID, "frames": [0, 20]}, {"id": "b", "source": SID, "frames": [40, 60]}],
                      fps=30)  # 10 fps footage -> 30 fps (the conversion option)
-    plan["music"]["track"] = str(click_track(tmp_path / "click.mp3", seconds=16))
+    (tmp_path / "music").mkdir(exist_ok=True)
+    click_track(tmp_path / "music" / "click.mp3", seconds=16)
+    plan["music"]["track"] = "click.mp3"
     write_reel(project, plan, camera_dict({"a": KF, "b": KF}))
     r = runner.invoke(app, ["reframe", "trip"])
     assert r.exit_code == 0, r.output
