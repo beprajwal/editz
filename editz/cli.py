@@ -530,6 +530,8 @@ def track(
     except (TrackError, ProxyError, ProjectError, FFmpegError, VisionMissing) as e:
         raise _fail(str(e)) from e
     typer.echo(str(path))
+    for note in result.notes:
+        typer.echo(f"  ! {note}", err=True)
     main = next((t for t in result.tracks if t.id == result.primary), None)
     if main is None:
         typer.echo(f"no subject followed for 3+ samples in {result.from_s:g}-{result.to_s:g} s ({result.space})")

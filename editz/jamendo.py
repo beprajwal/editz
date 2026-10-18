@@ -191,7 +191,10 @@ def _one(r, root, mood, bpm, catalog, known, seen, added, skipped, fetch_file, a
         dest.unlink()
         skipped.append(f"{name}: {info.bpm:g} BPM is outside {bpm[0]:g}-{bpm[1]:g}")
         return
-    tags = r.get("musicinfo", {}).get("tags", {})
+    mi = r.get("musicinfo")
+    mi = mi if isinstance(mi, dict) else {}  # Jamendo sends null or [] when it has no music info
+    tags = mi.get("tags")
+    tags = tags if isinstance(tags, dict) else {}
     track = new_track(
         catalog, root, dest, info, id=unique_id(catalog, slug(name)), title=name,
         artist=r.get("artist_name"), source="jamendo",

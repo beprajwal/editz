@@ -110,3 +110,19 @@ def test_collect_sweeps_stray_manifest_temp_files(tmp_path: Path):
     fresh.write_text("{}")
     generations.collect(base)
     assert not stale.exists() and fresh.exists()
+
+
+def test_previous_pointer_is_what_collect_keeps(tmp_path: Path):
+    """gen-1 live with a reader on it, gen-2 still building, gen-3 commits: gen-1 (the recorded previous) survives."""
+    import json
+    base = tmp_path / "out"
+    g1 = generations.new(base)
+    generations.commit(base, g1)
+    g2 = generations.new(base)  # in progress
+    g3 = generations.new(base)
+    generations.commit(base, g3)
+    assert json.loads((base / "current.json").read_text()) == {"generation": "gen-3", "previous": "gen-1"}
+    assert g1.is_dir() and g2.is_dir() and g3.is_dir()
+    generations.commit(base, g2)  # B finishes: previous becomes gen-3; gen-1 is no longer referenced
+    assert json.loads((base / "current.json").read_text())["previous"] == "gen-3"
+    assert not g1.exists() and g3.is_dir()

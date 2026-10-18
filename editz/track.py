@@ -114,6 +114,7 @@ class TrackFile(BaseModel):
     fps: float
     model: str
     views: list[dict]
+    notes: list[str] = []  # e.g. a trimmed last sample
     seam_yaw: float = 180.0  # the canvas seam: yaw where the tracker's x wraps (no subject lives there)
     tracks: list[SubjectTrack]
     primary: int | None  # id of the most prominent subject (longest x most confident x biggest)
@@ -193,7 +194,7 @@ def frames_cmd(
     the per-run folder of numbered symlinks to delete afterwards, if any)."""
     out = ["-filter_complex", _graph(len(views), fps, views), "-map", "[out]", "-f", "rawvideo", "-"]
     if not inp.frames:
-        n = max(0, math.ceil((to_s - from_s) * fps - 1e-9))
+        n = max(0, math.floor((to_s - from_s) * fps + 0.5 + 1e-9))  # what fps (round=near) emits; one short at worst
         times = [round(from_s + k / fps, 3) for k in range(n)]
         return ffmpeg("-ss", f"{from_s - inp.t0:.3f}", "-t", f"{to_s - from_s:.3f}", *inp.args, *out), times, None
     picked = sample_frames(inp.frames, from_s, to_s, fps)
@@ -207,7 +208,8 @@ def frames_cmd(
 
 
 def iter_view_frames(
-    inp: TrackInput, from_s: float, to_s: float, fps: float, views: list[View], reader: Reader = iter_raw_frames
+    inp: TrackInput, from_s: float, to_s: float, fps: float, views: list[View], reader: Reader = iter_raw_frames,
+    notes: list[str] | None = None,
 ) -> Iterator[tuple[float, list[np.ndarray]]]:
     s = views[0].width
     cmd, times, links = frames_cmd(inp, from_s, to_s, fps, views)
@@ -221,7 +223,11 @@ def iter_view_frames(
             strip = np.frombuffer(chunk, dtype=np.uint8).reshape(s, len(views) * s, 3)
             yield times[count], [strip[:, i * s:(i + 1) * s] for i in range(len(views))]
             count += 1
-        if count != len(times):
+        if count == len(times) - 1 and not inp.frames:
+            # ffmpeg's fps filter may drop the last partial sample at a range end: trim, don't fail
+            if notes is not None:
+                notes.append(f"{inp.source}: the last sample (t={times[-1]:g} s) was not decoded and is omitted")
+        elif count != len(times):
             raise TrackError(f"ffmpeg produced {count} frames but {len(times)} were expected for {inp.source} "
                              f"({from_s:g}-{to_s:g} s); the input may be truncated")
     finally:
@@ -361,12 +367,13 @@ def run_track(
         detector = detector or YoloDetector(models_root(cfg) / tc.model, tc.conf, tc.view_size)
         tracker = tracker or ByteTracker(tc.fps)
     views = views_for(tc)
-    tracks, seam = track_subjects(iter_view_frames(inp, a, b, tc.fps, views, reader), views, detector, tracker, tc.classes)
+    notes: list[str] = []
+    tracks, seam = track_subjects(iter_view_frames(inp, a, b, tc.fps, views, reader, notes), views, detector, tracker, tc.classes)
     result = TrackFile(
         space=inp.space, input=inp.ref, input_fingerprint=inp.fingerprint, stabilization=inp.stabilization,
         source=inp.source, from_s=a, to_s=b, fps=tc.fps, model=tc.model,
         views=[{"yaw": v.yaw, "pitch": v.pitch, "fov": v.fov, "size": v.width} for v in views],
-        seam_yaw=seam, tracks=tracks, primary=primary_track(tracks),
+        seam_yaw=seam, notes=notes, tracks=tracks, primary=primary_track(tracks),
     )
     path = track_path(project, inp, a, b)
     write_json(path, result.model_dump(mode="json"))
