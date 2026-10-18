@@ -1,9 +1,9 @@
-import subprocess  # noqa: F401
 from pathlib import Path
 
 from typer.testing import CliRunner
 
 import editz.cli as cli
+import editz.config as config_mod
 from editz import __version__
 from editz.cli import app
 
@@ -82,7 +82,7 @@ def _fake_repo(monkeypatch, tmp_path: Path, with_file: bool) -> Path:
     (repo / "container").mkdir(parents=True)
     if with_file:
         (repo / "container" / "Containerfile").write_text("FROM scratch\n")
-    monkeypatch.setattr(cli, "REPO_ROOT", repo)
+    monkeypatch.setattr(config_mod, "REPO_ROOT", repo)
     return repo
 
 
@@ -105,3 +105,43 @@ def test_build_image_requires_checkout(monkeypatch, tmp_path: Path):
     assert "editz must run from a git checkout" in result.output
     assert str(repo / "container" / "Containerfile") in result.output
     assert calls == []
+
+
+def test_missing_env_config_exits_2(monkeypatch, tmp_path: Path):
+    monkeypatch.setenv("EDITZ_CONFIG", str(tmp_path / "nope.toml"))
+    calls = _capture_calls(monkeypatch)
+    result = runner.invoke(app, ["sdk", "--", "true"])
+    assert result.exit_code == 2
+    assert "nope.toml" in result.output
+    assert calls == []
+
+
+def test_invalid_config_exits_2_naming_field(monkeypatch, tmp_path: Path):
+    p = tmp_path / "config.toml"
+    p.write_text("[sdk]\ncpus = 0\n")
+    monkeypatch.setenv("EDITZ_CONFIG", str(p))
+    _capture_calls(monkeypatch)
+    result = runner.invoke(app, ["sdk", "--", "true"])
+    assert result.exit_code == 2
+    assert "cpus" in result.output and str(p) in result.output
+
+
+def test_malformed_toml_exits_2(monkeypatch, tmp_path: Path):
+    p = tmp_path / "config.toml"
+    p.write_text("[sdk\n")
+    monkeypatch.setenv("EDITZ_CONFIG", str(p))
+    result = runner.invoke(app, ["build-image"])
+    assert result.exit_code == 2
+    assert str(p) in result.output
+
+
+def test_doctor_prints_config_line(monkeypatch, tmp_path: Path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(cli, "run_checks", lambda cfg: [])
+    result = runner.invoke(app, ["doctor"])
+    assert result.stdout.splitlines()[0] == "config: defaults (no config.toml found)"
+    p = tmp_path / "config.toml"
+    p.write_text("[sdk]\ncpus = 2\n")
+    monkeypatch.setenv("EDITZ_CONFIG", str(p))
+    result = runner.invoke(app, ["doctor"])
+    assert result.stdout.splitlines()[0] == f"config: {p}"

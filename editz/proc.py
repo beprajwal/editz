@@ -1,21 +1,42 @@
 import signal
 import subprocess
+import sys
+
+
+def _wait(proc: subprocess.Popen, timeout: float) -> bool:
+    """True if the child exited within timeout. A Ctrl-C counts as 'stop waiting'."""
+    try:
+        proc.wait(timeout=timeout)
+        return True
+    except (subprocess.TimeoutExpired, KeyboardInterrupt):
+        return False
 
 
 def run_passthrough(cmd: list[str]) -> int:
-    """Run cmd with inherited stdio; on Ctrl-C forward SIGINT to the child and return 130."""
-    proc = subprocess.Popen(cmd)
+    """Run cmd with inherited stdio.
+
+    The child runs in its own session so the tty's SIGINT reaches only us; on Ctrl-C we
+    forward SIGINT, then escalate SIGTERM, then SIGKILL (a further Ctrl-C skips to the next
+    step). Returns 130 after an interrupt, 127 if the binary is missing.
+    """
+    try:
+        proc = subprocess.Popen(cmd, start_new_session=True)
+    except FileNotFoundError:
+        print(f"`{cmd[0]}` not found on PATH — run `editz doctor`", file=sys.stderr)
+        return 127
     try:
         return proc.wait()
     except KeyboardInterrupt:
-        proc.send_signal(signal.SIGINT)
-        try:
-            proc.wait(timeout=10)
-        except subprocess.TimeoutExpired:
-            proc.terminate()
-            try:
-                proc.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                proc.kill()
-                proc.wait()
-        return 130
+        pass
+    proc.send_signal(signal.SIGINT)
+    if not _wait(proc, 10):
+        proc.terminate()
+        if not _wait(proc, 5):
+            proc.kill()
+            while True:  # reap, even through further Ctrl-Cs
+                try:
+                    proc.wait()
+                    break
+                except KeyboardInterrupt:
+                    continue
+    return 130

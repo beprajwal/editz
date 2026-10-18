@@ -1,9 +1,13 @@
+import tomllib
+from pathlib import Path
 from typing import Annotated, Literal
 
 import typer
+from pydantic import ValidationError
 
 from editz import __version__
-from editz.config import REPO_ROOT, SdkConfig, load_config
+from editz import config as config_mod
+from editz.config import SdkConfig, find_config_path, load_config
 from editz.doctor import run_checks
 from editz.proc import run_passthrough
 from editz.runtime import build_build_cmd, build_run_cmd, parse_mount
@@ -27,19 +31,39 @@ def main(
     """editz: turn 360° footage into Instagram Reels."""
 
 
+def _load_config() -> tuple[SdkConfig, Path | None]:
+    """Resolve and load config; on any problem print one line to stderr and exit 2."""
+    path: Path | None = None
+    try:
+        path = find_config_path()
+        return load_config(path).sdk, path
+    except FileNotFoundError as e:
+        msg = str(e)
+    except ValidationError as e:
+        err = e.errors()[0]
+        loc = ".".join(str(x) for x in err["loc"])
+        msg = f"invalid config {path}: {loc}: {err['msg']}"
+    except tomllib.TOMLDecodeError as e:
+        msg = f"cannot parse {path}: {e}"
+    typer.echo(f"editz: {msg}", err=True)
+    raise typer.Exit(2)
+
+
 def _sdk_config(gl: str | None) -> SdkConfig:
-    cfg = load_config().sdk
+    cfg, _ = _load_config()
     return cfg if gl is None else cfg.model_copy(update={"gl": gl})
 
 
 @app.command("build-image")
 def build_image() -> None:
     """Build the amd64 SDK image from container/Containerfile."""
-    containerfile = REPO_ROOT / "container" / "Containerfile"
+    cfg, _ = _load_config()
+    container_dir = config_mod.REPO_ROOT / "container"
+    containerfile = container_dir / "Containerfile"
     if not containerfile.exists():
         typer.echo(f"editz must run from a git checkout: {containerfile} not found", err=True)
         raise typer.Exit(1)
-    cmd = build_build_cmd(load_config().sdk, REPO_ROOT / "container")
+    cmd = build_build_cmd(cfg, container_dir)
     typer.echo(" ".join(cmd))
     raise typer.Exit(run_passthrough(cmd))
 
@@ -61,7 +85,9 @@ def sdk(
 @app.command()
 def doctor() -> None:
     """Check the runtime, Rosetta, SDK image, ffmpeg and software GL."""
-    checks = run_checks(load_config().sdk)
+    cfg, path = _load_config()
+    typer.echo(f"config: {path}" if path else "config: defaults (no config.toml found)")
+    checks = run_checks(cfg)
     for c in checks:
         mark = "ok  " if c.ok else "FAIL"
         typer.echo(f"[{mark}] {c.name}" + (f"  {c.detail}" if c.detail else ""))
