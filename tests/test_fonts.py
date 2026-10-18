@@ -93,3 +93,12 @@ def test_find_and_pick(tmp_path: Path):
     assert find_family(cat, "TEST-SANS") is sans
     with pytest.raises(FontError, match="no font family 'Comic'.*known: Test Sans"):
         find_family(cat, "Comic")
+
+
+def test_unsafe_font_names_are_refused(tmp_path: Path):
+    evil = make_font(tmp_path / "evil.ttf", family="Evil,Font\nDialogue: 0,0:00:00.00,9:00:00.00,x,,0,0,0,,PWNED")
+    with pytest.raises(FontError, match="unsafe family name"):
+        font_info(evil.read_bytes())
+    with pytest.raises(FontError, match="unsafe"):
+        add_font(tmp_path / "fonts", evil, [], [])
+    assert not (tmp_path / "fonts" / "user").exists()

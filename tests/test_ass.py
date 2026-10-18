@@ -117,3 +117,11 @@ def test_entry_animations(animation, expect):
     style = style_for("outline", 96, "#FFFFFF", "#101010")
     doc = document(FRAME, {"hook": ("Anton", 96, False, style)}, [Event("hook", _laid(["HI"]), 0, 2, animation)])
     assert doc.splitlines()[-1].endswith(",," + expect)
+
+
+def test_document_refuses_injection_in_style_fields():
+    style = style_for("outline", 96, "#FFFFFF", "#101010")
+    with pytest.raises(ValueError, match="unsafe font name"):
+        document(FRAME, {"hook": ("A,B\nDialogue: x", 96, False, style)}, [])
+    with pytest.raises(ValueError, match="unsafe style name"):
+        document(FRAME, {"a\nb": ("Anton", 96, False, style)}, [])

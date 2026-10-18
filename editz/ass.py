@@ -10,6 +10,7 @@ S pixels tall, so one em is S * unitsPerEm / (winAscent + winDescent) pixels and
 Text width is measured from the font's advance widths (no kerning: slightly wide, which is the safe side).
 editz breaks lines itself (WrapStyle 2 = no libass wrapping) so the layout here is the layout rendered.
 """
+import re
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -205,6 +206,10 @@ def _entry_tags(ev: Event) -> tuple[str, list[str]]:
 def document(frame: tuple[int, int], styles: dict[str, tuple[str, float, bool, TextStyle]], events: list[Event]) -> str:
     """A complete .ass file. styles: name -> (Fontname, size, bold, TextStyle)."""
     w, h = frame
+    for name, (fontname, *_rest) in styles.items():
+        for label, value in (("style name", name), ("font name", fontname)):
+            if re.search(r"[,\x00-\x1f\x7f]", value):
+                raise ValueError(f"unsafe {label} {value!r}: no commas or control characters allowed in ASS styles")
     out = ["[Script Info]", "; written by editz", "ScriptType: v4.00+", f"PlayResX: {w}", f"PlayResY: {h}",
            "WrapStyle: 2", "ScaledBorderAndShadow: yes", "YCbCr Matrix: None", "", "[V4+ Styles]",
            "Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, "

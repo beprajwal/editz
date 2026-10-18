@@ -151,6 +151,10 @@ def font_info(data: bytes) -> dict:
     if not family:
         raise FontError("font has no family name (name ID 1)")
     sub = names.getDebugName(2) or "Regular"
+    for label, value in (("family", family), ("subfamily", sub), ("typographic family", names.getDebugName(16) or "")):
+        if re.search(r"[,\x00-\x1f\x7f]", value):
+            raise FontError(f"unsafe {label} name {value!r}: font names must not contain commas or control "
+                            "characters (they would corrupt the ASS file)")
     os2 = font["OS/2"]
     return {
         "family": names.getDebugName(16) or family,
