@@ -1,0 +1,45 @@
+editz/agents/colorist.py
+  s_e84bd860941f2b::t_22966e3fd6b6f1 41-49,51
+editz/agents/orchestrator.py
+  s_e84bd860941f2b::t_21b35f05cefc01 31,424-442,489-491
+editz/agents/runner.py
+  s_e84bd860941f2b::t_ec7250e33d6877 114-115,247-248
+editz/agents/scout.py
+  s_e84bd860941f2b::t_d4dbed399b06e9 32-33,35-37,84-90,93
+editz/agents/sdk.py
+  s_e84bd860941f2b::t_38d0bb360e189f 19,110-114,150,152,154-161,170
+editz/agents/usage.py
+  s_e84bd860941f2b::t_a9ea541d05ce2f 15-17,41-42,72-75
+editz/cli_agents.py
+  s_e84bd860941f2b::t_54382b884d5175 78-80
+editz/compose.py
+  s_e84bd860941f2b::t_4e1d4057eb9e49 57-61,200,212,258,266,288
+tests/test_agents_colorist.py
+  s_e84bd860941f2b::t_72cdc0cdc574fe 37-49
+tests/test_agents_e2e.py
+  s_e84bd860941f2b::t_1d3b8cbe530a29 107-164
+tests/test_agents_runner.py
+  s_e84bd860941f2b::t_f751de5b911c41 72-73,85-97
+tests/test_agents_scout.py
+  s_e84bd860941f2b::t_a459be828a74a8 68-95
+tests/test_agents_sdk.py
+  s_e84bd860941f2b::t_ded37b6fe6c60c 99-128
+tests/test_cli_agents.py
+  s_e84bd860941f2b::t_7a6b96286bbe87 64
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "fc26279d0b010d57e7b771030ec7ebbbed84d0b8",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
