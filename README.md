@@ -102,6 +102,15 @@ uv run editz fonts add MyFont.ttf --tags bold,playful --role display
 uv run editz text-preview still.jpg --font "Anton,Inter" --hook "Into the clouds" --caption "Day 3" --show-safe-zone --out t.png
 ```
 
+Build a reel from a plan (Plan 3's agents write these files; you can hand-write them too):
+
+```bash
+uv run editz schema plan --out plan.schema.json     # JSON schema for reels/<n>/plan.json (also: camera)
+uv run editz reframe trip --reel 1                  # stitched frames + camera.json → 9:16 clips
+uv run editz compose trip --reel 1                  # speed ramps, look, captions (libass), music → draft.mp4
+uv run editz export trip --reel 1 --platforms reels,shorts,tiktok
+```
+
 Measure stitch speed on your machine:
 
 ```bash
@@ -145,8 +154,8 @@ Brand assets live in `docs/assets/`: `logo.svg`, `banner.svg` (README header), `
 | 2a | Projects, C++ SDK shims, `probe` / `telemetry` / `stitch-frames` / `import-stitched` | ✅ done (real X5 video verified) |
 | 2b | `proxy`, `candidates`, `beats`, `music`, `track` | ✅ done (real X5 proxy + tracking verified) |
 | 2c | Looks and `.cube` LUT library, font library, text previews | ✅ done |
-| 2d | `reframe`, `compose` (dynamic captions, beat sync), `export` | planned |
-| 3 | Agent orchestrator, five subagents, checkpoints, `--reels` / `--auto` | planned |
+| 2d | `reframe`, `compose` (dynamic captions, beat sync), `export` | ✅ done (real X5 reel exported for all three platforms) |
+| 3 | Agent orchestrator, five subagents, checkpoints, `--reels` / `--auto` | 🚧 next |
 
 ## Notes
 
