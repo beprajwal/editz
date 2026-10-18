@@ -1,0 +1,86 @@
+"""Cameraman: stitched-space tracks + the Director's intent -> camera.json (Plan 2d's CameraFile).
+
+Coordinate contract (Plan 2b/2d): the agent only ever sees stitched space: an equirect overview of each
+clip's stitched frames, stitched_view renders and the track measured with `editz track --stitched`. The
+Scout hint is shown labelled as proxy space. editz, not the agent, fills each path's space, source,
+measured_on, stabilization and track fields from the stitched entry and its track file."""
+from dataclasses import dataclass
+
+from editz.agents.context import RunContext
+from editz.agents.prompting import image, task, untrusted, user_feedback
+from editz.agents.runner import ImageBudget
+from editz.agents.schemas import CameramanOutput
+from editz.agents.scout import hint_for
+from editz.agents.stills import StitchedClip, stitched_overview
+from editz.agents.tools import stitched_view_tool, summarise_track, track_query_tool
+from editz.edit import CameraFile, CameraPath, ReelPlan
+from editz.reel import reel_dir
+from editz.track import TrackFile
+
+HELP = "Submit one camera path per clip: {clips: [{clip, keyframes, smoothing_s, subjects, reason}], notes}."
+SCALARS = (str, bool, int, float, type(None))
+
+
+@dataclass(frozen=True)
+class ClipTrack:
+    file: TrackFile
+    rel: str  # tracks/<source>/stitched-....json
+
+
+def run_cameraman(ctx: RunContext, reel: int, plan: ReelPlan, stitched: dict[str, StitchedClip],
+                  tracks: dict[str, ClipTrack], stabilization: dict[str, dict], pairs,
+                  feedback: str | None = None) -> CameraFile:
+    budget = ImageBudget(0)
+    tctx = ctx.tools(budget)
+    out_dir = reel_dir(ctx.project, reel) / "stills" / "camera"
+    clips_data, images = [], []
+    for c in plan.clips:
+        yaw, pitch = hint_for(pairs, c.source, c.in_s, c.out_s)
+        tr = tracks.get(c.id)
+        clips_data.append({"id": c.id, "source": c.source, "in_s": round(c.in_s, 4), "out_s": round(c.out_s, 4),
+                           "intent": c.intent, "scout_hint_PROXY_space": {"yaw": yaw, "pitch": pitch},
+                           "stitched_track": summarise_track(tr.file, c.in_s, c.out_s, per_track=12) if tr else None})
+        mid = (c.in_s + c.out_s) / 2
+        images.append(image(stitched_overview(ctx.project, stitched[c.id], mid, out_dir / f"{c.id}-overview.png"),
+                            f"{c.id} stitched overview at {mid:.2f}s"))
+    content = [task(f"Frame the {len(plan.clips)} clips of reel {reel}. Each clip has an equirect overview of its "
+                    "stitched frames at mid-clip."), untrusted("clips", clips_data)]
+    if feedback:
+        content.append(user_feedback(feedback))
+    content += images
+    by_id = {c.id: c for c in plan.clips}
+
+    def check(out: CameramanOutput) -> list[str]:
+        errors = []
+        got = [x.clip for x in out.clips]
+        if sorted(got) != sorted(by_id):
+            return [f"give exactly one path per clip {sorted(by_id)}; got {got}"]
+        for x in out.clips:
+            c = by_id[x.clip]
+            slack = 1 / stitched[c.id].fps
+            ts = [k.t for k in x.keyframes]
+            if ts[0] > c.in_s + 0.5:
+                errors.append(f"clip {c.id}: the first keyframe ({ts[0]:g}s) must be at the clip start ({c.in_s:g}s)")
+            bad = [t for t in ts if not c.in_s - slack <= t <= c.out_s + slack]
+            if bad:
+                errors.append(f"clip {c.id}: keyframe times {bad} are outside {c.in_s:g}-{c.out_s:g}s (source seconds)")
+            if x.subjects and c.id in tracks:
+                known = {t.id for t in tracks[c.id].file.tracks}
+                if unknown := sorted(set(x.subjects) - known):
+                    errors.append(f"clip {c.id}: subjects {unknown} are not track ids ({sorted(known)})")
+        return errors
+
+    tools = [stitched_view_tool(tctx, stitched), track_query_tool(tctx, {k: v.file for k, v in tracks.items()})]
+    req = ctx.request("cameraman", "cameraman", "cameraman", reel, content, CameramanOutput, HELP, tools=tools,
+                      check=check, budget=budget)
+    out = ctx.call(req)
+    paths = {}
+    for x in out.clips:
+        c, tr = by_id[x.clip], tracks.get(x.clip)
+        stab = {k: v for k, v in (tr.file.stabilization if tr else stabilization.get(c.id, {})).items()
+                if isinstance(v, SCALARS)}
+        paths[c.id] = CameraPath(space="stitched", source=c.source, measured_on=stitched[c.id].key,
+                                 stabilization=stab or None, keyframes=x.keyframes, smoothing_s=x.smoothing_s,
+                                 track=tr.rel if tr else None, subjects=x.subjects if tr else None)
+    camera = CameraFile(version=1, reel=reel, clips=paths)
+    return CameraFile.model_validate_json(camera.model_dump_json())
