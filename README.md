@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/banner.svg" alt="editz: 360° footage → Instagram-ready Reels" width="100%">
+  <img src="docs/assets/banner.svg" alt="editz: 360° footage → short-form vertical video" width="100%">
 </p>
 
 <p align="center">
@@ -15,7 +15,7 @@
 
 # <img src="docs/assets/logo.svg" alt="" width="40" align="top"> editz
 
-Turn Insta360 X5 360° footage into ready-to-post Instagram Reels.
+Turn Insta360 X5 360° footage into ready-to-post short-form vertical video: Instagram Reels, YouTube Shorts and TikTok from one edit.
 
 A team of Claude subagents works over a deterministic media CLI:
 
@@ -34,7 +34,7 @@ Stitching, cleanup and stabilisation run through the official **Insta360 MediaSD
 ```
 .insv footage ──► probe · telemetry · proxy ──► candidates ──► Scout ──► Director ──► ★ checkpoint 1
                                                                                          │
-      final/reel.mp4 ◄── export ◄── ★ checkpoint 2 ◄── QA ◄── compose ◄── grade ◄── reframe ◄── Cameraman ◄── stitch selected frames
+final/<platform>.mp4 ◄── export ◄── ★ checkpoint 2 ◄── QA ◄── compose ◄── grade ◄── reframe ◄── Cameraman ◄── stitch selected frames
 ```
 
 - **Cheap until you approve.** Analysis runs on low-res proxies (`.LRV` or a fast stitch). Gyro, GPS and exposure telemetry shortlist the moments, so the vision models only judge candidates.
@@ -116,4 +116,5 @@ Brand assets live in `docs/assets/`: `logo.svg`, `banner.svg` (README header), `
 ## Notes
 
 - The Insta360 SDK binaries and headers are proprietary and are **not** in this repo. `scripts/vendor-sdks.sh` extracts them locally from your own SDK download.
-- Music: editz cuts to whatever is in `music/`. Each reel also exports a silent version plus an audio cue, so you can attach a trending sound inside Instagram.
+- Platforms: one 9:16 master keeps text inside every selected platform's safe zone, and `export` writes one file per platform from presets in `config.toml`.
+- Music: editz cuts to whatever is in `music/`. Each export also comes as a silent version plus an audio cue, so you can attach a trending sound inside the app.

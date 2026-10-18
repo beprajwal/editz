@@ -1,11 +1,11 @@
-# editz — Agentic 360° → Instagram Reel Pipeline
+# editz — Agentic 360° → Short-Form Vertical Video Pipeline
 
 **Date:** 2026-10-18
 **Status:** Approved design, pending implementation plan
 
 ## Goal
 
-Turn a folder of Insta360 X5 360° footage into finished Instagram Reels with minimal manual work. A loop of specialised AI subagents finds interesting moments, plans the edit, frames the shots, grades, and QA-checks the result. Deterministic tools do the media work: Insta360 MediaSDK for stitching and cleanup, and ffmpeg for reframing, grading, composing, and export.
+Turn a folder of Insta360 X5 360° footage into finished short-form vertical videos (Instagram Reels, YouTube Shorts, TikTok) with minimal manual work. editz is platform-neutral: one 9:16 master is built to fit every target, and per-platform presets handle the differences. A loop of specialised AI subagents finds interesting moments, plans the edit, frames the shots, grades, and QA-checks the result. Deterministic tools do the media work: Insta360 MediaSDK for stitching and cleanup, and ffmpeg for reframing, grading, composing, and export.
 
 ## Scope
 
@@ -18,7 +18,7 @@ Turn a folder of Insta360 X5 360° footage into finished Instagram Reels with mi
 
 **Out of scope (for now)**
 - Voiceover / TTS
-- Posting to Instagram
+- Posting to any platform (uploading stays manual)
 - GPU or cloud stitching (not planned; everything runs locally)
 - Other camera models
 
@@ -68,7 +68,7 @@ projects/<name>/
     camera.json     # yaw/pitch/fov keyframes per clip
     grade.json      # MediaSDK colour params + ffmpeg look chain
     draft.mp4       # ★ CHECKPOINT 2
-    final/reel.mp4
+    final/<platform>.mp4   # reels.mp4, shorts.mp4, tiktok.mp4 (+ _silent variants)
   status/<stage>.status.json   # per-reel stages: status/<n>/<stage>.status.json
 ```
 
@@ -83,7 +83,7 @@ A project holds any number of `.insv` files (different clips, days, or shoots), 
 
 ### Text and fonts
 
-- **Font library:** `editz fonts sync` downloads a curated set of open-licence (SIL OFL) Google Fonts into `fonts/`, so they're safe for commercial posts. The starting set covers common Reels styles:
+- **Font library:** `editz fonts sync` downloads a curated set of open-licence (SIL OFL) Google Fonts into `fonts/`, so they're safe for commercial posts. The starting set covers common short-form styles:
     - Bold display: Bebas Neue, Anton, Archivo Black, Oswald, Bungee
     - Clean modern: Montserrat, Poppins, Inter, Space Grotesk, Syne
     - Elegant serif: Playfair Display, DM Serif Display, Abril Fatface
@@ -91,7 +91,7 @@ A project holds any number of `.insv` files (different clips, days, or shoots), 
 - **Catalog:** `fonts/fonts.json` tags each font with mood (bold, energetic, elegant, calm, playful, adventurous, minimal), role (hook/display or caption/body), and weights. Your own `.ttf`/`.otf` files dropped into `fonts/` are added with `editz fonts add <file> --tags ...`.
 - **Choosing from the video:** the Director picks a **font pair** (display for the hook, body for captions) and a text style from the reel's content and mood: Scout's tags, footage type (travel vs action), the pacing, and the Colorist's base palette. Examples: fast action leans on condensed bold (Anton + Inter); golden-hour travel leans on serif or script (Playfair Display + Montserrat). `plan.json` records the pair with a one-line reason.
 - **Style presets:** text colour picked to contrast with the frame behind it, with outline/shadow or a soft box for legibility; entry animations (pop, slide, typewriter, fade) timed to beats; sizes fixed for 1080×1920 (hook ≥ 72 px, captions ≥ 48 px).
-- **Safe zones:** text stays inside Instagram's safe area (avoid the top ~14%, the bottom ~20%, and the right ~15% where the UI sits). The zone is set in `config.toml` (`[text.safe_zone]`), so it can be tuned if Instagram's UI changes.
+- **Safe zones:** each target platform has its own UI overlay (captions, buttons, progress bar), defined per platform in `config.toml` (`[platforms.<name>.safe_zone]`, defaults for `reels`, `shorts`, `tiktok`). By default text stays inside the **intersection** of the selected platforms' safe areas (roughly: avoid the top ~14%, bottom ~22% and right ~15%), so one master works everywhere; `--platform <name>` uses just that platform's zone. Zones are tunable when an app's UI changes.
 - **Dynamic caption placement (default `auto`):** for each caption, `compose` scores candidate positions inside the safe zone and picks the best one:
     - keeps clear of the subject (from the Cameraman's tracked box, mapped into the 9:16 frame) and of the horizon/key detail
     - prefers calm, low-detail, high-contrast areas of the frames behind it (edge density + luminance sampled over the caption's duration)
@@ -105,10 +105,16 @@ A project holds any number of `.insv` files (different clips, days, or shoots), 
 
 - **Library:** `music/` holds any audio files. `editz music scan` builds `music/music.json`: BPM, beat grid, energy curve, duration, mood/genre tags, and a `trending` or `no-copyright` tag.
 - **No-copyright tracks:** `editz music fetch --mood <mood> [--bpm <range>]` pulls Creative Commons tracks from the Jamendo API (free client ID in `config.toml`) into the library. Files you get elsewhere (YouTube Audio Library, Pixabay, NCS) are dropped into `music/` and picked up by `scan`.
-- **Trending audio:** drop the track into `music/trending/`, or add it with `editz music add <file> --trending`. Instagram has no public trending-audio API, so the trending list is whatever you add.
+- **Trending audio:** drop the track into `music/trending/`, or add it with `editz music add <file> --trending [--platforms reels,shorts,tiktok]`. None of the platforms has a public trending-audio API, so the trending list is whatever you add; a track's optional `platforms` list says where it's trending (empty = anywhere).
 - **Choosing:** the Director picks the track from the reel's mood, pacing and length (matching BPM and energy to the cut), preferring `trending` tracks when one fits. `--music <name>` forces a track. The plan records the track, the start offset into it, and why.
 - **Cut to the song:** cuts land on beats, the hook lands on the first drop or downbeat, and the reel ends on a phrase boundary, with a fade if needed.
-- **Two exports:** `final/reel.mp4` has the music mixed in. `final/reel_silent.mp4` has none, plus `final/audio_cue.txt` (track name + start offset). Use the silent one to attach the same trending sound inside Instagram: the cuts already sit on its beats, and Instagram counts in-app sounds towards the trend.
+- **Exports per platform:** `final/<platform>.mp4` has the music mixed in, and `final/<platform>_silent.mp4` has none, plus `final/audio_cue.txt` (track name + start offset). Use the silent one to attach the same trending sound inside the app: the cuts already sit on its beats, and in-app sounds count towards the trend on all three platforms.
+
+### Target platforms
+
+- `[platforms.<name>]` presets in `config.toml` for `reels`, `shorts` and `tiktok`: safe zone, max duration, video bitrate, audio loudness target, and file naming. Defaults: 1080×1920, 30 fps, H.264 High + AAC 48 kHz, `+faststart`, −14 LUFS.
+- `--platforms reels,shorts,tiktok` (default: all three) picks which exports to write; the edit itself is shared. `--platform <name>` optimises the edit for one platform (its safe zone, its duration cap).
+- The Director keeps the reel within the shortest duration cap among the selected platforms (the 30 s default is under all of them).
 
 ### Multiple reels
 
@@ -175,8 +181,8 @@ If the spike passes but is too slow, the pipeline still works: the stitch runs o
 | `editz text-preview` | Mac | Render hook/caption text on a still with a font pair and style (agent tool) |
 | `editz import-stitched` | Mac | Fallback: import equirectangular MP4s exported from Insta360 Studio into `stitched/` |
 | `editz compose` | Mac | Concatenate clips, speed ramps (`setpts` + frame blending), ASS text via libass, music mix (fades, −14 LUFS) → `draft.mp4` |
-| `editz export` | Mac | 1080×1920, H.264 High, 30 fps, ~12 Mbps, AAC 48 kHz, `+faststart` → `final/reel.mp4` + `final/reel_silent.mp4` + `final/audio_cue.txt` |
-| `editz run [--from <stage>] [--auto] [--length 30] [--reels 1] [--use <glob>] [--must <file>[@in-out]] [--look <name>] [--font <display>[,<body>]] [--captions <mode>] [--music <name>]` | Mac | Run the orchestrator end to end; target reel length in seconds (default 30) and number of reels (default 1) |
+| `editz export` | Mac | One file per selected platform from its `[platforms.<name>]` preset (default 1080×1920, H.264 High, 30 fps, ~12 Mbps, AAC 48 kHz, `+faststart`) → `final/<platform>.mp4` + `final/<platform>_silent.mp4` + `final/audio_cue.txt` |
+| `editz run [--from <stage>] [--auto] [--length 30] [--reels 1] [--use <glob>] [--must <file>[@in-out]] [--look <name>] [--font <display>[,<body>]] [--captions <mode>] [--music <name>] [--platforms <list>] [--platform <name>]` | Mac | Run the orchestrator end to end; target reel length in seconds (default 30) and number of reels (default 1) |
 
 ### Candidate scoring
 
