@@ -169,3 +169,11 @@ def test_fetch_keeps_earlier_tracks_when_a_later_one_explodes(tmp_path: Path):
               analyse=fake_analyse())
     from editz.music import load_catalog
     assert [t.jamendo_id for t in load_catalog(music).tracks] == ["401"]
+
+
+@pytest.mark.parametrize("musicinfo", [None, [], "x", {"tags": None}, {"tags": []}])
+def test_odd_musicinfo_is_tolerated(tmp_path: Path, musicinfo):
+    row = _row("501") | {"musicinfo": musicinfo}
+    added, _ = fetch(tmp_path / "music", "KEY", "chill", 1, get=lambda u: _results(row),
+                     fetch_file=lambda u, d: d.write_bytes(b"a"), analyse=fake_analyse())
+    assert [t.genre for t in added] == [[]]

@@ -306,3 +306,43 @@ def test_stitched_frame_links_are_per_run_and_cleaned_up(tmp_path: Path):
     run_track(project, inp, CFG, detector=BrightBlobDetector(), tracker=NearestTracker())
     leftovers = sorted(p for p in a.parent.iterdir())
     assert leftovers == sorted([a, b])  # run_track removed its own folder only
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize(("a", "b"), [(None, None), (0.13, 3.37), (21.0, None), (0.1, 2.6), (5.0, 9.0)])
+def test_real_ffmpeg_frame_counts_match_for_fractional_ranges(tmp_path: Path, a, b):
+    """Regression (real X5 proxy, 24.44 s @ 5 fps): the expected frame count must be what ffmpeg emits."""
+    from editz.track import iter_view_frames
+    clip = tmp_path / "long.mp4"
+    subprocess.run(["ffmpeg", "-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=s=320x160:r=25:d=24.44",
+                    "-pix_fmt", "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", str(clip)], check=True)
+    project = new_project(tmp_path)
+    install_proxy(project, SID, clip)
+    inp = proxy_input(project, SID)
+    views = views_for(CFG.track)
+    end = inp.t0 + inp.duration_s
+    lo, hi = (0.0 if a is None else a), (end if b is None else min(b, end))
+    notes: list[str] = []
+    got = list(iter_view_frames(inp, lo, hi, 5.0, views, notes=notes))  # must not raise
+    assert len(got) + len(notes) == int((hi - lo) * 5 + 0.5 + 1e-9) and len(notes) <= 1
+    assert got[0][0] == pytest.approx(lo, abs=1e-3)
+
+
+def test_one_short_frame_is_trimmed_with_a_note_two_short_is_an_error(tmp_path: Path):
+    from editz.track import iter_view_frames
+    inp = TrackInput_for_tests()
+    views = views_for(CFG.track)
+    n = len(views) * 256 * 256 * 3
+    notes: list[str] = []
+    got = list(iter_view_frames(inp, 0.0, 4.0, 5.0, views, reader=lambda c, k: iter([b"\0" * k] * 19), notes=notes))
+    assert len(got) == 19 and "last sample" in notes[0]
+    with pytest.raises(TrackError, match="produced 18 frames"):
+        list(iter_view_frames(inp, 0.0, 4.0, 5.0, views, reader=lambda c, k: iter([b"\0" * k] * 18)))
+    with pytest.raises(TrackError, match="more frames"):
+        list(iter_view_frames(inp, 0.0, 4.0, 5.0, views, reader=lambda c, k: iter([b"\0" * k] * 21)))
+
+
+def TrackInput_for_tests():
+    from editz.track import TrackInput
+    return TrackInput(space="proxy", source=SID, ref="proxy", args=["-i", "x.mp4"], t0=0.0, duration_s=4.0,
+                      stabilization={}, fingerprint="f")

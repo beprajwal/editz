@@ -12,7 +12,7 @@ Concurrency: new() takes an exclusive flock on <gen>/.building and holds it unti
 writer that is still building is "locked in progress" and collect() (run by any other writer's commit) never
 deletes it. The OS drops the lock if the writer crashes, so its folder is then collectable. Numbering,
 the manifest switch and collect() are serialised by a short flock on <base>/.lock. collect() also keeps the
-previous generation (readers that just resolved it may still be using it) and sweeps stray manifest temp files.
+previous generation, the one recorded as "previous" in current.json (readers that just resolved it may still be using it) and sweeps stray manifest temp files.
 """
 import fcntl
 import os
@@ -120,7 +120,11 @@ def commit(base: Path, gen: Path) -> None:
     """Flush gen to disk, make it live (the commit point), then best-effort remove stale generations."""
     _fsync_tree(gen)
     with _BaseLock(base):
-        write_json(base / MANIFEST, {"generation": gen.name})
+        before = current(base)
+        data = {"generation": gen.name}
+        if before is not None and before != gen:
+            data["previous"] = before.name  # kept by collect(): readers that just resolved it may still use it
+        write_json(base / MANIFEST, data)
         _fsync_path(base, directory=True)
         _release(gen)
         _collect_locked(base)
@@ -145,9 +149,13 @@ def _collect_locked(base: Path) -> None:
     live = current(base)
     if live is None:
         return
-    live_n = int(_GEN_RE.match(live.name).group(1))
-    older = [int(m.group(1)) for p in base.iterdir() if (m := _GEN_RE.match(p.name)) and int(m.group(1)) < live_n]
-    keep = {live.name} | ({f"gen-{max(older)}"} if older else set())
+    keep = {live.name}
+    try:
+        previous = read_json(base / MANIFEST).get("previous")
+    except (OSError, ValueError, AttributeError):
+        previous = None
+    if isinstance(previous, str) and _GEN_RE.match(previous):
+        keep.add(previous)
     for p in base.iterdir():
         if _GEN_RE.match(p.name) and p.name not in keep and not _in_progress(p):
             shutil.rmtree(p, ignore_errors=True)
