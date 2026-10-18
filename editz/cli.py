@@ -14,6 +14,7 @@ from editz.proc import run_passthrough
 from editz.project import AddReport, Project, ProjectError, add_sources, create_project, load_project
 from editz.runtime import build_build_cmd, build_builder_start_cmd, build_cleanup_cmds, build_run_cmd, parse_mount
 from editz.status import stage
+from editz.telemetry import TelemetryError, run_telemetry
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
@@ -195,3 +196,21 @@ def probe(project_name: ProjectArg, force: ForceOpt = False) -> None:
         typer.echo(f"{mark} {p.id}: {p.kind} {p.width}x{p.height} {p.fps:g} fps {p.duration_ms / 1000:g} s "
                    f"({p.frame_count} frames)")
 
+
+@app.command()
+def telemetry(project_name: ProjectArg, force: ForceOpt = False) -> None:
+    """Extract gyro/GPS/exposure per source -> telemetry/<id>/*.parquet."""
+    cfg, project = _project(project_name)
+    try:
+        with stage(project.root, "telemetry") as run:
+            done = run_telemetry(project, cfg.sdk, force=force)
+            if not done:
+                run.skip("telemetry exists for every source")
+    except (TelemetryError, ProjectError) as e:
+        raise _fail(str(e)) from e
+    for s in done:
+        c = s["counts"]
+        typer.echo(f"{s['source']}: {s['camera_type']} fw {s['firmware']}: gyro {c['gyro']}, gps {c['gps']}, "
+                   f"exposure {c['exposure']}")
+    if not done:
+        typer.echo("telemetry up to date")
