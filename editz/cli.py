@@ -8,11 +8,15 @@ from pydantic import ValidationError
 
 from editz import __version__
 from editz import config as config_mod
+from editz.beats import BeatsError, beats_for
 from editz.candidates import CandidatesError, candidates_path, current_candidates, run_candidates
-from editz.config import Config, SdkConfig, find_config_path, load_config, projects_root
+from editz.config import Config, SdkConfig, find_config_path, load_config, music_root, projects_root
 from editz.doctor import run_checks
 from editz.ff import FFmpegError
 from editz.import_stitched import import_stitched
+from editz.jamendo import fetch as jamendo_fetch
+from editz.jamendo import parse_bpm_range
+from editz.music import MusicError, Track, add_track, cache_dir, catalog_path, resolve_track, scan
 from editz.preview import PreviewError, render_preview
 from editz.probe import ProbeError, run_probe
 from editz.proc import run_passthrough
@@ -398,3 +402,81 @@ def candidates(project_name: ProjectArg, force: ForceOpt = False) -> None:
         golden = "  golden hour" if c.golden_hour else ""
         typer.echo(f"#{c.rank} {c.id}  {c.in_s:g}-{c.out_s:g} s  score {c.score:.3f}  yaw {c.active_yaw:g}{golden}")
     typer.echo(f"{len(result.candidates)} candidate(s) -> {candidates_path(project)}")
+
+
+music_app = typer.Typer(no_args_is_help=True, help="The music library: music/ + music/music.json.")
+app.add_typer(music_app, name="music")
+
+
+def _track_line(t: Track) -> str:
+    where = f" on {', '.join(t.platforms)}" if t.platforms else ""
+    return f"{t.id}: {t.bpm:g} BPM, {t.duration_s:g} s [{', '.join(t.tags + t.mood)}]{where}"
+
+
+@music_app.command("scan")
+def music_scan() -> None:
+    """Analyse every audio file under music/ (BPM, beats, energy) and update music.json."""
+    cfg, _ = _load_config()
+    music = music_root(cfg)
+    try:
+        catalog, report = scan(music)
+    except (BeatsError, MusicError) as e:
+        raise _fail(str(e)) from e
+    for tid in report.added:
+        typer.echo(f"+ {_track_line(catalog.find(tid))}")
+    for tid in report.updated:
+        typer.echo(f"~ {tid}: re-analysed (file changed)")
+    for tid in report.removed:
+        typer.echo(f"- {tid}: file gone")
+    typer.echo(f"{len(catalog.tracks)} track(s) in {catalog_path(music)}")
+
+
+@music_app.command("fetch")
+def music_fetch(
+    mood: Annotated[str, typer.Option(help="Jamendo tag to match, e.g. chill, energetic, happy, epic.")],
+    bpm: Annotated[str | None, typer.Option(help="BPM range, e.g. 100-130 (half/double time counts).")] = None,
+    limit: Annotated[int, typer.Option(min=1, max=200, help="Tracks to request.")] = 5,
+) -> None:
+    """Download Creative Commons tracks from Jamendo into music/jamendo/ and catalogue them."""
+    cfg, _ = _load_config()
+    try:
+        added, skipped = jamendo_fetch(music_root(cfg), cfg.music.jamendo_client_id, mood, limit,
+                                       parse_bpm_range(bpm) if bpm else None)
+    except (BeatsError, MusicError) as e:
+        raise _fail(str(e)) from e
+    for t in added:
+        typer.echo(f"+ {_track_line(t)}  {t.title} by {t.artist}  {t.license_url}")
+    for s in skipped:
+        typer.echo(f"  skipped {s}")
+    typer.echo(f"{len(added)} track(s) added")
+
+
+@music_app.command("add")
+def music_add(
+    file: Annotated[Path, typer.Argument(help="An audio file (copied into music/ unless already there).")],
+    trending: Annotated[bool, typer.Option(help="Tag as trending (copied into music/trending/).")] = False,
+    mood: Annotated[str | None, typer.Option(help="Comma-separated mood tags, e.g. upbeat,happy.")] = None,
+    title: Annotated[str | None, typer.Option(help="Display title.")] = None,
+    platforms: Annotated[str | None, typer.Option(help="Comma-separated: reels, shorts, tiktok (default: any).")] = None,
+) -> None:
+    """Add one track to the library."""
+    cfg, _ = _load_config()
+    split = lambda s: [x.strip() for x in s.split(",") if x.strip()] if s else None  # noqa: E731
+    try:
+        track = add_track(music_root(cfg), file, trending=trending, mood=split(mood), title=title,
+                          platforms=split(platforms))
+    except (BeatsError, MusicError) as e:
+        raise _fail(str(e)) from e
+    typer.echo(f"+ {_track_line(track)}")
+
+
+@app.command()
+def beats(track: Annotated[str, typer.Argument(help="Catalogue id, path under music/, or any audio file.")]) -> None:
+    """Print a track's beat grid, downbeats, phrases, drops and energy curve as JSON (cached; agent tool)."""
+    cfg, _ = _load_config()
+    music = music_root(cfg)
+    try:
+        info = beats_for(resolve_track(music, track), cache_dir(music))
+    except (BeatsError, MusicError) as e:
+        raise _fail(str(e)) from e
+    typer.echo(info.model_dump_json(indent=2))
