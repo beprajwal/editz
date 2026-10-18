@@ -121,3 +121,58 @@ def test_export_needs_a_draft(tmp_path: Path):
     write_reel(project, plan_dict([{"id": "a", "source": SID, "frames": [0, 20]}]), camera_dict({"a": KF}))
     with pytest.raises(ExportError, match="no draft"):
         run_export(project, 1, Config())
+
+
+@needs_ffmpeg
+def test_ntsc_footage_keeps_every_frame_end_to_end(tmp_path: Path):
+    """30000/1001 footage at the default ("source") rate: no frame dropped or repeated, rate exact everywhere."""
+    from fractions import Fraction
+
+    from reelfix import _ffmpeg
+    clip = tmp_path / "ntsc.mp4"
+    _ffmpeg("-f", "lavfi", "-i", "testsrc2=s=480x240:r=30000/1001:d=3", "-pix_fmt", "yuv420p", "-c:v", "libx264",
+            "-preset", "ultrafast", str(clip))
+    cfg = Config(paths=PathsConfig(music_dir=tmp_path / "music", luts_dir=tmp_path / "luts",
+                                   fonts_dir=tmp_path / "fonts"),
+                 reframe=ReframeConfig(width=216, height=384, interp="line", preset="ultrafast"))
+    project = project_with_probe(tmp_path, fps=30000 / 1001, duration_s=3.0)
+    frames_entry(project, KEY_A, clip, [(0, 90)])
+    (tmp_path / "music").mkdir()
+    click_track(tmp_path / "music" / "click.mp3", bpm=120, seconds=16)
+    plan = plan_dict([{"id": "a", "source": SID, "frames": [0, 60]}])
+    plan["music"]["track"] = "click.mp3"
+    write_reel(project, plan, camera_dict({"a": KF}))
+    (rc,) = run_reframe(project, 1, cfg)
+    rate = lambda p, key="avg_frame_rate": next(  # noqa: E731
+        s for s in ffprobe_json(p)["streams"] if s["codec_type"] == "video")[key]
+    assert rate(rc.file) == "30000/1001" and count_frames(rc.file) == 60
+    report = run_compose(project, 1, cfg)
+    draft = Path(report["draft"])
+    assert (report["fps_exact"], report["frames"]) == ("30000/1001", 60) and count_frames(draft) == 60
+    assert rate(draft) == "30000/1001" and report["duration_s"] == pytest.approx(60 * 1001 / 30000, abs=1e-4)
+    result = run_export(project, 1, cfg, platform="reels")
+    out = Path(result["dir"]) / "reels.mp4"
+    assert count_frames(out) == 60 and rate(out) == "30000/1001" and rate(out, "r_frame_rate") == "30000/1001"
+    assert result["platforms"]["reels"]["checks"]["file"]["fps"]["ok"]
+    assert Fraction(result["platforms"]["reels"]["checks"]["file"]["fps"]["got"]) == Fraction(30000, 1001)
+
+
+@needs_ffmpeg
+def test_export_refuses_a_draft_that_no_longer_matches_the_plan(tmp_path: Path):
+    import json as _json
+    project, cfg = _drafted(tmp_path)
+    path = project.root / "reels/1/plan.json"
+    plan = _json.loads(path.read_text())
+    plan["music"]["start_s"] = 1.0
+    path.write_text(_json.dumps(plan))
+    with pytest.raises(ExportError, match="changed since the draft was composed; re-run `editz compose"):
+        run_export(project, 1, cfg)
+    plan["music"]["start_s"] = 0.0
+    plan["clips"][0]["frames"] = [0, 10]
+    path.write_text(_json.dumps(plan))
+    with pytest.raises(ExportError, match="re-run `editz compose"):
+        run_export(project, 1, cfg)
+    plan["clips"][0]["frames"] = [0, 20]  # back to what the draft was made from
+    path.write_text(_json.dumps(plan))
+    result = run_export(project, 1, cfg, platform="reels")
+    assert "start: 0.000 s into the track" in (Path(result["dir"]) / "audio_cue.txt").read_text()

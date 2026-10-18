@@ -85,6 +85,8 @@ def test_written_back_spots_are_reused_until_replaced(tmp_path: Path, fonts):
     again = _build(p, fonts, video)
     assert again.placed == {} and [i["reused"] for i in again.items] == [True, True, True, False]
     assert [(i["x"], i["y"]) for i in again.items] == [(i["x"], i["y"]) for i in first.items]
+    changed = _build(p, fonts, video, track_shas={"a": "0" * 16})  # a subject track file changed
+    assert sorted(changed.placed) == [0, 1, 2]
     redo = _build(p, fonts, video, replace=True)
     assert sorted(redo.placed) == [0, 1, 2]
     moved = build_captions(p, CFG, fonts, video, "w" * 16, 3.0, RECT, FRAME, lambda t: ())  # the video changed

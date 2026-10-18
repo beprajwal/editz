@@ -26,6 +26,7 @@ from editz.edit import CameraPath
 from editz.fsutil import read_json, write_json
 from editz.mediainfo import MediaError, count_frames
 from editz.project import Project
+from editz.rate import fps_str
 from editz.raster import BytesRunner, RasterError, chain, ffmpeg_argv, filter_path, render_to, run_bytes
 from editz.reel import ClipInput, load_reel, reel_dir, resolve_reel
 
@@ -50,11 +51,11 @@ class ReframedClip:
 
 def frame_times(inp: ClipInput) -> list[float]:
     """Source seconds of each frame of the clip."""
-    return [(inp.f0 + k) / inp.fps for k in range(inp.frames)]
+    return [(inp.f0 + k) / float(inp.rate) for k in range(inp.frames)]
 
 
 def fingerprint(inp: ClipInput, path: CameraPath, cfg: ReframeConfig) -> str:
-    payload = {"v": REFRAME_VERSION, "key": inp.key, "stamp": inp.stamp, "frames": [inp.f0, inp.f1],
+    payload = {"v": REFRAME_VERSION, "key": inp.key, "stamp": inp.stamp, "frames": [inp.f0, inp.f1], "rate": fps_str(inp.rate),
                "path": path.model_dump(mode="json"), "cfg": cfg.model_dump(mode="json")}
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
 
@@ -64,10 +65,10 @@ def reframe_cmd(inp: ClipInput, first_pose, cfg: ReframeConfig, out: Path, scrip
     if inp.kind == "video":
         source = ["-i", str(inp.video)]
         pre = [f"trim=start_frame={inp.video_offset}:end_frame={inp.video_offset + inp.frames}",
-               f"setpts=N/({inp.fps:g}*TB)"]
+               f"setpts=N/({fps_str(inp.rate)}*TB)"]
     else:
         ext = inp.files[0].suffix.lower()
-        source = ["-framerate", f"{inp.fps:g}", "-i", str(links / f"%06d{ext}")]
+        source = ["-framerate", fps_str(inp.rate), "-i", str(links / f"%06d{ext}")]
         pre = []
     vf = chain(*pre, f"sendcmd=f={filter_path(script)}" if script else "",
                v360_filter(first_pose, cfg.width, cfg.height, cfg.interp), "scale=out_range=tv", "format=yuv420p")
@@ -79,8 +80,8 @@ def reframe_cmd(inp: ClipInput, first_pose, cfg: ReframeConfig, out: Path, scrip
 def render_clip(inp: ClipInput, path: CameraPath, cfg: ReframeConfig, out: Path, run: BytesRunner = run_bytes,
                 count: Callable[[Path], int] | None = None) -> int:
     """Render one clip to `out` (atomically); returns the number of sendcmd lines."""
-    poses = poses_for(path, frame_times(inp), inp.fps)
-    script_text = sendcmd_script(poses, inp.fps, cfg.width, cfg.height)
+    poses = poses_for(path, frame_times(inp), float(inp.rate))
+    script_text = sendcmd_script(poses, float(inp.rate), cfg.width, cfg.height)
     with tempfile.TemporaryDirectory(prefix="editz-reframe-") as tmp:
         script = None
         if script_text:

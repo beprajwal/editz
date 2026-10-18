@@ -16,17 +16,19 @@ Layout: reels/<n>/final/current.json -> gen-<k>/{<name>.mp4, <name>_silent.mp4, 
 import hashlib
 import json
 import struct
+from fractions import Fraction
 from pathlib import Path
 
 from editz import generations
 from editz.audio import AudioError, loudness, renormalise
-from editz.compose import ComposeError, load_draft
+from editz.compose import ComposeError, load_draft, plan_digest
 from editz.config import Config, PlatformConfig, music_root
 from editz.fsutil import write_json
 from editz.mediainfo import MediaError, ffprobe_json
 from editz.music import load_catalog
 from editz.platforms import PlatformError, select_platforms
 from editz.project import Project
+from editz.rate import exact_fps, fps_str
 from editz.raster import BytesRunner, RasterError, chain, ffmpeg_argv, render_to, run_bytes
 from editz.reel import load_reel, reel_dir
 
@@ -39,16 +41,16 @@ class ExportError(Exception):
     pass
 
 
-def out_fps(p: PlatformConfig, draft_fps: int) -> int:
-    """The file's frame rate: the preset's, or ("source", the default) the draft's own."""
-    return draft_fps if p.fps == "source" else p.fps
+def out_fps(p: PlatformConfig, draft_fps: int | Fraction) -> Fraction:
+    """The file's frame rate: the preset's, or ("source", the default) the draft's own, exactly."""
+    return Fraction(draft_fps) if p.fps == "source" else Fraction(p.fps)
 
 
-def gop(p: PlatformConfig, fps: int) -> int:
-    return max(1, round(fps * p.gop_s))
+def gop(p: PlatformConfig, fps: int | Fraction) -> int:
+    return max(1, round(float(fps) * p.gop_s))
 
 
-def video_args(p: PlatformConfig, fps: int) -> list[str]:
+def video_args(p: PlatformConfig, fps: int | Fraction) -> list[str]:
     k = p.video_kbps
     return ["-c:v", "libx264", "-preset", "medium", "-profile:v", "high", "-level:v", p.level,
             "-b:v", f"{k}k", "-maxrate", f"{k * 3 // 2}k", "-bufsize", f"{k * 2}k",
@@ -57,12 +59,12 @@ def video_args(p: PlatformConfig, fps: int) -> list[str]:
             "-color_range", "tv"]
 
 
-def video_filter(size: tuple[int, int], fps: int, p: PlatformConfig) -> str:
+def video_filter(size: tuple[int, int], fps: int | Fraction, p: PlatformConfig) -> str:
     return chain(f"scale={p.width}:{p.height}:flags=lanczos,setsar=1" if size != (p.width, p.height) else "",
-                 f"fps={p.fps}" if fps != out_fps(p, fps) else "", "format=yuv420p")
+                 f"fps={fps_str(out_fps(p, fps))}" if Fraction(fps) != out_fps(p, fps) else "", "format=yuv420p")
 
 
-def export_cmd(draft: Path, out: Path, p: PlatformConfig, size: tuple[int, int], fps: int,
+def export_cmd(draft: Path, out: Path, p: PlatformConfig, size: tuple[int, int], fps: int | Fraction,
                audio: Path | None) -> list[str]:
     inputs = ["-i", str(draft)] + (["-i", str(audio)] if audio else [])
     amap = "1:a:0" if audio else "0:a:0"
@@ -100,7 +102,14 @@ def faststart(path: Path) -> bool:
     return "moov" in a and "mdat" in a and a.index("moov") < a.index("mdat")
 
 
-def check(path: Path, p: PlatformConfig, duration_s: float, silent: bool, fps: int,
+def _same_rate(text: str | None, want: Fraction) -> bool:
+    try:
+        return Fraction(text or "0/1") == want
+    except (ValueError, ZeroDivisionError):
+        return False
+
+
+def check(path: Path, p: PlatformConfig, duration_s: float, silent: bool, fps: int | Fraction,
           run: BytesRunner = run_bytes) -> dict:
     """ffprobe the file against the preset: {check: {"ok", "got"}}."""
     try:
@@ -118,9 +127,9 @@ def check(path: Path, p: PlatformConfig, duration_s: float, silent: bool, fps: i
         "level": (v.get("level") == level, v.get("level")),
         "size": ((v.get("width"), v.get("height")) == (p.width, p.height), f"{v.get('width')}x{v.get('height')}"),
         "pix_fmt": (v.get("pix_fmt") == "yuv420p", v.get("pix_fmt")),
-        "fps": (v.get("avg_frame_rate") == f"{rate}/1" and v.get("r_frame_rate") == f"{rate}/1",
+        "fps": (_same_rate(v.get("avg_frame_rate"), rate) and _same_rate(v.get("r_frame_rate"), rate),
                 v.get("avg_frame_rate")),
-        "duration": (abs(dur - duration_s) <= 1 / rate + 0.03 and dur <= p.max_duration_s, round(dur, 3)),
+        "duration": (abs(dur - duration_s) <= 1 / float(rate) + 0.03 and dur <= p.max_duration_s, round(dur, 3)),
         "faststart": (faststart(path), " ".join(atoms(path))),
     }
     if silent:
@@ -138,18 +147,19 @@ def check(path: Path, p: PlatformConfig, duration_s: float, silent: bool, fps: i
     return {k: {"ok": bool(ok), "got": g} for k, (ok, g) in got.items()}
 
 
-def audio_cue(plan, music_dir: Path, draft_report: dict) -> str:
+def audio_cue(reel: int, music_dir: Path, draft_report: dict) -> str:
+    """From the draft's own report (the track and offset it was composed with), never from a later plan.json."""
     m = draft_report["music"]
-    track = load_catalog(music_dir).find(plan.music.track)
+    track = load_catalog(music_dir).find(m["track_id"])
     if track is not None:
         title = track.title + (f" - {track.artist}" if track.artist else "")
     else:
         title = Path(m["track"]).stem
-    lines = [f"editz audio cue: reel {plan.reel}",
+    lines = [f"editz audio cue: reel {reel}",
              f"track: {title}",
-             f"id: {plan.music.track}",
+             f"id: {m['track_id']}",
              f"file: {m['track']}",
-             f"start: {plan.music.start_s:.3f} s into the track",
+             f"start: {m['start_s']:.3f} s into the track",
              f"length: {draft_report['duration_s']:.3f} s",
              f"bpm: {draft_report['beats']['bpm']:g}",
              "",
@@ -170,6 +180,9 @@ def run_export(project: Project, reel: int, cfg: Config, platforms: str | None =
     except ComposeError as e:
         raise ExportError(str(e)) from e
     draft = draft_dir / "draft.mp4"
+    if report.get("plan_digest") != plan_digest(plan):
+        raise ExportError("plan.json's clips or music changed since the draft was composed; "
+                          f"re-run `editz compose {project.name} --reel {reel}` first")
     try:
         if platforms or platform:
             names = select_platforms(cfg, platforms=platforms, platform=platform)
@@ -187,7 +200,7 @@ def run_export(project: Project, reel: int, cfg: Config, platforms: str | None =
         raise ExportError(f"two platforms would write the same file name: {stems}")
     presets = {n: cfg.platforms[n].model_dump(mode="json") for n in names}
     blob = json.dumps({"v": EXPORT_VERSION, "draft": report["fingerprint"], "presets": presets,
-                       "music": plan.music.model_dump(mode="json")}, sort_keys=True)
+                       "music": [report["music"]["track_id"], report["music"]["start_s"]]}, sort_keys=True)
     fp = hashlib.sha256(blob.encode()).hexdigest()[:16]
     base = final_base(project, reel)
     live = generations.current(base)
@@ -199,7 +212,7 @@ def run_export(project: Project, reel: int, cfg: Config, platforms: str | None =
     gen = generations.new(base)
     try:
         out: dict = {}
-        size, fps = tuple(report["size"]), report["fps"]
+        size, fps = tuple(report["size"]), exact_fps(report["fps_exact"])
         target = report["music"]["target_lufs"]
         for n in names:
             p = cfg.platforms[n]
@@ -207,7 +220,7 @@ def run_export(project: Project, reel: int, cfg: Config, platforms: str | None =
             if abs(p.loudness_lufs - target) > 0.05:
                 audio = gen / f".{stems[n]}.audio.m4a"
                 try:
-                    renormalise(draft, audio, p.loudness_lufs, p.true_peak_db, p.audio_kbps, run)
+                    renormalise(draft, audio, p.loudness_lufs, p.true_peak_db, p.audio_kbps, run, duration)
                 except AudioError as e:
                     raise ExportError(str(e)) from e
             file, silent = gen / f"{stems[n]}.mp4", gen / f"{stems[n]}_silent.mp4"
@@ -223,7 +236,7 @@ def run_export(project: Project, reel: int, cfg: Config, platforms: str | None =
             if bad:
                 raise ExportError(f"{n}: the export doesn't meet its preset: {'; '.join(bad)}")
             out[n] = {"file": file.name, "silent": silent.name, "checks": checks}
-        (gen / "audio_cue.txt").write_text(audio_cue(plan, music_root(cfg), report))
+        (gen / "audio_cue.txt").write_text(audio_cue(reel, music_root(cfg), report))
         result = {"version": EXPORT_VERSION, "reel": reel, "fingerprint": fp, "draft": str(draft),
                   "duration_s": duration, "platforms": out, "audio_cue": "audio_cue.txt", "dir": str(gen)}
         write_json(gen / "export.json", result)

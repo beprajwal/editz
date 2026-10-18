@@ -18,6 +18,7 @@ import hashlib
 import json
 import os
 import tempfile
+from fractions import Fraction
 from pathlib import Path
 
 from editz import generations
@@ -35,6 +36,7 @@ from editz.mediainfo import MediaError, count_frames
 from editz.music import MusicError, cache_dir, resolve_plan_track
 from editz.platforms import PlatformError, safe_rect, safe_zone_for, select_platforms
 from editz.project import Project
+from editz.rate import fps_json, fps_str
 from editz.raster import BytesRunner, RasterError, chain, ffmpeg_argv, filter_path, render_to, run_bytes
 from editz.reel import load_reel, plan_path, reel_dir, resolve_reel
 from editz.reframe import fingerprint as reframe_fingerprint
@@ -44,24 +46,28 @@ from editz.timeline import ClipTiming, check_beats, cut_times, reel_timeline
 
 COMPOSE_VERSION = 1
 TIMEOUT = 6 * 3600
+MIN_REEL_S = 0.4
+LOUDNESS_TOLERANCE = 1.0  # LU, the draft against [compose] loudness_lufs
 
 
 class ComposeError(Exception):
     pass
 
 
-def reel_fps(plan: ReelPlan, inputs) -> int:
-    """The draft's frame rate: the plan's, else the footage's own (every clip must share it)."""
+def reel_fps(plan: ReelPlan, inputs) -> Fraction:
+    """The draft's frame rate: the plan's, else the footage's own, exactly (30000/1001 stays 30000/1001);
+    every clip must share it."""
     if plan.fps != "source":
-        return plan.fps
-    rates = sorted({i.fps for i in inputs})
+        return Fraction(plan.fps)
+    rates = sorted({i.rate for i in inputs})
     if len(rates) > 1:
-        raise ComposeError(f"the clips have different frame rates ({', '.join(f'{r:g}' for r in rates)}); "
+        raise ComposeError(f"the clips have different frame rates ({', '.join(f'{float(r):g}' for r in rates)}); "
                            "set the plan's fps (24, 25, 30, 50 or 60)")
-    return max(1, round(rates[0]))
+    return rates[0]
 
 
-def rate_filter(blend: str, fps: int) -> str:
+def rate_filter(blend: str, fps: int | Fraction) -> str:
+    fps = fps_str(fps)
     if blend == "blend":
         return f"framerate=fps={fps}"
     if blend == "mci":
@@ -71,7 +77,7 @@ def rate_filter(blend: str, fps: int) -> str:
 
 def clip_graph(i: int, t: ClipTiming) -> str:
     """Filter graph for input i (a reframed clip) -> [c<i>]: exactly t.out_frames frames at t.out_fps."""
-    n, fps, lines = t.out_frames, t.out_fps, []
+    n, fps, lines = t.out_frames, fps_str(t.out_fps), []
     if len(t.pieces) == 1:
         srcs = [f"[{i}:v]"]
     else:
@@ -95,9 +101,9 @@ def video_graph(timings: list[ClipTiming], look: str) -> str:
     return ";".join([clip_graph(i, t) for i, t in enumerate(timings)] + [f"{head}{chain(look, 'format=yuv420p')}[v]"])
 
 
-def video_cmd(clips: list[Path], graph: str, out: Path, fps: int, cfg: Config) -> list[str]:
+def video_cmd(clips: list[Path], graph: str, out: Path, fps: Fraction, cfg: Config) -> list[str]:
     inputs = [a for c in clips for a in ("-i", str(c))]
-    return ffmpeg_argv(*inputs, "-filter_complex", graph, "-map", "[v]", "-an", "-r", str(fps), "-c:v", "libx264",
+    return ffmpeg_argv(*inputs, "-filter_complex", graph, "-map", "[v]", "-an", "-r", fps_str(fps), "-c:v", "libx264",
                        "-preset", cfg.compose.preset, "-crf", str(cfg.compose.crf), "-pix_fmt", "yuv420p",
                        "-color_range", "tv", "-f", "mp4", str(out))
 
@@ -128,6 +134,12 @@ def load_draft(project: Project, reel: int) -> tuple[Path, dict]:
 
 def _sha(obj) -> str:
     return hashlib.sha256(json.dumps(obj, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def plan_digest(plan: ReelPlan) -> str:
+    """What the draft's video and music were cut from (not the text or the look): export refuses a draft whose
+    clips or music no longer match plan.json."""
+    return _sha({"clips": [c.model_dump(mode="json") for c in plan.clips], "music": plan.music.model_dump(mode="json")})
 
 
 def _file_sha(path: Path) -> str | None:
@@ -163,7 +175,9 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
     timings = reel_timeline([(i.clip, i.fps, i.f0, i.f1) for i in inputs], fps, cfg.compose.base_blend,
                             cfg.compose.slow_blend)
     frames = sum(t.out_frames for t in timings)
-    duration = frames / fps
+    duration = float(Fraction(frames) / fps)
+    if duration < MIN_REEL_S:
+        raise ComposeError(f"reel too short: {duration:.2f} s ({frames} frames); the minimum is {MIN_REEL_S:g} s")
     try:
         track = resolve_plan_track(music_root(cfg), plan.music.track)
         info = beats_for(track, cache_dir(music_root(cfg)))
@@ -183,13 +197,15 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
     text = "none" if not plan.cues else ("skipped" if no_text else "rendered")
     video_fp = _sha({"v": COMPOSE_VERSION, "clips": {c: m["fingerprint"] for c, m in rmeta["clips"].items()},
                      "timings": [[t.clip_id, t.out_frames, [vars(p) for p in t.pieces]] for t in timings],
-                     "look": [plan.look, cube_sha, applied.seed if applied else None], "fps": fps,
+                     "look": [plan.look, cube_sha, applied.seed if applied else None], "fps": fps_str(fps),
                      "compose": cfg.compose.model_dump(mode="json")})
+    # subject track files steer caption placement: their content (not just their path) is part of the draft's identity
+    track_shas = {cid: _file_sha(project.root / p.track) for cid, p in camera.clips.items() if p.track}
     unplaced = plan.model_copy(update={"cues": [c.model_copy(update={"placed": None}) for c in plan.cues]})
     fp = _sha({"video": video_fp, "plan": unplaced.model_dump(mode="json"), "music": info.sha256,
                "fonts": _file_sha(catalog_path(fonts_root(cfg))), "mode": mode.model_dump() if isinstance(mode, Point)
                else mode, "text": text, "platforms": names, "rect": [rect.x0, rect.y0, rect.x1, rect.y1],
-               "placement": cfg.placement.model_dump(mode="json"), "min_contrast": cfg.text.min_contrast})
+               "placement": cfg.placement.model_dump(mode="json"), "tracks": track_shas, "min_contrast": cfg.text.min_contrast})
     base = compose_base(project, reel)
     live = generations.current(base)
     if live and not force and not replace_text and (live / "draft.mp4").is_file() and (live / "compose.json").is_file():
@@ -225,7 +241,7 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
             subjects = subject_lookup(project, camera, inputs, timings, size)
             try:
                 captions = build_captions(plan, cfg, fonts_root(cfg), video, video_fp, duration, rect, size,
-                                          subjects, mode, replace_text, run)
+                                          subjects, mode, replace_text, run, track_shas=track_shas)
             except CaptionError as e:
                 raise ComposeError(str(e)) from e
             (gen / "text.ass").write_text(captions.ass)
@@ -248,15 +264,20 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
                 raise ComposeError(f"draft failed: {e}") from e
         if got != frames:
             raise ComposeError(f"draft has {got} frames, the timeline {frames}")
+        if abs(measured["lufs"] - cfg.compose.loudness_lufs) > LOUDNESS_TOLERANCE:
+            raise ComposeError(f"the draft's music measures {measured['lufs']:g} LUFS, more than {LOUDNESS_TOLERANCE:g} LU "
+                               f"from the target {cfg.compose.loudness_lufs:g}; the track is too peaky or too short "
+                               "for that loudness here (pick another passage or track)")
         report = {
             "version": COMPOSE_VERSION, "reel": reel, "fingerprint": fp, "video_fingerprint": video_fp,
-            "draft": str(draft), "fps": fps, "frames": frames, "duration_s": round(duration, 4),
+            "draft": str(draft), "fps": fps_json(fps), "fps_exact": fps_str(fps), "frames": frames, "duration_s": round(duration, 4),
             "size": list(size), "look": plan.look, "text": text, "renderer": binary,
             "clips": [{"id": t.clip_id, "start_s": round(t.start_s, 4), "end_s": round(t.end_s, 4),
                        "frames": t.out_frames, "pieces": [vars(p) for p in t.pieces]} for t in timings],
             "beats": {"ok": beats_ok, "track": track.name, "bpm": info.bpm, "start_s": plan.music.start_s,
                       "cuts": [vars(c) for c in cuts]},
-            "music": {**audio, "track": str(track), "track_sha256": info.sha256, "draft_lufs": measured["lufs"],
+            "plan_digest": plan_digest(plan),
+            "music": {**audio, "track": str(track), "track_id": plan.music.track, "start_s": plan.music.start_s, "track_sha256": info.sha256, "draft_lufs": measured["lufs"],
                       "draft_true_peak": measured["true_peak"],
                       "short_by_s": round(max(0.0, plan.music.start_s + duration - info.duration_s), 3)},
             "platforms": names, "safe_rect": [rect.x0, rect.y0, rect.x1, rect.y1],

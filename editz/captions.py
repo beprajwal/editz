@@ -75,7 +75,7 @@ def subject_lookup(project: Project, camera: CameraFile, inputs: list[ClipInput]
     for inp, tm in zip(inputs, timings):
         path = camera.clips[inp.clip.id]
         tracks, fps = load_tracks(project, path)
-        poses = poses_for(path, frame_times(inp), inp.fps) if tracks else []
+        poses = poses_for(path, frame_times(inp), float(inp.rate)) if tracks else []
         per_clip.append((tm, inp, tracks, fps, poses))
 
     def at(t: float) -> tuple[Box, ...]:
@@ -84,7 +84,7 @@ def subject_lookup(project: Project, camera: CameraFile, inputs: list[ClipInput]
                 if not tracks:
                     return ()
                 src = tm.source_time(t)
-                k = min(len(poses) - 1, max(0, math.floor(src * inp.fps + 0.5) - inp.f0))
+                k = min(len(poses) - 1, max(0, math.floor(src * float(inp.rate) + 0.5) - inp.f0))
                 return subject_boxes(tracks, src, poses[k], frame, fps)
         return ()
 
@@ -114,7 +114,8 @@ def _basis(**parts) -> str:
 
 def build_captions(plan: ReelPlan, cfg: Config, fonts_root: Path, video: Path, video_fingerprint: str,
                    duration_s: float, rect: SafeRect, frame: tuple[int, int], subjects: Subjects,
-                   mode: str | Point | None = None, replace: bool = False, run: BytesRunner = run_bytes) -> Captions:
+                   mode: str | Point | None = None, replace: bool = False, run: BytesRunner = run_bytes,
+                   track_shas: dict | None = None) -> Captions:
     if not plan.cues:
         return Captions(ass.document(frame, {}, []), [], {}, [])
     try:
@@ -170,7 +171,7 @@ def build_captions(plan: ReelPlan, cfg: Config, fonts_root: Path, video: Path, v
         if position == "auto":
             basis = _basis(text=cue.text, role=cue.role, style=st.model_dump(mode="json"), size=size, start=cue.start_s,
                            end=end, video=video_fingerprint, rect=[rect.x0, rect.y0, rect.x1, rect.y1], align=align,
-                           max_width=max_width, file=file.sha256, placement=pc.model_dump(mode="json"))
+                           max_width=max_width, file=file.sha256, tracks=track_shas or {}, placement=pc.model_dump(mode="json"))
             if cue.placed is not None and cue.placed.basis == basis and not replace:
                 spot = Spot(cue.placed.x, cue.placed.y, cue.placed.align, lay((cue.placed.x, cue.placed.y),
                                                                               cue.placed.align))
