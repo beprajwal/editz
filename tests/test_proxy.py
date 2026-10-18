@@ -215,13 +215,18 @@ def test_changed_projection_config_rebuilds_proxy(tmp_path: Path, monkeypatch):
     monkeypatch.setattr(proxy_module, "require_probe", lambda p, s: object())
     monkeypatch.setattr(proxy_module, "make_sdk_proxy", fake_sdk)
     cfg = Config(proxy=ProxyConfig(width=960, no_lrv="sdk"))
-    run_proxy(project, cfg)  # meta.json has no fingerprint: rebuilt
-    expected = proxy_fingerprint(project, project.source(SID), cfg.proxy)
+    image = {"id": "img1"}
+    capture = lambda cmd, t: (0, json.dumps([image]), "")  # noqa: E731  (container image inspect)
+    run_proxy(project, cfg, capture=capture)  # meta.json has no fingerprint: rebuilt
+    expected = proxy_fingerprint(project, project.source(SID), cfg.proxy, "img1")
     assert len(calls) == 1 and load_meta(project, SID).fingerprint == expected
-    run_proxy(project, cfg)  # now current: skipped
+    run_proxy(project, cfg, capture=capture)  # now current: skipped
     assert len(calls) == 1
-    run_proxy(project, Config(proxy=ProxyConfig(width=480, no_lrv="sdk")))  # width changed: rebuilt
+    image["id"] = "img2"  # the SDK image was rebuilt: SDK proxies are stale
+    run_proxy(project, cfg, capture=capture)
     assert len(calls) == 2
+    run_proxy(project, Config(proxy=ProxyConfig(width=480, no_lrv="sdk")), capture=capture)  # width changed
+    assert len(calls) == 3
 
 
 def test_fingerprint_covers_geometry_inputs_and_lrv(tmp_path: Path):
@@ -235,6 +240,53 @@ def test_fingerprint_covers_geometry_inputs_and_lrv(tmp_path: Path):
     assert proxy_fingerprint(project, src, ProxyConfig(hwaccel="none")) == base  # decode path, same pixels
     project.host_path(src.files[0]).write_bytes(b"other footage")
     assert proxy_fingerprint(project, src, ProxyConfig()) != base
+
+
+def test_fingerprint_covers_mtime_and_sdk_image(tmp_path: Path):
+    import os
+    project = new_project(tmp_path)
+    src = project.source(SID)
+    base = proxy_fingerprint(project, src, ProxyConfig())
+    path = project.host_path(src.files[0])
+    st = path.stat()
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 5_000_000_000))  # same size, newer content
+    assert proxy_fingerprint(project, src, ProxyConfig()) != base
+    sdk = ProxyConfig(no_lrv="sdk")
+    assert proxy_fingerprint(project, src, sdk, "img1") != proxy_fingerprint(project, src, sdk, "img2")
+    assert proxy_fingerprint(project, src, ProxyConfig(), "img1") == proxy_fingerprint(project, src, ProxyConfig(), "img2")
+    from editz.proxy import sdk_image_id
+    from editz.config import SdkConfig
+    assert sdk_image_id(SdkConfig(), lambda c, t: (0, '[{"id": "abc"}]', "")) == "abc"
+    assert sdk_image_id(SdkConfig(), lambda c, t: (1, "", "no such image")) == SdkConfig().image
+
+
+@needs_ffmpeg
+def test_hwaccel_failure_retries_in_software(tmp_path: Path):
+    project = new_project(tmp_path, lrv=equirect_clip(tmp_path / "eq.mp4"))
+    seen = []
+
+    def stream(cmd, on_line):
+        seen.append("-hwaccel" in cmd)
+        if "-hwaccel" in cmd:
+            return 1  # the hardware decoder choked
+        return subprocess.run(cmd, capture_output=True).returncode
+
+    made, _ = run_proxy(project, CFG, stream=stream)
+    assert seen == [True, False] and len(made) == 1 and proxy_path(project, SID).stat().st_size > 0
+    seen.clear()
+    with pytest.raises(ProxyError):
+        run_proxy(project, CFG, force=True, stream=lambda cmd, on_line: (seen.append(1), 130)[1])  # Ctrl-C: no retry
+    assert seen == [1]
+
+
+@needs_ffmpeg
+def test_proxy_is_stale_when_settings_change(tmp_path: Path):
+    from editz.proxy import proxy_is_stale
+    project = new_project(tmp_path, lrv=equirect_clip(tmp_path / "eq.mp4"))
+    assert not proxy_is_stale(project, CFG, project.source(SID))  # no proxy yet: nothing to warn about
+    run_proxy(project, CFG)
+    assert not proxy_is_stale(project, CFG, project.source(SID))
+    assert proxy_is_stale(project, Config(proxy=ProxyConfig(width=480, yaw=30)), project.source(SID))
 
 
 @needs_ffmpeg

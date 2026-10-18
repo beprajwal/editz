@@ -13,7 +13,7 @@ from editz.candidates import CandidatesError, candidates_path, current_candidate
 from editz.config import (
     Config, SdkConfig, find_config_path, load_config, models_root, music_root, projects_root,
 )
-from editz.doctor import analysis_checks, run_checks
+from editz.doctor import analysis_checks, default_runner, run_checks
 from editz.ff import FFmpegError
 from editz.import_stitched import import_stitched
 from editz.jamendo import fetch as jamendo_fetch
@@ -25,7 +25,7 @@ from editz.preview import PreviewError, render_preview
 from editz.probe import ProbeError, run_probe
 from editz.proc import run_passthrough
 from editz.project import AddReport, Project, ProjectError, add_sources, create_project, load_project, relink as relink_sources
-from editz.proxy import ProxyError, run_proxy
+from editz.proxy import ProxyError, proxy_is_stale, run_proxy
 from editz.runtime import build_build_cmd, build_builder_start_cmd, build_cleanup_cmds, build_run_cmd, parse_mount
 from editz.status import stage
 from editz.stitch import StitchError, StitchJob, parse_jobs, run_stitch_jobs
@@ -162,7 +162,7 @@ def doctor() -> None:
     """Check the runtime, Rosetta, SDK image, ffmpeg, software GL, librosa and the vision extra."""
     cfg, path = _load_config()
     typer.echo(f"config: {path}" if path else "config: defaults (no config.toml found)")
-    checks = run_checks(cfg.sdk) + analysis_checks(models_root(cfg) / cfg.track.model)
+    checks = run_checks(cfg.sdk) + analysis_checks(models_root(cfg) / cfg.track.model, run=default_runner)
     for c in checks:
         mark = "ok  " if c.ok else "FAIL"
         typer.echo(f"[{mark}] {c.name}" + (f"  {c.detail}" if c.detail else ""))
@@ -391,6 +391,10 @@ def preview_view(
 def candidates(project_name: ProjectArg, force: ForceOpt = False) -> None:
     """Rank 2-8 s windows across all sources -> candidates.json + keyframes/ (needs `editz proxy`)."""
     cfg, project = _project(project_name)
+    for source in project.manifest.sources:
+        if source.kind != "photo" and proxy_is_stale(project, cfg, source):
+            typer.echo(f"  ! {source.id}: the proxy was made from other inputs or [proxy] settings than the current "
+                       f"ones; run `editz proxy {project.name}` to refresh it", err=True)
     try:
         with stage(project.root, "candidates") as run:
             result = None if force else current_candidates(project, cfg)

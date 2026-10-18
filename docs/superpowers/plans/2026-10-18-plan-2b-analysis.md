@@ -99,6 +99,7 @@
    - 2:1 without black corners → `equirect`.
    - 1:2 → `dfisheye_tb`.
    - Per-lens FOV 193° (`fisheye_fov`) and yaw offset 0 (`yaw`) are assumptions; `v360_extra` handles rotated or mirrored circles.
+   - Known limitation (reviewed, not fixed): the layout vote treats a frame as blank only when its luma std is < 4, so a night clip whose frames are all dark but not flat can vote `dfisheye` on an equirect LRV (or the reverse). Set `[proxy] layout` for night footage.
 2. **Non-X5 telemetry.** For other cameras or firmware, the header units apply, with inference only where the headers are silent or contradictory (cadence, never coverage), and an alignment check of `first_timestamp` against the gyro clock (Task 8). X5 GPS units are unverified (the real file has no GPS).
 3. **Proxy time = source time.** True for `.insv` proxies (same file). For LRV proxies it is assumed. SDK proxies keep every n-th frame at `fps / n`.
 4. **No-LRV proxies come from the `.insv` by default.** This uses ffmpeg geometry, not the SDK's calibration. That is fine for scouting under the coordinate contract; `[proxy] no_lrv = "sdk"` restores the spec's TEMPLATE stitch.

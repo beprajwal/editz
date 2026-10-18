@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from editz.config import SdkConfig
 from editz.doctor import SHIM_VERSION_SCRIPT, analysis_checks, run_checks
 
@@ -137,3 +139,20 @@ def test_analysis_checks_with_vision_and_missing_librosa(tmp_path):
     checks = analysis_checks(tmp_path / "yolo26n.pt", find_spec=lambda name: None if name == "librosa" else object())
     assert [(c.name, c.ok) for c in checks] == [("librosa", False), ("vision extra", True), ("YOLO weights", True)]
     assert "not downloaded yet" in checks[2].detail
+
+
+FFMPEG_OK = (0, " ... scdet  V->V x\n .S signalstats V->V y\n .S v360 V->V z\n V....D libx264 H.264\n")
+
+
+def test_ffmpeg_checks():
+    ok = analysis_checks(Path("w.pt"), find_spec=lambda n: None, run=lambda cmd, t: FFMPEG_OK)
+    assert [(c.name, c.ok) for c in ok[1:3]] == [("ffmpeg filters", True), ("ffmpeg libx264", True)]
+    bad = analysis_checks(Path("w.pt"), find_spec=lambda n: None, run=lambda cmd, t: (0, " .S v360 V->V z\n"))
+    assert [(c.name, c.ok) for c in bad[1:3]] == [("ffmpeg filters", False), ("ffmpeg libx264", False)]
+    assert "scdet, signalstats" in bad[1].detail
+
+
+def test_vision_extra_needs_torch_and_lap():
+    only_ultra = lambda n: object() if n in ("librosa", "ultralytics") else None  # noqa: E731
+    checks = analysis_checks(Path("w.pt"), find_spec=only_ultra)
+    assert (checks[1].name, checks[1].ok) == ("vision extra", False) and "torch, lap missing" in checks[1].detail
