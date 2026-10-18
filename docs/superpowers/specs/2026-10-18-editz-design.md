@@ -12,13 +12,12 @@ Turn a folder of Insta360 X5 360° footage into finished Instagram Reels with mi
 **In scope**
 - Insta360 X5 `.insv` input (with or without `.LRV` proxies)
 - Travel/landscape and action/sports content
-- Output: an edit plan, on-screen text (hook, captions, CTA), and cuts synced to user-supplied music
+- Output: an edit plan, on-screen text (hook, captions, CTA), and cuts synced to music (no-copyright library tracks or trending audio)
 - Two human checkpoints, skippable with `--auto`
 - Runs locally on an Apple silicon Mac (macOS 26+), with MediaSDK inside a Linux amd64 container
 
 **Out of scope (for now)**
 - Voiceover / TTS
-- Picking music automatically from the internet, and trending Instagram audio (added by hand when posting)
 - Posting to Instagram
 - GPU or cloud stitching (not planned; everything runs locally)
 - Other camera models
@@ -30,7 +29,7 @@ Turn a folder of Insta360 X5 360° footage into finished Instagram Reels with mi
 - MediaSDK has built-in stitch types (TEMPLATE, OPTFLOW, DYNAMICSTITCH, AI), FlowState stabilisation, direction lock, denoise, deflicker, defringe, ColorPlus, cooling-shell removal, and base colour controls (exposure, highlights, shadows, contrast, brightness, blackpoint, saturation, vibrance, warmth, tint, definition).
 - **InsMetaDataSDK 2.0.2** (Linux x86_64) reads GPS, gyro, exposure, and timelapse PTS data from `.insv` files, plus the camera type, firmware, and serial number.
 - Compute: no NVIDIA GPU. MediaSDK runs on the CPU under Rosetta. Full-resolution X5 stitches will be slow, so the expensive work runs only on the selected footage.
-- Instagram audio: only user-supplied licensed or royalty-free tracks from `music/`.
+- Music: any track in `music/` (no-copyright library tracks and trending audio alike); no licensing checks.
 
 ## Architecture
 
@@ -42,7 +41,7 @@ Approach: **a deterministic Python CLI (`editz`) plus a Claude Agent SDK orchest
 editz/            # Python package + typer CLI (deterministic media tools)
 agents/           # Agent SDK orchestrator + subagent prompts + schemas
 container/        # Containerfile: ubuntu amd64 + MediaSDK .deb + InsMetaDataSDK + small C++ shims
-music/            # user tracks (gitignored)
+music/            # music library: tracks + music.json catalog (gitignored)
 luts/             # reusable look library: <name>.cube + <name>.json (gitignored)
 fonts/            # font library: synced OFL fonts + your own, with fonts.json catalog (gitignored)
 projects/<name>/  # per-job state (gitignored)
@@ -102,6 +101,15 @@ A project holds any number of `.insv` files (different clips, days, or shoots), 
 - **QA:** checks on sampled frames that every caption is legible, inside the safe zone, and not covering the subject; failures send `compose` back for re-placement.
 - **Preview and override:** checkpoint 1 shows the hook rendered on a real still in the chosen fonts. `--font "<display>[,<body>]"` overrides the pick.
 
+### Music
+
+- **Library:** `music/` holds any audio files. `editz music scan` builds `music/music.json`: BPM, beat grid, energy curve, duration, mood/genre tags, and a `trending` or `no-copyright` tag.
+- **No-copyright tracks:** `editz music fetch --mood <mood> [--bpm <range>]` pulls Creative Commons tracks from the Jamendo API (free client ID in `config.toml`) into the library. Files you get elsewhere (YouTube Audio Library, Pixabay, NCS) are dropped into `music/` and picked up by `scan`.
+- **Trending audio:** drop the track into `music/trending/`, or add it with `editz music add <file> --trending`. Instagram has no public trending-audio API, so the trending list is whatever you add.
+- **Choosing:** the Director picks the track from the reel's mood, pacing and length (matching BPM and energy to the cut), preferring `trending` tracks when one fits. `--music <name>` forces a track. The plan records the track, the start offset into it, and why.
+- **Cut to the song:** cuts land on beats, the hook lands on the first drop or downbeat, and the reel ends on a phrase boundary, with a fade if needed.
+- **Two exports:** `final/reel.mp4` has the music mixed in. `final/reel_silent.mp4` has none, plus `final/audio_cue.txt` (track name + start offset). Use the silent one to attach the same trending sound inside Instagram: the cuts already sit on its beats, and Instagram counts in-app sounds towards the trend.
+
 ### Multiple reels
 
 One reel per project by default; `editz run --reels N` makes N reels from the same footage. Analysis (probe → telemetry → proxy → candidates → Scout) runs once and is shared. The Director is called once with N and returns N plans that keep clip overlap between reels low (each reel gets a distinct hook and clip set; the same moment is reused only when the shortlist is too small). Checkpoint 1 reviews all N plans on one page. A clip range reused across reels hits the `stitched/` cache when its params match, so it is stitched once. Running `editz run --reels N` later on a finished project adds reels `k+1…N` without redoing earlier ones.
@@ -153,7 +161,8 @@ If the spike passes but is too slow, the pipeline still works: the stitch runs o
 | `editz telemetry` | container | Extract gyro/GPS/exposure → `telemetry/*.parquet` |
 | `editz proxy` | Mac / container | LRV present: ffmpeg `v360=dfisheye:equirect` → 1920×960. No LRV: MediaSDK TEMPLATE stitch at 1920×960 |
 | `editz candidates` | Mac | Score over time, find peaks, output 2–8s windows plus 4–6 flat keyframes each → `candidates.json` |
-| `editz beats` | Mac | librosa beat grid + energy curve per track in `music/` (cached) |
+| `editz music scan` / `fetch` / `add` | Mac | Build the music catalog (librosa BPM, beats, energy, tags); fetch CC tracks from Jamendo; add a track, optionally tagged `--trending` |
+| `editz beats` | Mac | Beat grid + energy curve for one track (cached; agent tool) |
 | `editz preview-view` | Mac | Render a flat view (yaw/pitch/fov) of a proxy at time t (agent tool) |
 | `editz track` | Mac | YOLO + ByteTrack on proxy frames → subject yaw/pitch over time (agent tool) |
 | `editz grade-preview` | Mac | Render a still with base and look settings applied (agent tool) |
@@ -166,8 +175,8 @@ If the spike passes but is too slow, the pipeline still works: the stitch runs o
 | `editz text-preview` | Mac | Render hook/caption text on a still with a font pair and style (agent tool) |
 | `editz import-stitched` | Mac | Fallback: import equirectangular MP4s exported from Insta360 Studio into `stitched/` |
 | `editz compose` | Mac | Concatenate clips, speed ramps (`setpts` + frame blending), ASS text via libass, music mix (fades, −14 LUFS) → `draft.mp4` |
-| `editz export` | Mac | 1080×1920, H.264 High, 30 fps, ~12 Mbps, AAC 48 kHz, `+faststart` → `final/reel.mp4` |
-| `editz run [--from <stage>] [--auto] [--length 30] [--reels 1] [--use <glob>] [--must <file>[@in-out]] [--look <name>] [--font <display>[,<body>]] [--captions <mode>]` | Mac | Run the orchestrator end to end; target reel length in seconds (default 30) and number of reels (default 1) |
+| `editz export` | Mac | 1080×1920, H.264 High, 30 fps, ~12 Mbps, AAC 48 kHz, `+faststart` → `final/reel.mp4` + `final/reel_silent.mp4` + `final/audio_cue.txt` |
+| `editz run [--from <stage>] [--auto] [--length 30] [--reels 1] [--use <glob>] [--must <file>[@in-out]] [--look <name>] [--font <display>[,<body>]] [--captions <mode>] [--music <name>]` | Mac | Run the orchestrator end to end; target reel length in seconds (default 30) and number of reels (default 1) |
 
 ### Candidate scoring
 
@@ -186,7 +195,7 @@ All agents are defined in `agents/` with a prompt, a tool allowlist, and a Pydan
 | Agent | Default model | Input | Tools | Output |
 |---|---|---|---|---|
 | Scout | claude-sonnet-5-5 | `candidates.json` + keyframes | image viewing | `scout.json`: score 0–10, tags (reveal, jump, speed, golden-hour, …), best yaw/pitch, one-line description |
-| Director | claude-opus-5-5 | `scout.json`, track beat grids, font catalog, target length (default 30 s), reel count N | `editz beats`, `editz text-preview` | one `plan.json` per reel: ordered clips (source, in/out, speed ramp), beat-aligned cuts, hook text, captions, CTA, font pair + text style, track, intent per clip |
+| Director | claude-opus-5-5 | `scout.json`, music catalog, font catalog, target length (default 30 s), reel count N | `editz beats`, `editz text-preview` | one `plan.json` per reel: ordered clips (source, in/out, speed ramp), beat-aligned cuts, hook text, captions, CTA, font pair + text style, track, intent per clip |
 | Colorist | claude-sonnet-5-5 | 3 stills per clip | `editz grade-preview` | `grade.json`: pass 1 MediaSDK base params per clip; pass 2 three look options (one recommended), each baked to `luts/<name>.cube` |
 | Cameraman | claude-sonnet-5-5 | proxy per clip, Scout yaw/pitch hints, Director intent | `editz track`, `editz preview-view` | `camera.json`: yaw/pitch/fov keyframes per clip |
 | Editor/QA | claude-sonnet-5-5 | `draft.mp4` sampled at 2 fps, `plan.json` | image viewing | pass/fail + issues `{stage, clip, time, issue}` |
