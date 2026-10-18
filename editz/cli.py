@@ -9,9 +9,11 @@ from editz import __version__
 from editz import config as config_mod
 from editz.config import Config, SdkConfig, find_config_path, load_config, projects_root
 from editz.doctor import run_checks
+from editz.probe import ProbeError, run_probe
 from editz.proc import run_passthrough
 from editz.project import AddReport, Project, ProjectError, add_sources, create_project, load_project
 from editz.runtime import build_build_cmd, build_builder_start_cmd, build_cleanup_cmds, build_run_cmd, parse_mount
+from editz.status import stage
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
@@ -164,3 +166,32 @@ def add(
         raise _fail(str(e)) from e
     typer.echo(f"{project.name}: {len(report.added)} added, {len(report.lrv_attached)} LRV attached")
     _print_report(project, report)
+
+
+ProjectArg = Annotated[str, typer.Argument(help="Project name or path.")]
+ForceOpt = Annotated[bool, typer.Option("--force", help="Redo work even if outputs exist.")]
+
+
+@app.command()
+def probe(project_name: ProjectArg, force: ForceOpt = False) -> None:
+    """Read media info per source (ins-probe in the container) -> probe.json."""
+    cfg, project = _project(project_name)
+    result = None
+    try:
+        with stage(project.root, "probe") as run:
+            result, probed = run_probe(project, cfg.sdk, force=force)
+            if not probed:
+                run.skip("probe.json already covers every source")
+            bad = [p.id for p in result.sources.values() if not p.ok]
+            if bad:
+                raise ProbeError(f"probe failed for: {', '.join(bad)}")
+    except (ProbeError, ProjectError) as e:
+        for p in result.sources.values() if result else []:
+            if not p.ok:
+                typer.echo(f"  {p.id}: {p.error}", err=True)
+        raise _fail(str(e)) from e
+    for p in result.sources.values():
+        mark = "*" if p.id in probed else " "
+        typer.echo(f"{mark} {p.id}: {p.kind} {p.width}x{p.height} {p.fps:g} fps {p.duration_ms / 1000:g} s "
+                   f"({p.frame_count} frames)")
+

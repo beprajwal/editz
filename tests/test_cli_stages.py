@@ -1,0 +1,53 @@
+import json
+from pathlib import Path
+
+from typer.testing import CliRunner
+
+import editz.cli as cli
+import editz.config as config_mod
+from editz.cli import app
+from editz.probe import ProbeFile, SourceProbe
+from editz.status import read_status
+
+runner = CliRunner()
+SID = "VID_20261012_101500_007"
+
+
+def _new(tmp_path: Path):
+    card = tmp_path / "card"
+    card.mkdir()
+    (card / "VID_20261012_101500_00_007.insv").write_bytes(b"x")
+    assert runner.invoke(app, ["new", "trip", str(card)]).exit_code == 0
+    return config_mod.REPO_ROOT / "projects" / "trip"
+
+
+def _probe_file(ok=True):
+    return ProbeFile(sources={SID: SourceProbe(id=SID, kind="video", ok=ok, error=None if ok else "E_OPEN_FILE: x",
+                                               width=7680, height=3840, fps=30.0, duration_ms=10000,
+                                               frame_count=300)})
+
+
+def test_probe_prints_and_records_ok(tmp_path: Path, monkeypatch):
+    root = _new(tmp_path)
+    monkeypatch.setattr(cli, "run_probe", lambda project, cfg, force: (_probe_file(), [SID]))
+    result = runner.invoke(app, ["probe", "trip"])
+    assert result.exit_code == 0, result.output
+    assert f"* {SID}: video 7680x3840 30 fps 10 s (300 frames)" in result.output
+    assert read_status(root, "probe").status == "ok"
+
+
+def test_probe_up_to_date_is_skipped(tmp_path: Path, monkeypatch):
+    root = _new(tmp_path)
+    monkeypatch.setattr(cli, "run_probe", lambda project, cfg, force: (_probe_file(), []))
+    assert runner.invoke(app, ["probe", "trip"]).exit_code == 0
+    assert read_status(root, "probe").status == "skipped"
+
+
+def test_probe_failure_exits_1_and_records_failed(tmp_path: Path, monkeypatch):
+    root = _new(tmp_path)
+    monkeypatch.setattr(cli, "run_probe", lambda project, cfg, force: (_probe_file(ok=False), [SID]))
+    result = runner.invoke(app, ["probe", "trip"])
+    assert result.exit_code == 1
+    assert "E_OPEN_FILE: x" in result.output
+    assert read_status(root, "probe").status == "failed"
+
