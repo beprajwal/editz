@@ -31,7 +31,7 @@ from editz.project import Project
 from editz.raster import BytesRunner, RasterError, ffmpeg_argv, rgb_of, run_ff, run_bytes
 from editz.reel import ClipInput
 from editz.reframe import frame_times
-from editz.textpreview import WEIGHTS
+from editz.textpreview import MAX_SIZE_FRACTION, WEIGHTS
 from editz.timeline import ClipTiming
 from editz.track import SubjectTrack, TrackFile
 
@@ -147,10 +147,20 @@ def build_captions(plan: ReelPlan, cfg: Config, fonts_root: Path, video: Path, v
         floor = ass.min_size(cue.role, h)
         if size < floor:
             raise CaptionError(f"{cue.role} text must be at least {floor} px at this frame height (got {size})")
+        cap = round(MAX_SIZE_FRACTION * h)
+        if size > cap:
+            raise CaptionError(f"{cue.role} size {size} px is more than {MAX_SIZE_FRACTION:.0%} of the frame height "
+                               f"({cap} px)")
         align = cue.align or pc.align
         max_width = cue.max_width or pc.max_width
         position = cue.position or mode or plan.placement or pc.mode
-        probe = ass.style_for("box" if st.preset == "auto" else st.preset, size, "#FFFFFF", "#000000")
+        probe_preset = "box" if st.preset == "auto" else st.preset
+        # Plan 2c's shrink-to-fit (down to the role's minimum), judged mid-frame: the size is then fixed for placement
+        requested = size
+        size, _, _ = ass.fit(metrics, cue.text, size, floor, lambda sz: ass.style_for(probe_preset, sz, "#FFFFFF",
+                                                                                      "#000000"), rect, frame,
+                             "middle", align)
+        probe = ass.style_for(probe_preset, size, "#FFFFFF", "#000000")
 
         def lay(pos, al, _m=metrics, _t=cue.text, _s=size, _p=probe, _w=max_width):
             return ass.layout(_m, _t, _s, _p, rect, frame, pos, al, _w).box
@@ -189,15 +199,21 @@ def build_captions(plan: ReelPlan, cfg: Config, fonts_root: Path, video: Path, v
         events.append(ass.Event(name, laid, cue.start_s, end, st.animation))
         fonts.append(fpath)
         missing = metrics.missing(cue.text)
+        inside = laid.inside
+        if missing:  # a fallback font draws these: widths are estimates, so demand a 5% margin (as textpreview)
+            tight = SafeRect(round(rect.x0 + 0.05 * rect.width), round(rect.y0 + 0.05 * rect.height),
+                             round(rect.x1 - 0.05 * rect.width), round(rect.y1 - 0.05 * rect.height))
+            inside = tight.contains(*laid.box)
         items[idx] = {
             "role": cue.role, "text": cue.text, "start_s": cue.start_s, "end_s": end,
             "mode": "auto" if position == "auto" else (position if isinstance(position, str) else "point"),
             "x": round(((laid.box[0] + laid.box[2]) / 2) / w, 4), "y": round(((laid.box[1] + laid.box[3]) / 2) / h, 4),
             "align": al, "reused": reused, "cost": scored.cost if scored else None,
             "parts": scored.parts if scored else None, "lines": laid.lines, "box": list(laid.box),
-            "inside_safe_zone": laid.inside, "overflow": laid.overflow,
+            "inside_safe_zone": inside, "overflow": laid.overflow,
             "subject_overlap": round(max(overlap(laid.box, s.subjects) for s in samples), 4),
-            "family": family.family, "font_file": file.path, "size": size, "min_size": floor, "style": preset,
+            "family": family.family, "font_file": file.path, "size": size, "requested_size": requested,
+            "min_size": floor, "style": preset,
             "animation": st.animation, "contrast": choice.as_dict(),
             "contrast_ok": choice.contrast_ratio >= cfg.text.min_contrast,
             **({"missing_glyphs": missing} if missing else {}),
