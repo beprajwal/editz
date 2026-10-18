@@ -27,7 +27,7 @@ A team of Claude subagents works over a deterministic media CLI:
 
 Stitching, cleanup and stabilisation run through the official **Insta360 MediaSDK**. It's a Linux x86_64 library, so editz runs it in a lightweight amd64 container (Apple's [`container`](https://github.com/apple/container), under Rosetta) on an Apple silicon Mac. Everything runs locally, and no GPU is needed.
 
-> **Status: early development.** The container foundation works: the MediaSDK image builds and software-GL stitching is verified. The project, probe, telemetry and stitch commands are in progress. Analysis, look/text, compose and the agent loop come next. See [Roadmap](#roadmap).
+> **Status: early development.** The container foundation and the project/probe/telemetry/stitch commands work, verified on a real X5 clip. Analysis, look/text, compose and the agent loop come next. See [Roadmap](#roadmap).
 
 ## How it works
 
@@ -68,6 +68,16 @@ uv run editz sdk -m ~/Movies/editz/samples:/in:ro -m ./out:/out -- \
   MediaSDKTest -inputs /in/clip.insv -output /out/clip.mp4 -stitch_type optflow -disable_cuda
 ```
 
+Work with a project:
+
+```bash
+uv run editz new trip ~/Movies/editz/footage/        # links .insv/.lrv/.insp, writes projects/trip/project.json
+uv run editz add trip ~/Movies/editz/more-footage/   # adds new recordings; `editz relink` if footage moves
+uv run editz probe trip                              # frames, fps, duration per source
+uv run editz telemetry trip                          # gyro / exposure / GPS → parquet
+uv run editz stitch-frames trip --job job.json       # full-quality stitch of selected frames → stitched/<key>/
+```
+
 Measure stitch speed on your machine:
 
 ```bash
@@ -106,9 +116,9 @@ Brand assets live in `docs/assets/`: `logo.svg`, `banner.svg` (README header), `
 
 | Plan | Scope | State |
 | --- | --- | --- |
-| 1 | Container foundation, `build-image` / `sdk` / `doctor`, stitch spike | ✅ done (video throughput still to measure) |
-| 2a | Projects, C++ SDK shims, `probe` / `telemetry` / `stitch-frames` / `import-stitched` | 🚧 in progress |
-| 2b | `proxy`, `candidates`, `beats`, `music`, `track` | planned |
+| 1 | Container foundation, `build-image` / `sdk` / `doctor`, stitch spike | ✅ done — GO, ~0.9 fps DYNAMICSTITCH+FlowState at 3840×1920 (10-frame sample) |
+| 2a | Projects, C++ SDK shims, `probe` / `telemetry` / `stitch-frames` / `import-stitched` | ✅ done (real X5 video verified) |
+| 2b | `proxy`, `candidates`, `beats`, `music`, `track` | 🚧 next |
 | 2c | Looks and `.cube` LUT library, font library, text previews | planned |
 | 2d | `reframe`, `compose` (dynamic captions, beat sync), `export` | planned |
 | 3 | Agent orchestrator, five subagents, checkpoints, `--reels` / `--auto` | planned |
