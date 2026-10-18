@@ -27,7 +27,10 @@ def ffprobe_cmd(path: Path) -> list[str]:
 def _rate(value: str | None) -> float | None:
     if not value or value in ("0/0", "0"):
         return None
-    return round(float(Fraction(value)), 6)
+    try:
+        return round(float(Fraction(value)), 6)
+    except (ValueError, ZeroDivisionError):
+        return None
 
 
 def _float(value) -> float | None:

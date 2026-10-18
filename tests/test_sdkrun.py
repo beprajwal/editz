@@ -53,3 +53,45 @@ def test_json_lines_skips_noise():
 def test_explain_exit():
     assert "memory" in explain_exit(137)
     assert explain_exit(2) == "exit 2"
+
+
+def test_explain_exit_timeout_and_missing():
+    assert "timed out" in explain_exit(124)
+    assert "shim missing" in explain_exit(127)
+
+
+def test_parse_line():
+    from editz.sdkrun import parse_line
+
+    assert parse_line(' {"a": 1} ') == {"a": 1}
+    assert parse_line("[1/6] hi") is None and parse_line("{bad") is None and parse_line("{}") == {}
+
+
+def test_guest_unknown_path_is_project_error(tmp_path: Path):
+    import pytest
+
+    from editz.project import ProjectError
+
+    layout = layout_for(_project(tmp_path), [])
+    with pytest.raises(ProjectError, match="not mounted"):
+        layout.guest(tmp_path / "nope")
+
+
+def test_layout_bad_root_chars_is_project_error(tmp_path: Path):
+    import pytest
+
+    from editz.project import ProjectError
+
+    project = _project(tmp_path)
+    moved = project.root.parent / "we=ird"
+    project.root.rename(moved)
+    project.root = moved
+    with pytest.raises(ProjectError, match="','|'='"):
+        layout_for(project, [])
+
+
+def test_capture_runner_reexported():
+    import editz.proc
+    import editz.sdkrun
+
+    assert editz.sdkrun.CaptureRunner is editz.proc.CaptureRunner

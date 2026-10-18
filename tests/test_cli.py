@@ -188,3 +188,12 @@ def test_doctor_prints_config_line(monkeypatch, tmp_path: Path):
     monkeypatch.setenv("EDITZ_CONFIG", str(p))
     result = runner.invoke(app, ["doctor"])
     assert result.stdout.splitlines()[0] == f"config: {p}"
+
+
+def test_build_image_failure_prints_cleanup_hint(monkeypatch, tmp_path: Path):
+    monkeypatch.chdir(tmp_path)
+    _fake_repo(monkeypatch, tmp_path, with_file=True)
+    monkeypatch.setattr(cli, "run_passthrough", lambda cmd: 1 if cmd[1] == "build" else 0)
+    result = runner.invoke(app, ["build-image"])
+    assert result.exit_code == 1
+    assert "container builder stop; container builder delete; container image prune" in result.output

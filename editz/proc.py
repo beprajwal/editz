@@ -57,32 +57,63 @@ def run_passthrough(cmd: list[str]) -> int:
         return _stop(proc)
 
 
-def _pump(stream: IO[str], on_line: Callable[[str], None]) -> None:
+CaptureRunner = Callable[[list[str], int], tuple[int, str, str]]
+
+_TEXT = {"text": True, "encoding": "utf-8", "errors": "replace"}
+
+
+def _pump(stream: IO[str], on_line: Callable[[str], None], errors: list[BaseException]) -> None:
+    """Hand lines to on_line. A raising callback must not stop the drain (the child would block on a full pipe)."""
     for line in stream:
-        on_line(line.rstrip("\n"))
+        try:
+            on_line(line.rstrip("\n"))
+        except BaseException as e:  # noqa: BLE001 - stored and re-raised by the caller
+            if not errors:
+                errors.append(e)
 
 
 def run_streaming(cmd: list[str], on_line: Callable[[str], None]) -> int:
     """Like run_passthrough, but stdout is read line by line and handed to on_line (stderr is inherited)."""
-    proc = _spawn(cmd, stdout=subprocess.PIPE, text=True, bufsize=1)
+    proc = _spawn(cmd, stdout=subprocess.PIPE, bufsize=1, **_TEXT)
     if proc is None:
         return 127
-    reader = threading.Thread(target=_pump, args=(proc.stdout, on_line), daemon=True)
+    errors: list[BaseException] = []
+    reader = threading.Thread(target=_pump, args=(proc.stdout, on_line, errors), daemon=True)
     reader.start()
     try:
         code = proc.wait()
     except KeyboardInterrupt:
         code = _stop(proc)
     reader.join(timeout=5)
+    if errors:
+        raise errors[0]  # after the child is reaped and the pipe drained
     return code
 
 
 def run_capture(cmd: list[str], timeout: int) -> tuple[int, str, str]:
-    """Run to completion, capturing stdout and stderr separately. Never raises for a missing binary or timeout."""
-    try:
-        p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
-    except FileNotFoundError:
+    """Run to completion, capturing stdout and stderr separately.
+
+    Never raises for a missing binary or timeout (124). The child gets its own session; a timeout or
+    Ctrl-C stops it with the same SIGINT -> SIGTERM -> SIGKILL escalation as run_passthrough (Ctrl-C returns 130).
+    """
+    proc = _spawn(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **_TEXT)
+    if proc is None:
         return 127, "", f"`{cmd[0]}` not found on PATH — run `editz doctor`"
+    try:
+        out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        return 124, "", f"timed out after {timeout}s: {' '.join(cmd)}"
-    return p.returncode, p.stdout, p.stderr
+        _stop(proc)
+        out, err = _drain(proc)
+        return 124, out, f"timed out after {timeout}s: {' '.join(cmd)}\n{err}"
+    except KeyboardInterrupt:
+        _stop(proc)
+        out, err = _drain(proc)
+        return 130, out, err
+    return proc.returncode, out, err
+
+
+def _drain(proc: subprocess.Popen) -> tuple[str, str]:
+    try:
+        return proc.communicate(timeout=5)
+    except (subprocess.TimeoutExpired, KeyboardInterrupt):
+        return "", ""

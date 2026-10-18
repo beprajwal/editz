@@ -100,3 +100,56 @@ def test_source_lookup_error_lists_known(tmp_path: Path, card: Path):
     project, _ = create_project(tmp_path / "p", "trip", [card])
     with pytest.raises(ProjectError, match="VID_20261012_101500_007"):
         project.source("nope")
+
+
+def test_add_extends_recording_with_new_stream(tmp_path: Path):
+    (a,) = touch(tmp_path / "c", "VID_20261012_101500_00_007.insv")
+    project, _ = create_project(tmp_path / "p", "trip", [a], now=lambda: T1)
+    touch(tmp_path / "c", "VID_20261012_101500_10_007.insv")
+    report = add_sources(project, [tmp_path / "c"], now=lambda: T2)
+    assert report.extended == ["VID_20261012_101500_007"] and report.warnings == []
+    assert project.source("VID_20261012_101500_007").files == [
+        "VID_20261012_101500_00_007.insv", "VID_20261012_101500_10_007.insv"]
+    assert (project.sources_dir / "VID_20261012_101500_10_007.insv").is_symlink()
+    assert load_project(tmp_path / "p", "trip").source("VID_20261012_101500_007").files[1].endswith("10_007.insv")
+
+
+def test_add_lrv_only_attaches_to_existing_recording(tmp_path: Path):
+    (a,) = touch(tmp_path / "c", "VID_20261012_101500_00_007.insv")
+    project, _ = create_project(tmp_path / "p", "trip", [a])
+    (lrv,) = touch(tmp_path / "d", "LRV_20261012_101500_01_007.lrv")
+    report = add_sources(project, [lrv])
+    assert report.lrv_attached == ["VID_20261012_101500_007"] and report.warnings == []
+    assert project.source("VID_20261012_101500_007").lrv == "LRV_20261012_101500_01_007.lrv"
+    (stray,) = touch(tmp_path / "d", "LRV_20261012_130000_01_009.lrv")
+    assert "no matching .insv" in add_sources(project, [stray]).warnings[0]
+
+
+def test_add_warns_and_continues_on_missing_target(tmp_path: Path):
+    (a,) = touch(tmp_path / "c1", "VID_20261012_101500_00_007.insv")
+    project, _ = create_project(tmp_path / "p", "trip", [a])
+    a.unlink()
+    touch(tmp_path / "c3", "VID_20261012_101500_00_007.insv", "VID_20261012_101500_10_007.insv")
+    touch(tmp_path / "c2", "VID_20261013_080000_00_001.insv")
+    report = add_sources(project, [tmp_path / "c3", tmp_path / "c2"])
+    assert report.added == ["VID_20261013_080000_001"]
+    assert "editz relink" in report.warnings[0]
+
+
+def test_relink_repoints_missing_targets(tmp_path: Path):
+    from editz.project import relink
+
+    (a,) = touch(tmp_path / "old", "VID_20261012_101500_00_007.insv")
+    project, _ = create_project(tmp_path / "p", "trip", [tmp_path / "old"])
+    a.unlink()
+    touch(tmp_path / "new", "VID_20261012_101500_00_007.insv")
+    relinked, missing = relink(project, [tmp_path / "new"])
+    assert relinked == ["VID_20261012_101500_00_007.insv"] and missing == []
+    assert project.host_path("VID_20261012_101500_00_007.insv").parent == (tmp_path / "new").resolve()
+    (tmp_path / "new" / "VID_20261012_101500_00_007.insv").unlink()
+    assert relink(project, [tmp_path / "new"]) == ([], ["VID_20261012_101500_00_007.insv"])
+
+
+def test_load_path_without_manifest_says_no_project(tmp_path: Path):
+    with pytest.raises(ProjectError, match="no project at"):
+        load_project(tmp_path / "p", str(tmp_path / "nowhere"))

@@ -24,7 +24,9 @@ PHOTO_EXT = ".insp"
 LRV_EXT = ".lrv"
 SOURCE_EXTS = (VIDEO_EXT, PHOTO_EXT, LRV_EXT)
 
-_NAME_RE = re.compile(r"^(?P<prefix>VID|IMG|LRV)_(?P<date>\d{8})_(?P<time>\d{6})_(?P<lens>\d{2})_(?P<seq>\d{3})$", re.I)
+# Assumption 1 (see the plan): VID_/IMG_/LRV_ names. Insta360 also writes a "PRO_" prefix for Pro-mode
+# recordings (PRO_VID_..., PRO_LRV_...); unconfirmed on X5, accepted here so those still group with their LRV.
+_NAME_RE = re.compile(r"^(?:PRO_)?(?P<prefix>VID|IMG|LRV)_(?P<date>\d{8})_(?P<time>\d{6})_(?P<lens>\d{2})_(?P<seq>\d{3})$", re.I)
 _PROJECT_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
 
@@ -95,8 +97,8 @@ def _group_id(kind: str, rec: tuple[str, ...]) -> str:
     return f"{prefix}_{rec[0]}_{rec[1]}_{rec[2]}"
 
 
-def group_sources(files: Sequence[Path]) -> tuple[list[SourceGroup], list[str]]:
-    """Group files into recordings: multi-stream .insv/.insp in lens order, plus the matching .lrv."""
+def _group(files: Sequence[Path]) -> tuple[list[SourceGroup], list[tuple[str, Path]], list[str]]:
+    """Group files into recordings. Returns (groups, orphan LRVs as (recording id, path), warnings)."""
     mains: dict[tuple, list[tuple[str, Path]]] = {}
     lrvs: dict[tuple, list[Path]] = {}
     warnings: list[str] = []
@@ -109,16 +111,30 @@ def group_sources(files: Sequence[Path]) -> tuple[list[SourceGroup], list[str]]:
     groups: list[SourceGroup] = []
     for (kind, rec), members in mains.items():
         members.sort(key=lambda lf: (lf[0], lf[1].name))
+        gid = _group_id(kind, rec)
+        for (lens_a, a), (lens_b, b) in zip(members, members[1:]):
+            if lens_a == lens_b:
+                raise ProjectError(
+                    f"{gid}: two files for lens {lens_a}: {a} and {b} (the same name from two folders?); "
+                    "add them separately or remove one"
+                )
+        if members[0][0] != "00":
+            warnings.append(f"{gid}: no lens 00 stream (have {', '.join(f.name for _, f in members)})")
         lrv_list = sorted(lrvs.pop((kind, rec), []))
         if len(lrv_list) > 1:
             warnings.append(f"several LRVs for {_group_id(kind, rec)}; using {lrv_list[0].name}")
         groups.append(SourceGroup(
             id=_group_id(kind, rec), kind=kind, files=[f for _, f in members], lrv=lrv_list[0] if lrv_list else None,
         ))
-    for lrv_list in lrvs.values():
-        for f in lrv_list:
-            warnings.append(f"skipping {f.name}: no matching .insv")
+    orphans = [(_group_id(kind, rec), f) for (kind, rec), fl in lrvs.items() for f in fl]
     groups.sort(key=lambda g: g.id)
+    return groups, orphans, warnings
+
+
+def group_sources(files: Sequence[Path]) -> tuple[list[SourceGroup], list[str]]:
+    """Group files into recordings: multi-stream .insv/.insp in lens order, plus the matching .lrv."""
+    groups, orphans, warnings = _group(files)
+    warnings += [f"skipping {f.name}: no matching .insv" for _, f in orphans]
     return groups, warnings
 
 
@@ -194,6 +210,7 @@ class AddReport:
     added: list[str] = field(default_factory=list)
     lrv_attached: list[str] = field(default_factory=list)
     unchanged: list[str] = field(default_factory=list)
+    extended: list[str] = field(default_factory=list)
     warnings: list[str] = field(default_factory=list)
 
 
@@ -205,7 +222,7 @@ def project_dir(root: Path, name: str) -> Path:
 def load_project(root: Path, name_or_path: str) -> Project:
     """Load by name under `root`, or by a path to a project folder."""
     candidate = Path(name_or_path).expanduser()
-    if "/" in name_or_path and (candidate / "project.json").is_file():
+    if "/" in name_or_path:
         pdir = candidate.resolve()
     else:
         pdir = project_dir(root, name_or_path)
@@ -239,7 +256,19 @@ def _apply(project: Project, groups: Sequence[SourceGroup], now: datetime, repor
             by_id[g.id] = src
             report.added.append(g.id)
             continue
-        if [project.host_path(n) for n in existing.files] != g.files:
+        try:
+            current = [project.host_path(n) for n in existing.files]
+        except ProjectError as e:
+            report.warnings.append(f"{g.id}: {e}; skipped (re-point links with `editz relink`)")
+            continue
+        if current != g.files:
+            if set(current) < set(g.files):  # strict subset: the recording gained streams
+                existing.files = [_link(project, f) for f in g.files]
+                report.extended.append(g.id)
+                if g.lrv and existing.lrv is None:
+                    existing.lrv = _link(project, g.lrv)
+                    report.lrv_attached.append(g.id)
+                continue
             report.warnings.append(f"{g.id} is already in the project with different files; skipped")
             continue
         if g.lrv and existing.lrv is None:
@@ -275,9 +304,50 @@ def create_project(
 def add_sources(
     project: Project, srcs: Sequence[Path], now: Callable[[], datetime] = lambda: datetime.now(UTC)
 ) -> AddReport:
-    groups, warnings = group_sources(collect_files(srcs))
+    groups, orphans, warnings = _group(collect_files(srcs))
     report = AddReport(warnings=warnings)
     project.sources_dir.mkdir(exist_ok=True)
+    by_id = {s.id: s for s in project.manifest.sources}
+    for sid, lrv in orphans:  # an LRV alone can complete a recording that is already in the project
+        existing = by_id.get(sid)
+        if existing is None:
+            report.warnings.append(f"skipping {lrv.name}: no matching .insv")
+        elif existing.lrv is None:
+            existing.lrv = _link(project, lrv)
+            report.lrv_attached.append(sid)
+        else:
+            report.unchanged.append(sid)
     _apply(project, groups, now(), report)
     project.save()
     return report
+
+
+def relink(project: Project, dirs: Sequence[Path]) -> tuple[list[str], list[str]]:
+    """Re-point sources/ symlinks whose target is gone at same-named files in `dirs` (non-recursive).
+
+    Returns (relinked names, names still missing).
+    """
+    found: dict[str, Path] = {}
+    for d in dirs:
+        d = d.expanduser()
+        if not d.is_dir():
+            raise ProjectError(f"not a folder: {d}")
+        for f in sorted(d.iterdir()):
+            if f.is_file() and f.suffix.lower() in SOURCE_EXTS:
+                found.setdefault(f.name, f.resolve())
+    relinked: list[str] = []
+    missing: list[str] = []
+    names = [n for s in project.manifest.sources for n in s.files + ([s.lrv] if s.lrv else [])]
+    for name in names:
+        link = project.sources_dir / name
+        if link.exists():  # target present
+            continue
+        target = found.get(name)
+        if target is None:
+            missing.append(name)
+            continue
+        check_mountable(target)
+        link.unlink(missing_ok=True)
+        link.symlink_to(target)
+        relinked.append(name)
+    return relinked, missing

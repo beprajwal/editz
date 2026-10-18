@@ -27,3 +27,16 @@ def test_failed_write_keeps_old_file(tmp_path: Path):
         pass
     assert read_json(p) == {"v": 1}
     assert [f.name for f in tmp_path.iterdir()] == ["x.json"]
+
+
+def test_written_file_is_world_readable_and_synced(tmp_path: Path, monkeypatch):
+    import os
+    import stat
+
+    synced = []
+    real = os.fsync
+    monkeypatch.setattr(os, "fsync", lambda fd: (synced.append(fd), real(fd))[1])
+    p = tmp_path / "x.json"
+    write_json(p, {"v": 1})
+    assert stat.S_IMODE(p.stat().st_mode) == 0o644
+    assert synced

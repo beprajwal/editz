@@ -48,3 +48,9 @@ def test_probe_file_uses_runner(tmp_path: Path):
 def test_probe_file_error(tmp_path: Path):
     with pytest.raises(ValueError, match="Invalid data"):
         probe_file(tmp_path / "a.mp4", run=lambda c, t: (1, "", "Invalid data found"))
+
+
+def test_rate_tolerates_garbage():
+    from editz.ffprobe import _rate
+
+    assert _rate("1/0") is None and _rate("abc") is None and _rate("30/1") == 30.0

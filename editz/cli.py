@@ -11,7 +11,7 @@ from editz.config import Config, SdkConfig, find_config_path, load_config, proje
 from editz.doctor import run_checks
 from editz.probe import ProbeError, run_probe
 from editz.proc import run_passthrough
-from editz.project import AddReport, Project, ProjectError, add_sources, create_project, load_project
+from editz.project import AddReport, Project, ProjectError, add_sources, create_project, load_project, relink as relink_sources
 from editz.runtime import build_build_cmd, build_builder_start_cmd, build_cleanup_cmds, build_run_cmd, parse_mount
 from editz.status import stage
 from editz.telemetry import TelemetryError, run_telemetry
@@ -76,6 +76,8 @@ def _print_report(project: Project, report: AddReport) -> None:
         src = project.source(sid)
         extra = f" + {src.lrv}" if src.lrv else ""
         typer.echo(f"  + {sid} ({src.kind}: {', '.join(src.files)}{extra})")
+    for sid in report.extended:
+        typer.echo(f"  ~ {sid}: extended to {', '.join(project.source(sid).files)}")
     for sid in report.lrv_attached:
         typer.echo(f"  ~ {sid}: attached {project.source(sid).lrv}")
     for sid in report.unchanged:
@@ -101,12 +103,22 @@ def build_image(
     if start:
         typer.echo(" ".join(start))
         if run_passthrough(start) != 0:
-            typer.echo("warning: could not start the builder with the configured resources; continuing", err=True)
+            typer.echo(
+                "note: could not start the builder with the configured resources (already running?); continuing",
+                err=True,
+            )
     cmd = build_build_cmd(cfg.sdk, container_dir)
     typer.echo(" ".join(cmd))
     code = run_passthrough(cmd)
-    if code != 0 or keep_builder:
+    if code != 0:
+        typer.echo(
+            "build failed. To reclaim the builder's cache run: "
+            "container builder stop; container builder delete; container image prune",
+            err=True,
+        )
         raise typer.Exit(code)
+    if keep_builder:
+        raise typer.Exit(0)
     for cleanup in build_cleanup_cmds(cfg.sdk):
         typer.echo(" ".join(cleanup))
         run_passthrough(cleanup)  # best effort: a failed cleanup must not fail a good build
@@ -165,8 +177,29 @@ def add(
         report = add_sources(project, src)
     except ProjectError as e:
         raise _fail(str(e)) from e
-    typer.echo(f"{project.name}: {len(report.added)} added, {len(report.lrv_attached)} LRV attached")
+    typer.echo(
+        f"{project.name}: {len(report.added)} added, {len(report.extended)} extended, "
+        f"{len(report.lrv_attached)} LRV attached"
+    )
     _print_report(project, report)
+
+
+@app.command()
+def relink(
+    name: Annotated[str, typer.Argument(help="Existing project name or path.")],
+    folder: Annotated[list[Path], typer.Argument(help="Folders to search (non-recursive) for moved footage.")],
+) -> None:
+    """Re-point source links whose files moved (e.g. a card copied to another drive)."""
+    _, project = _project(name)
+    try:
+        relinked, missing = relink_sources(project, folder)
+    except ProjectError as e:
+        raise _fail(str(e)) from e
+    for n in relinked:
+        typer.echo(f"  relinked {n}")
+    for n in missing:
+        typer.echo(f"  still missing {n}", err=True)
+    typer.echo(f"{project.name}: {len(relinked)} relinked, {len(missing)} still missing")
 
 
 ProjectArg = Annotated[str, typer.Argument(help="Project name or path.")]

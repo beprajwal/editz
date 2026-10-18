@@ -125,3 +125,90 @@ def test_run_capture_missing_binary_and_timeout():
     assert proc.run_capture(["/nonexistent/bin"], 5)[0] == 127
     code, _, err = proc.run_capture([sys.executable, "-c", "import time; time.sleep(5)"], 1)
     assert code == 124 and "timed out" in err
+
+
+def _guarded(fn, seconds=20):
+    """Run fn in a thread; fail instead of hanging the suite."""
+    import threading
+
+    box: dict = {}
+
+    def target():
+        try:
+            box["value"] = fn()
+        except BaseException as e:  # noqa: BLE001
+            box["error"] = e
+
+    t = threading.Thread(target=target, daemon=True)
+    t.start()
+    t.join(seconds)
+    assert not t.is_alive(), "hung"
+    return box
+
+
+def test_run_streaming_raising_callback_does_not_hang_and_is_reraised():
+    calls = []
+
+    def bad(line):
+        calls.append(line)
+        raise RuntimeError("boom")
+
+    box = _guarded(lambda: proc.run_streaming(
+        [sys.executable, "-c", "import sys\nfor i in range(20000): print('x' * 20)"], bad))
+    assert isinstance(box.get("error"), RuntimeError)
+    assert len(calls) == 20000  # drained fully despite the failures
+
+
+def test_run_streaming_invalid_utf8_is_replaced():
+    lines: list[str] = []
+    code = proc.run_streaming(
+        [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'ok \\xff\\xfe\\n'); sys.stdout.flush()"],
+        lines.append)
+    assert code == 0 and lines == ["ok ��"]
+
+
+def test_run_capture_invalid_utf8_is_replaced():
+    code, out, _ = proc.run_capture(
+        [sys.executable, "-c", "import sys; sys.stdout.buffer.write(b'a\\xffb')"], 30)
+    assert code == 0 and out == "a�b"
+
+
+def test_run_capture_timeout_stops_child_politely(tmp_path):
+    marker = tmp_path / "got-sigint"
+    script = (
+        "import signal, time, pathlib\n"
+        f"def h(*a):\n    pathlib.Path({str(marker)!r}).write_text('x'); raise SystemExit(0)\n"
+        "signal.signal(signal.SIGINT, h)\n"
+        "print('ready', flush=True)\n"
+        "time.sleep(30)\n"
+    )
+    code, out, err = proc.run_capture([sys.executable, "-c", script], 2)
+    assert code == 124 and "timed out" in err
+    assert marker.exists()  # SIGINT was forwarded before any escalation
+
+
+def test_run_capture_ctrl_c_returns_130(monkeypatch):
+    class P:
+        returncode = None
+        events: list = []
+
+        def communicate(self, timeout=None):
+            if not self.events:
+                self.events.append("c")
+                raise KeyboardInterrupt
+            return "o", "e"
+
+        def wait(self, timeout=None):
+            return 0
+
+        def send_signal(self, sig):
+            self.events.append(("sig", sig))
+
+    p = P()
+    monkeypatch.setattr(proc.subprocess, "Popen", lambda cmd, **kw: p)
+    assert proc.run_capture(["x"], 5) == (130, "o", "e")
+    assert ("sig", signal.SIGINT) in p.events
+
+
+def test_capture_runner_alias_lives_in_proc():
+    assert proc.CaptureRunner is not None

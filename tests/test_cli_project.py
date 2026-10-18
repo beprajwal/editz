@@ -56,3 +56,27 @@ def test_add_reports_unchanged(tmp_path: Path):
     result = runner.invoke(app, ["add", "trip", str(card)])
     assert result.exit_code == 0, result.output
     assert "= VID_20261012_101500_007 (already in project)" in result.output
+
+
+def test_add_extended_and_relink(tmp_path: Path):
+    card = _card(tmp_path)
+    runner.invoke(app, ["new", "trip", str(card)])
+    (card / "VID_20261012_101500_10_007.insv").write_bytes(b"x")
+    result = runner.invoke(app, ["add", "trip", str(card)])
+    assert result.exit_code == 0, result.output
+    assert "1 extended" in result.output and "~ VID_20261012_101500_007: extended to" in result.output
+    moved = tmp_path / "moved"
+    card.rename(moved)
+    result = runner.invoke(app, ["relink", "trip", str(moved)])
+    assert result.exit_code == 0, result.output
+    assert "3 relinked, 0 still missing" in result.output
+
+
+def test_relink_reports_still_missing(tmp_path: Path):
+    card = _card(tmp_path)
+    runner.invoke(app, ["new", "trip", str(card)])
+    card.rename(tmp_path / "gone")
+    empty = tmp_path / "empty"
+    empty.mkdir()
+    result = runner.invoke(app, ["relink", "trip", str(empty)])
+    assert result.exit_code == 0 and "still missing VID_20261012_101500_00_007.insv" in result.output
