@@ -102,3 +102,21 @@ def test_parse_mount_rejects_missing_host_path(tmp_path: Path):
 def test_parse_mount_rejects_colon_in_host_path(tmp_path: Path):
     with pytest.raises(ValueError, match="':'"):
         parse_mount(f"{tmp_path}:extra:/in:ro")
+
+
+def test_builder_start_cmd_uses_configured_resources():
+    from editz.runtime import build_builder_start_cmd
+    assert build_builder_start_cmd(SdkConfig(cpus=6, memory="12g")) == [
+        "container", "builder", "start", "--cpus", "6", "--memory", "12g",
+    ]
+    assert build_builder_start_cmd(SdkConfig(runtime="docker")) is None
+
+
+def test_cleanup_cmds_per_runtime():
+    from editz.runtime import build_cleanup_cmds
+    assert build_cleanup_cmds(SdkConfig()) == [
+        ["container", "builder", "stop"],
+        ["container", "builder", "delete", "--force"],
+        ["container", "image", "prune"],
+    ]
+    assert build_cleanup_cmds(SdkConfig(runtime="docker")) == [["docker", "image", "prune", "--force"]]

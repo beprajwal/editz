@@ -69,3 +69,21 @@ def build_build_cmd(cfg: SdkConfig, context: Path) -> list[str]:
     return _base(cfg, "build") + [
         "--tag", cfg.image, "--file", str(context / "Containerfile"), str(context),
     ]
+
+
+def build_builder_start_cmd(cfg: SdkConfig) -> list[str] | None:
+    """apple/container only: give the builder VM the configured CPUs/memory (its defaults are tiny)."""
+    if cfg.runtime != "container":
+        return None
+    return ["container", "builder", "start", "--cpus", str(cfg.cpus), "--memory", cfg.memory]
+
+
+def build_cleanup_cmds(cfg: SdkConfig) -> list[list[str]]:
+    """After a good build: drop the builder (its cache reached ~44 GB in the spike) and dangling images."""
+    if cfg.runtime == "container":
+        return [
+            ["container", "builder", "stop"],
+            ["container", "builder", "delete", "--force"],
+            ["container", "image", "prune"],
+        ]
+    return [["docker", "image", "prune", "--force"]]
