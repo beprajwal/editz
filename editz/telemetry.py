@@ -29,7 +29,25 @@ SCHEMAS: dict[str, pa.Schema] = {
 }
 
 
-PARQUET_METADATA = {"unit": "raw-sdk"}  # timestamps are exactly as the SDK reports them (units differ per stream)
+# Timestamp units, recorded with their provenance in each parquet's metadata (`timestamp_unit`,
+# `unit_source`) and in summary.json (`first_timestamp_unit[_source]`). Values are stored as the SDK reports
+# them; readers convert (editz/timebase.py).
+# DOCUMENTED: InsMetaDataSDK 2.0.2 headers. exposure/timelapse "in milliseconds"; gps contradictory (field
+#   `timestampMs`, comment "in seconds"); gyro not stated; GetFirstTimeStamp "used for GyroData", "return ms".
+# VERIFIED: what a real file showed, overriding the headers. Insta360 X5, fw v0.8.50_build1
+#   (VID_20250416_143628_00_005.insv, 24.44 s): gyro 1 kHz from 1823976 to 26547507, exposure 25 Hz from
+#   1833394, first_timestamp 2033409: one microsecond clock, with 0.209 s of gyro pre-roll.
+DOCUMENTED_UNITS = {"gyro": "undocumented", "gps": "ms|s", "exposure": "ms", "timelapse": "ms", "first_timestamp": "ms"}
+VERIFIED_UNITS = {"Insta360 X5": {"gyro": "us", "exposure": "us", "first_timestamp": "us"}}
+DOCUMENTED_SOURCE = "InsMetaDataSDK 2.0.2 headers"
+VERIFIED_SOURCE = "verified on an Insta360 X5 file (fw v0.8.50_build1)"
+
+
+def timestamp_units(camera_type: str) -> dict[str, tuple[str, str]]:
+    """stream (and "first_timestamp") -> (unit, provenance) for a camera."""
+    verified = VERIFIED_UNITS.get(camera_type, {})
+    return {k: (verified[k], VERIFIED_SOURCE) if k in verified else (v, DOCUMENTED_SOURCE)
+            for k, v in DOCUMENTED_UNITS.items()}
 
 
 class TelemetryError(Exception):
@@ -40,7 +58,9 @@ class TelemetryError(Exception):
         self.done = done or []
 
 
-def csv_to_parquet(csv_path: Path, parquet_path: Path, schema: pa.Schema) -> int:
+def csv_to_parquet(
+    csv_path: Path, parquet_path: Path, schema: pa.Schema, unit: tuple[str, str] = ("undocumented", "unknown")
+) -> int:
     """Convert one shim CSV with a fixed schema (header-only CSVs give empty, typed tables). Returns rows."""
     table = pacsv.read_csv(
         csv_path,
@@ -50,7 +70,8 @@ def csv_to_parquet(csv_path: Path, parquet_path: Path, schema: pa.Schema) -> int
             quoted_strings_can_be_null=False,
         ),
     ).select(schema.names)
-    pq.write_table(table.cast(schema).replace_schema_metadata(PARQUET_METADATA), parquet_path)
+    metadata = {"timestamp_unit": unit[0], "unit_source": unit[1]}
+    pq.write_table(table.cast(schema).replace_schema_metadata(metadata), parquet_path)
     return table.num_rows
 
 
@@ -73,8 +94,10 @@ def extract_one(project: Project, source: Source, cfg: SdkConfig, capture: Captu
     if not result["ok"]:
         raise TelemetryError(f"{source.id}: {result.get('error')}: {result.get('message')}")
     rows = {}
+    units = timestamp_units(result["camera_type"])
     for stream, schema in SCHEMAS.items():
-        rows[stream] = csv_to_parquet(raw / result["files"][stream], out_dir / f"{stream}.parquet", schema)
+        rows[stream] = csv_to_parquet(raw / result["files"][stream], out_dir / f"{stream}.parquet", schema,
+                                      units[stream])
     shutil.rmtree(raw)
     warnings = [
         f"{stream}: shim reported {result['counts'][stream]} rows, parquet has {n}"
@@ -89,6 +112,8 @@ def extract_one(project: Project, source: Source, cfg: SdkConfig, capture: Captu
         "firmware": result["firmware"],
         "serial": result["serial"],
         "first_timestamp": result["first_timestamp"],
+        "first_timestamp_unit": units["first_timestamp"][0],
+        "first_timestamp_unit_source": units["first_timestamp"][1],
         "counts": rows,
         "files": {stream: f"{stream}.parquet" for stream in SCHEMAS},
     }

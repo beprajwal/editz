@@ -7,7 +7,9 @@ import pytest
 from editz.config import SdkConfig
 from editz.fsutil import read_json
 from editz.project import create_project
-from editz.telemetry import SCHEMAS, TelemetryError, csv_to_parquet, run_telemetry, summary_path
+from editz.telemetry import (
+    SCHEMAS, TelemetryError, csv_to_parquet, run_telemetry, summary_path, timestamp_units,
+)
 
 VIDEO = "VID_20261012_101500_00_007.insv"
 GYRO_CSV = "timestamp,ax,ay,az,gx,gy,gz\n5460211,-0.82,-0.69,0.07,0.017,0.027,-0.129\n5461211,-0.82,-0.68,0.07,0.021,0.022,-0.121\n"
@@ -90,8 +92,17 @@ def test_run_telemetry_error(tmp_path: Path):
 
 def test_parquet_carries_unit_metadata(tmp_path: Path):
     (tmp_path / "gyro.csv").write_text(GYRO_CSV)
-    csv_to_parquet(tmp_path / "gyro.csv", tmp_path / "gyro.parquet", SCHEMAS["gyro"])
-    assert pq.read_schema(tmp_path / "gyro.parquet").metadata[b"unit"] == b"raw-sdk"
+    csv_to_parquet(tmp_path / "gyro.csv", tmp_path / "gyro.parquet", SCHEMAS["gyro"], ("us", "verified"))
+    meta = pq.read_schema(tmp_path / "gyro.parquet").metadata
+    assert (meta[b"timestamp_unit"], meta[b"unit_source"]) == (b"us", b"verified")
+
+
+def test_units_known_camera_vs_documented():
+    x5 = timestamp_units("Insta360 X5")
+    assert x5["gyro"][0] == x5["exposure"][0] == x5["first_timestamp"][0] == "us"
+    assert x5["gps"] == ("ms|s", "InsMetaDataSDK 2.0.2 headers")  # no GPS on the verified file
+    other = timestamp_units("Insta360 X4")
+    assert (other["gyro"][0], other["exposure"][0], other["first_timestamp"][0]) == ("undocumented", "ms", "ms")
 
 
 def test_count_mismatch_is_a_warning(tmp_path: Path):
@@ -134,3 +145,12 @@ def test_telemetry_reruns_when_recording_gained_streams(tmp_path: Path):
     (summary,) = run_telemetry(project, SdkConfig(), capture=fake)
     assert summary["inputs"] == [VIDEO, "VID_20261012_101500_10_007.insv"]
     assert run_telemetry(project, SdkConfig(), capture=fake) == []
+
+
+def test_summary_records_first_timestamp_unit(tmp_path: Path):
+    project = _project(tmp_path)
+    run_telemetry(project, SdkConfig(), capture=FakeTelemetry(project))  # camera_type "Insta360 X5"
+    summary = read_json(summary_path(project, "VID_20261012_101500_007"))
+    assert summary["first_timestamp_unit"] == "us" and "verified" in summary["first_timestamp_unit_source"]
+    meta = pq.read_schema(project.telemetry_dir / "VID_20261012_101500_007" / "gyro.parquet").metadata
+    assert meta[b"timestamp_unit"] == b"us"
