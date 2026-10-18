@@ -16,7 +16,11 @@ import hashlib
 import io
 import os
 import re
-from dataclasses import dataclass
+import shutil
+import urllib.error
+import urllib.request
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Literal
 
@@ -275,3 +279,211 @@ def pick_file(fam: FontFamily, weight: int = 400, italic: bool = False) -> FontF
     if not pool:
         raise FontError(f"{fam.family} has no font files")
     return min(pool, key=lambda f: (abs(f.weight - weight), -f.weight))
+
+
+# ---- The curated Google Fonts set and `editz fonts sync` --------------------------------------------------
+
+GOOGLE_FONTS_REPO = "https://github.com/google/fonts"
+GOOGLE_FONTS_COMMIT = "47d54ca1ebb14fd864695f1d39dc734f39017c33"  # main, 2026-10-16
+RAW_URL = "https://raw.githubusercontent.com/google/fonts/{commit}/{path}"
+HTTP_TIMEOUT = 60
+Getter = Callable[[str], bytes]
+
+
+@dataclass(frozen=True)
+class CuratedFile:
+    name: str  # file name in the repo folder
+    sha256: str  # of the file at GOOGLE_FONTS_COMMIT
+    instances: tuple[int, ...] = ()  # variable font: weights to instantiate; () = a static file, used as is
+
+
+@dataclass(frozen=True)
+class Curated:
+    id: str
+    family: str
+    folder: str  # e.g. "ofl/bebasneue"
+    files: tuple[CuratedFile, ...]
+    tags: tuple[Mood, ...]
+    roles: tuple[Role, ...]
+    license: License = "OFL-1.1"
+
+    @property
+    def license_file(self) -> str:
+        return "LICENSE.txt" if self.license == "Apache-2.0" else "OFL.txt"
+
+
+def _f(name: str, sha: str, *weights: int) -> CuratedFile:
+    return CuratedFile(name, sha, tuple(weights))
+
+
+# The spec's starting set. sha256 values are of the files at GOOGLE_FONTS_COMMIT (checked 2026-10-18).
+CURATED: tuple[Curated, ...] = (
+    Curated("bebas-neue", "Bebas Neue", "ofl/bebasneue", (
+        _f("BebasNeue-Regular.ttf", "08e4623805102d819f58601e46e345648846075e363b2ceb23313c2d1c83ec73"),),
+        ("bold", "energetic", "minimal"), ("display",)),
+    Curated("anton", "Anton", "ofl/anton", (
+        _f("Anton-Regular.ttf", "a4ba3a92350ebb031da0cb47630ac49eb265082ca1bc0450442f4a83ab947cab"),),
+        ("bold", "energetic"), ("display",)),
+    Curated("archivo-black", "Archivo Black", "ofl/archivoblack", (
+        _f("ArchivoBlack-Regular.ttf", "dd9a89a019b4849f66ab75455fe7bdf931311042cbb0f0f97acc061539703180"),),
+        ("bold", "adventurous"), ("display",)),
+    Curated("oswald", "Oswald", "ofl/oswald", (
+        _f("Oswald[wght].ttf", "5b38c246e255a12f5712d640d56bcced0472466fc68983d2d0410ec0457c2817", 400, 500, 600, 700),),
+        ("bold", "adventurous", "minimal"), ("display", "body")),
+    Curated("bungee", "Bungee", "ofl/bungee", (
+        _f("Bungee-Regular.ttf", "c4f5361ce120af3e6b9156d0bf379fa19cda2ea0cd18ac01fd99596c6bf66e3f"),),
+        ("bold", "playful", "energetic"), ("display",)),
+    Curated("montserrat", "Montserrat", "ofl/montserrat", (
+        _f("Montserrat[wght].ttf", "0f7b311b2f3279e4eef9b2f968bcdbab6e28f4daeb1f049f4f278a902bcd82f7",
+           400, 500, 600, 700, 800, 900),),
+        ("minimal", "calm", "adventurous"), ("display", "body")),
+    Curated("poppins", "Poppins", "ofl/poppins", (
+        _f("Poppins-Regular.ttf", "7e65201e9b79159e2300267cc885e16c8dcef2424cdfa09a29bfb0980a94a7ba"),
+        _f("Poppins-Medium.ttf", "90373e7d838d32468438fc3e152dca0bdb12edcab99ea639f158790b1ba1fd05"),
+        _f("Poppins-SemiBold.ttf", "d3bf1bdaf0550e83da9ac0b1d1d9fe6db086835a83aa28578e609a394b9a0286"),
+        _f("Poppins-Bold.ttf", "983676516167748b74de6f4771fb384c664fd913acb8b471122ecacf5da5ea6c"),
+        _f("Poppins-ExtraBold.ttf", "f2ab17c1a63a0ecc12c2461848fc8a469395e3cd2d641803e889c643d9f958e1"),
+        _f("Poppins-Black.ttf", "d82aaaf98a9283f9a8edd24e51173337d8eaf09e25cd3d98831f8ec8461748a1")),
+        ("minimal", "playful"), ("display", "body")),
+    Curated("inter", "Inter", "ofl/inter", (
+        _f("Inter[opsz,wght].ttf", "29160a80ff49ddcab2c97711247e08b1fab27a484a329ce8b813d820dc559031",
+           400, 500, 600, 700, 800, 900),),
+        ("minimal", "calm"), ("body",)),
+    Curated("space-grotesk", "Space Grotesk", "ofl/spacegrotesk", (
+        _f("SpaceGrotesk[wght].ttf", "acad6de1fc93436f5c0f1f4137751ef04f1aea3063e7036535970ffcfbd79f72", 400, 500, 700),),
+        ("minimal", "energetic"), ("display", "body")),
+    Curated("syne", "Syne", "ofl/syne", (
+        _f("Syne[wght].ttf", "ce5ac77142a65cab2248a1a2ebb740b1d4d9c20b52488877d3ff664d1356104a", 400, 600, 700, 800),),
+        ("bold", "elegant", "adventurous"), ("display",)),
+    Curated("playfair-display", "Playfair Display", "ofl/playfairdisplay", (
+        _f("PlayfairDisplay[wght].ttf", "c40f2293766a503bc70cce9e512ef844a4ccb7cbcde792fe2ea31d191917d8d6",
+           400, 700, 900),),
+        ("elegant", "calm"), ("display",)),
+    Curated("dm-serif-display", "DM Serif Display", "ofl/dmserifdisplay", (
+        _f("DMSerifDisplay-Regular.ttf", "8cc3643535edf039aa5d95440a8542735e9197e4f4b8d9303e980fefbf5ab616"),),
+        ("elegant",), ("display",)),
+    Curated("abril-fatface", "Abril Fatface", "ofl/abrilfatface", (
+        _f("AbrilFatface-Regular.ttf", "5971d4a3758a922a9fedc7f6fb825a96341a2e718c45a4b2c9a6b417c8c4dbe9"),),
+        ("elegant", "bold"), ("display",)),
+    Curated("caveat", "Caveat", "ofl/caveat", (
+        _f("Caveat[wght].ttf", "0bdb6b660482d31531b3945849fba5916b3ef8695da7024a9e6b9ee3c4157988", 400, 700),),
+        ("playful", "calm"), ("display",)),
+    Curated("permanent-marker", "Permanent Marker", "apache/permanentmarker", (
+        _f("PermanentMarker-Regular.ttf", "28f82c8a7943cb8e9d599f8554da1d4fc75dbcf69b9885ad6c0611d20c6946c5"),),
+        ("playful", "energetic", "adventurous"), ("display",), license="Apache-2.0"),
+    Curated("pacifico", "Pacifico", "ofl/pacifico", (
+        _f("Pacifico-Regular.ttf", "5b6c0d5334a7bf77dea52b975c5a0c408878c0f7115ed5b6fb151f634b7bf701"),),
+        ("playful", "calm"), ("display",)),
+    Curated("lobster", "Lobster", "ofl/lobster", (
+        _f("Lobster-Regular.ttf", "d6568e697fd50cedc0be04d8aae4127fe95add607e7bff954ca88604be80c205"),),
+        ("playful", "elegant"), ("display",)),
+    Curated("righteous", "Righteous", "ofl/righteous", (
+        _f("Righteous-Regular.ttf", "2ffb3fe5c27d7e6571210b800448c4e234e651b46c6b4426c1bb567e5341348a"),),
+        ("bold", "playful", "energetic"), ("display",)),
+)
+
+
+@dataclass
+class SyncReport:
+    installed: list[str] = field(default_factory=list)
+    unchanged: list[str] = field(default_factory=list)
+
+
+
+def parse_metadata(text: str) -> tuple[str | None, str]:
+    """(category, copyright) from a google/fonts METADATA.pb (protobuf text format)."""
+    cat = re.search(r'^category:\s*"([^"]*)"', text, re.M)
+    cp = re.search(r'copyright:\s*"((?:[^"\\]|\\.)*)"', text)
+    copyright_ = re.sub(r"\\(.)", r"\1", cp.group(1)) if cp else ""
+    return (cat.group(1).lower() if cat else None), copyright_
+
+
+def http_get(url: str) -> bytes:
+    req = urllib.request.Request(url, headers={"User-Agent": "editz-fonts-sync"})
+    try:
+        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
+            return r.read()
+    except (urllib.error.URLError, TimeoutError, OSError) as e:
+        raise FontError(f"download failed: {url}: {e}") from e
+
+
+def _family_ok(root: Path, fam: FontFamily | None, cur: Curated) -> bool:
+    """Is this synced family already installed exactly as pinned (no download needed)?"""
+    if fam is None or fam.source != "google-fonts":
+        return False
+    want = {f"{cur.folder}/{cf.name}@{cf.sha256}" for cf in cur.files}
+    if {f.origin for f in fam.files} != want:
+        return False
+    for f in fam.files:
+        p = font_path(root, f.path)
+        if not p.is_file() or sha256_bytes(p.read_bytes()) != f.sha256:
+            return False
+    return True
+
+
+def _install_family(root: Path, cur: Curated, get: Getter, commit: str) -> FontFamily:
+    def fetch(name: str) -> bytes:
+        return get(RAW_URL.format(commit=commit, path=f"{cur.folder}/{name}"))
+
+    staging = root / f".staging-{cur.id}"
+    shutil.rmtree(staging, ignore_errors=True)
+    rel_dir = f"google/{cur.id}"
+    files: list[FontFile] = []
+    try:
+        category, copyright_ = parse_metadata(fetch("METADATA.pb").decode("utf-8", "replace"))
+        _write(staging / cur.license_file, fetch(cur.license_file))
+        for cf in cur.files:
+            data = fetch(cf.name)
+            if sha256_bytes(data) != cf.sha256:
+                raise FontError(f"{cur.folder}/{cf.name}: sha256 mismatch (got {sha256_bytes(data)[:12]}..., "
+                                f"pinned {cf.sha256[:12]}...); refusing to install")
+            origin = f"{cur.folder}/{cf.name}@{cf.sha256}"
+            outputs = ([(w, instantiate(data, cur.family, w), {"wght": float(w)}) for w in cf.instances]
+                       if cf.instances else [(None, data, None)])
+            for w, blob, inst in outputs:
+                info = font_info(blob)
+                weight = w or info["weight"]
+                fname = (f"{cur.family.replace(' ', '')}-{WEIGHT_NAMES.get(weight, weight)}.ttf"
+                         if cf.instances else cf.name)
+                _write(staging / fname, blob)
+                files.append(FontFile(path=f"{rel_dir}/{fname}", weight=weight, italic=info["italic"],
+                                      ass_name=info["legacy_family"], ass_bold=info["bold"],
+                                      sha256=sha256_bytes(blob), origin=origin, instance=inst))
+        final = root / "google" / cur.id
+        old = root / f".old-{cur.id}"
+        shutil.rmtree(old, ignore_errors=True)
+        final.parent.mkdir(parents=True, exist_ok=True)
+        if final.exists():
+            final.rename(old)
+        try:
+            staging.rename(final)
+        except OSError:
+            if old.exists():
+                old.rename(final)  # put the previous install back
+            raise
+        shutil.rmtree(old, ignore_errors=True)
+    finally:
+        shutil.rmtree(staging, ignore_errors=True)
+    return FontFamily(id=cur.id, family=cur.family, category=category, tags=list(cur.tags), roles=list(cur.roles),
+                      license=cur.license, copyright=copyright_, license_file=f"{rel_dir}/{cur.license_file}",
+                      source="google-fonts", files=sorted(files, key=lambda f: f.weight))
+
+
+def sync_fonts(root: Path, get: Getter = http_get, curated: tuple[Curated, ...] = CURATED,
+               commit: str = GOOGLE_FONTS_COMMIT, force: bool = False) -> SyncReport:
+    """Install (or verify) the curated families; user fonts in the catalog are kept. The catalog is saved after
+    each family, so an interrupted sync keeps what it finished."""
+    root.mkdir(parents=True, exist_ok=True)
+    catalog = load_catalog(root)
+    report = SyncReport()
+    for cur in curated:
+        existing = next((f for f in catalog.families if f.id == cur.id), None)
+        if not force and _family_ok(root, existing, cur):
+            report.unchanged.append(cur.id)
+            continue
+        fam = _install_family(root, cur, get, commit)
+        catalog.families = [f for f in catalog.families if f.id != cur.id] + [fam]
+        catalog.google_fonts_commit = commit
+        save_catalog(root, catalog)
+        report.installed.append(cur.id)
+    return report
