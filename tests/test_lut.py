@@ -92,3 +92,29 @@ def test_read_cube_roundtrips_a_bake(tmp_path: Path):
     table = bake_table("format=gbrp16le,curves=preset=lighter")
     (tmp_path / "x.cube").write_text(cube_text(table, "x"))
     assert np.abs(read_cube(tmp_path / "x.cube") - table).max() < 1e-6
+
+
+@pytest.mark.parametrize(("text", "match"), [
+    ("LUT_3D_SIZE two\n", "line 1"),
+    ("LUT_3D_SIZE\n", "one integer"),
+    ("LUT_3D_SIZE 999\n", "outside 2..256"),
+    ("LUT_3D_SIZE 2\nnan 0 0\n", "non-finite"),
+    ("0 0 0\nLUT_3D_SIZE 2\n", "before LUT_3D_SIZE"),
+    ("TITLE x\n", "missing LUT_3D_SIZE"),
+    ("LUT_3D_SIZE 2\nDOMAIN_MAX 255 255 255\n", "0..1 domain"),
+])
+def test_parse_cube_malformed_is_always_cube_error(text, match):
+    with pytest.raises(CubeError, match=match):
+        parse_cube(text)
+
+
+def test_parse_cube_bom_and_input_range():
+    table = identity_grid(2).reshape(2, 2, 2, 3)
+    text = "﻿" + cube_text(table, "x").replace("LUT_3D_SIZE 2\n", "LUT_3D_SIZE 2\nLUT_3D_INPUT_RANGE 0.0 1.0\n")
+    assert np.array_equal(parse_cube(text), table)
+
+
+def test_read_cube_bad_encoding(tmp_path: Path):
+    (tmp_path / "x.cube").write_bytes(b"\xff\xfe\x00bad")
+    with pytest.raises(CubeError, match="cannot read"):
+        read_cube(tmp_path / "x.cube")

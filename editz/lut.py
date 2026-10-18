@@ -49,7 +49,8 @@ def cube_text(table: np.ndarray, title: str) -> str:
 
 
 def parse_cube(text: str) -> np.ndarray:
-    """Parse a 3D .cube (domain 0..1) into table[b, g, r]."""
+    """Parse a 3D .cube (domain 0..1) into table[b, g, r]. Every malformed input raises CubeError."""
+    text = text.removeprefix("\ufeff")
     size = None
     rows: list[tuple[float, float, float]] = []
     for lineno, raw in enumerate(text.splitlines(), 1):
@@ -57,22 +58,37 @@ def parse_cube(text: str) -> np.ndarray:
         if not line or line.startswith("TITLE"):
             continue
         key, *rest = line.split()
-        if key == "LUT_3D_SIZE":
-            size = int(rest[0])
-        elif key == "LUT_1D_SIZE":
-            raise CubeError("1D LUTs are not supported")
-        elif key in ("DOMAIN_MIN", "DOMAIN_MAX"):
-            want = [0.0] * 3 if key == "DOMAIN_MIN" else [1.0] * 3
-            if [float(v) for v in rest] != want:
-                raise CubeError(f"line {lineno}: only the 0..1 domain is supported")
-        else:
-            try:
-                r, g, b = (float(v) for v in line.split())
-            except ValueError as e:
-                raise CubeError(f"line {lineno}: expected 'R G B', got {raw!r}") from e
-            rows.append((r, g, b))
-    if size is None or not 2 <= size <= 256:
-        raise CubeError("missing or invalid LUT_3D_SIZE")
+        try:
+            if key == "LUT_3D_SIZE":
+                if len(rest) != 1:
+                    raise CubeError(f"line {lineno}: LUT_3D_SIZE takes one integer")
+                size = int(rest[0])
+                if not 2 <= size <= 256:
+                    raise CubeError(f"line {lineno}: LUT_3D_SIZE {size} is outside 2..256")
+            elif key == "LUT_1D_SIZE":
+                raise CubeError("1D LUTs are not supported")
+            elif key in ("LUT_1D_INPUT_RANGE", "LUT_3D_INPUT_RANGE"):
+                continue  # Resolve extension: input range; the 0..1 DOMAIN check below is what matters
+            elif key in ("DOMAIN_MIN", "DOMAIN_MAX"):
+                want = [0.0] * 3 if key == "DOMAIN_MIN" else [1.0] * 3
+                if [float(v) for v in rest] != want:
+                    raise CubeError(f"line {lineno}: only the 0..1 domain is supported (got {key} {' '.join(rest)})")
+            else:
+                if size is None:
+                    raise CubeError(f"line {lineno}: data before LUT_3D_SIZE")
+                vals = line.split()
+                if len(vals) != 3:
+                    raise ValueError("expected three values")
+                r, g, b = (float(v) for v in vals)
+                if not all(math.isfinite(v) for v in (r, g, b)):
+                    raise CubeError(f"line {lineno}: non-finite value in {raw!r}")
+                rows.append((r, g, b))
+        except CubeError:
+            raise
+        except ValueError as e:
+            raise CubeError(f"line {lineno}: cannot parse {raw!r}") from e
+    if size is None:
+        raise CubeError("missing LUT_3D_SIZE")
     if len(rows) != size**3:
         raise CubeError(f"expected {size ** 3} entries for LUT_3D_SIZE {size}, got {len(rows)}")
     return np.array(rows, dtype=np.float64).reshape(size, size, size, 3)
@@ -80,8 +96,8 @@ def parse_cube(text: str) -> np.ndarray:
 
 def read_cube(path: Path) -> np.ndarray:
     try:
-        return parse_cube(path.read_text())
-    except OSError as e:
+        return parse_cube(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as e:
         raise CubeError(f"cannot read {path}: {e}") from e
 
 

@@ -99,3 +99,54 @@ def test_bake_look_reuses_near_duplicates(tmp_path: Path):
     assert sorted(e.look.name for e in list_entries(tmp_path).entries) == ["punchy", "vintage"]
     d = bake_look(tmp_path, Look(name="punchy-3", colour=Colour(eq=Eq(contrast=1.21))), threshold=1.0, dedupe=False)
     assert not d.reused and d.entry.look.name == "punchy-3"
+
+
+def test_replace_keeps_old_look_if_swap_crashes(tmp_path: Path, monkeypatch):
+    look = Look(name="warm", created_at=NOW)
+    old = publish(tmp_path, look, _table(), "null")
+    real = os.replace
+    calls = {"n": 0}
+
+    def crash_on_json(src, dst):
+        calls["n"] += 1
+        if str(dst).endswith("warm.json"):
+            raise KeyboardInterrupt  # simulate a hard stop between the two renames
+        return real(src, dst)
+
+    monkeypatch.setattr("editz.library.os.replace", crash_on_json)
+    with pytest.raises(KeyboardInterrupt):
+        publish(tmp_path, look, _table(0.2), "null", replace=True)
+    monkeypatch.undo()
+    # the backups of the old pair survive the crash; the next publish of that name recovers and cleans up
+    assert (tmp_path / ".warm.cube.prev").exists()
+    publish(tmp_path, Look(name="warm", created_at=NOW), _table(0.2), "null", replace=True)
+    assert not (tmp_path / ".warm.cube.prev").exists()
+    assert load_entry(tmp_path, "warm").cube_sha256 != old.cube_sha256
+
+
+def test_crash_recovery_restores_old_pair(tmp_path: Path):
+    look = Look(name="warm", created_at=NOW)
+    old = publish(tmp_path, look, _table(), "null")
+    os.link(tmp_path / "warm.cube", tmp_path / ".warm.cube.prev")
+    os.link(tmp_path / "warm.json", tmp_path / ".warm.json.prev")
+    (tmp_path / "warm.cube").unlink()  # half-swapped state (a new, wrong cube under the old json)
+    (tmp_path / "warm.cube").write_text("garbage")
+    with pytest.raises(LibraryError, match="already exists"):
+        publish(tmp_path, look, _table(), "null")  # recovery runs first, then the name check
+    assert load_entry(tmp_path, "warm") == old
+
+
+def test_stale_temp_files_are_swept(tmp_path: Path):
+    tmp_path.mkdir(exist_ok=True)
+    stale, fresh = tmp_path / ".a.cube.x.tmp", tmp_path / ".b.cube.y.tmp"
+    stale.write_text("x")
+    fresh.write_text("y")
+    os.utime(stale, (1, 1))
+    publish(tmp_path, Look(name="n"), _table(), "null")
+    assert not stale.exists() and fresh.exists()
+
+
+def test_unreadable_cube_is_reported_broken(tmp_path: Path):
+    publish(tmp_path, Look(name="bad"), _table(), "null")
+    (tmp_path / "bad.cube").write_bytes(b"\xff\xfe\x00")
+    assert any("bad.json" in b for b in list_entries(tmp_path).broken)

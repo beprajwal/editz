@@ -11,6 +11,7 @@ Text width is measured from the font's advance widths (no kerning: slightly wide
 editz breaks lines itself (WrapStyle 2 = no libass wrapping) so the layout here is the layout rendered.
 """
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -31,6 +32,7 @@ MIN_SIZE: dict[str, int] = {"hook": 72, "caption": 48, "cta": 48}
 DEFAULT_SIZE: dict[str, int] = {"hook": 96, "caption": 56, "cta": 64}
 BOX_ALPHA = 0x40  # ASS alpha: 0x00 opaque .. 0xFF invisible; 0x40 = 75% opaque (contrast.BOX_OPACITY)
 ANIMATION_MS = 240
+WORD_JOINER = "\u2060"  # zero width: keeps a literal backslash from starting an ASS tag
 
 
 def min_size(role: str, frame_height: int) -> int:
@@ -52,11 +54,11 @@ class Metrics:
         return size * self.upem / self.win_height
 
     def width(self, text: str, size: float) -> float:
-        units = sum(self.advances.get(ord(c), self.fallback) for c in text)
+        units = sum(0 if c == WORD_JOINER else self.advances.get(ord(c), self.fallback) for c in text)
         return units * self.em_px(size) / self.upem
 
     def missing(self, text: str) -> list[str]:
-        return sorted({c for c in text if ord(c) not in self.advances and not c.isspace()})
+        return sorted({c for c in text if ord(c) not in self.advances and not c.isspace() and c != WORD_JOINER})
 
 
 @lru_cache(maxsize=64)
@@ -73,18 +75,36 @@ def load_metrics(path: Path) -> Metrics:
     return Metrics(upem, win, advances, fallback)
 
 
+def _break_word(metrics: Metrics, word: str, size: float, max_width: float) -> list[str]:
+    """Split a token wider than max_width by character (also what CJK text without spaces needs)."""
+    parts: list[str] = []
+    cur = ""
+    for ch in word:
+        if cur and metrics.width(cur + ch, size) > max_width:
+            parts.append(cur)
+            cur = ch
+        else:
+            cur += ch
+    return parts + [cur]
+
+
 def wrap(metrics: Metrics, text: str, size: float, max_width: float) -> list[str]:
-    """Greedy word wrap; explicit newlines are kept. A word wider than max_width gets a line of its own."""
+    """Greedy word wrap; explicit newlines are kept. A token still wider than max_width is broken by character."""
     lines: list[str] = []
     for para in text.splitlines() or [""]:
         line = ""
         for word in para.split():
-            trial = f"{line} {word}" if line else word
-            if line and metrics.width(trial, size) > max_width:
-                lines.append(line)
-                line = word
-            else:
-                line = trial
+            pieces = _break_word(metrics, word, size, max_width) if metrics.width(word, size) > max_width else [word]
+            for j, piece in enumerate(pieces):
+                if j > 0:  # continuation of a broken word: the previous piece is a full line
+                    lines.append(line)
+                    line = piece
+                elif line and metrics.width(f"{line} {piece}", size) <= max_width:
+                    line = f"{line} {piece}"
+                else:
+                    if line:
+                        lines.append(line)
+                    line = piece
         lines.append(line)
     return lines
 
@@ -118,6 +138,7 @@ class Laid:
     box: tuple[float, float, float, float]  # visible extent incl. outline/box/shadow: x0, y0, x1, y1
     inside: bool  # whether the box fits inside the safe rect
     overflow: bool  # a line is wider than the allowed width
+    size: float | None = None  # font size used (after shrink-to-fit)
 
 
 def layout(metrics: Metrics, text: str, size: float, style: TextStyle, rect: SafeRect, frame: tuple[int, int],
@@ -126,7 +147,7 @@ def layout(metrics: Metrics, text: str, size: float, style: TextStyle, rect: Saf
     width, height = frame
     pad = style.outline + style.shadow
     allowed = (rect.width - 2 * pad) * max_width
-    lines = wrap(metrics, text, size, allowed)
+    lines = wrap(metrics, escape(text), size, allowed)  # measure what is actually drawn
     block_w = max((metrics.width(line, size) for line in lines), default=0.0)
     block_h = size * len(lines)
     half_w, half_h = block_w / 2 + pad, block_h / 2 + pad
@@ -145,7 +166,20 @@ def layout(metrics: Metrics, text: str, size: float, style: TextStyle, rect: Saf
     an = 4 + col  # middle row: \an4/5/6, anchored at the block's vertical centre
     x = {"left": box[0] + pad, "center": cx, "right": box[2] - pad}[align]
     return Laid(lines, an, round(x, 1), round(cy, 1), tuple(round(v, 1) for v in box),
-                rect.contains(*box), any(metrics.width(line, size) > allowed + 0.5 for line in lines))
+                rect.contains(*box), any(metrics.width(line, size) > allowed + 0.5 for line in lines), size)
+
+
+def fit(metrics: Metrics, text: str, size: float, floor: float, make_style: Callable[[float], TextStyle],
+        rect: SafeRect, frame: tuple[int, int], position: Position = "middle", align: Align = "center"
+        ) -> tuple[float, TextStyle, Laid]:
+    """Layout at `size`; while the text overflows or leaves the safe rect, shrink it by ~6% steps down to `floor`
+    (the role's minimum). Returns (size, style, laid); `laid.inside`/`overflow` tell whether it finally fits."""
+    while True:
+        style = make_style(size)
+        laid = layout(metrics, text, size, style, rect, frame, position, align)
+        if (laid.inside and not laid.overflow) or size <= floor:
+            return size, style, laid
+        size = max(floor, size - max(1, round(size * 0.06)))
 
 
 def ass_colour(hex_rgb: str, alpha: int = 0) -> str:
@@ -158,8 +192,14 @@ def ass_colour(hex_rgb: str, alpha: int = 0) -> str:
 
 
 def escape(text: str) -> str:
-    """Make user text literal for ASS: braces would start override blocks and '\\' would start tags."""
-    return text.replace("\\", "⧵").replace("{", "(").replace("}", ")")
+    """Make user text literal for ASS. Braces would start override blocks, so they are drawn as parentheses; a
+    backslash stays a backslash but is followed by a zero-width word joiner so it can't start a tag."""
+    return text.replace("\\", "\\" + WORD_JOINER).replace("{", "(").replace("}", ")")
+
+
+def substitutions(text: str) -> list[str]:
+    """What escape() changes visibly, for the text-preview report."""
+    return [f"{a} -> {b}" for a, b in (("{", "("), ("}", ")")) if a in text]
 
 
 def ass_time(seconds: float) -> str:
@@ -182,7 +222,7 @@ class Event:
 def _entry_tags(ev: Event) -> tuple[str, list[str]]:
     """Override tags for the entry animation, and the (possibly per-character) text."""
     x, y = ev.laid.x, ev.laid.y
-    text = r"\N".join(escape(line) for line in ev.laid.lines)
+    text = r"\N".join(ev.laid.lines)
     ms = ANIMATION_MS
     if ev.animation == "slide":
         return rf"\move({x:g},{y + 60:g},{x:g},{y:g},0,{ms})\fad({ms // 2},0)", [text]
@@ -198,7 +238,7 @@ def _entry_tags(ev: Event) -> tuple[str, list[str]]:
         for i, line in enumerate(ev.laid.lines):
             if i:
                 parts.append(r"\N")
-            parts += [rf"{{\ko{per_cs}}}{escape(c)}" for c in line]
+            parts += [rf"{{\ko{per_cs}}}{c}" for c in line]
         return tags + r"\2a&HFF&", ["".join(parts)]
     return tags, [text]
 

@@ -21,6 +21,12 @@ def linear(rgb: np.ndarray) -> np.ndarray:
     return np.where(rgb <= 0.04045, rgb / 12.92, ((rgb + 0.055) / 1.055) ** 2.4)
 
 
+def encode(lin: float) -> float:
+    """Linear light -> sRGB 0..1 (inverse of linear)."""
+    lin = float(np.clip(lin, 0.0, 1.0))
+    return 12.92 * lin if lin <= 0.0031308 else 1.055 * lin ** (1 / 2.4) - 0.055
+
+
 def luminance(rgb: np.ndarray) -> np.ndarray:
     """WCAG relative luminance of sRGB 0..1 values (last axis = r, g, b)."""
     lin = linear(rgb)
@@ -63,8 +69,10 @@ def pick(region: np.ndarray, min_ratio: float = 4.5, box: bool | None = None) ->
     worst = hi if use_light else lo
     ratio = light_ratio if use_light else dark_ratio
     boxed = ratio < min_ratio if box is None else box
-    if boxed:  # the box (opposite colour at BOX_OPACITY) blended over the worst background
-        l_other = float(luminance(np.array(other)))
-        lin_worst = BOX_OPACITY * l_other + (1 - BOX_OPACITY) * worst
-        ratio = contrast_ratio(float(luminance(np.array(text))), lin_worst)
+    if boxed:  # the box (opposite colour at BOX_OPACITY) blended over the worst background, as libass does:
+        # in gamma-encoded sRGB, not in linear light
+        other_enc = float(other[0])
+        bg_enc = float(encode(worst))
+        blended = BOX_OPACITY * other_enc + (1 - BOX_OPACITY) * bg_enc
+        ratio = contrast_ratio(float(luminance(np.array(text))), float(linear(np.array(blended))))
     return ContrastPick(hex_colour(text), hex_colour(other), mean, worst, ratio, boxed)

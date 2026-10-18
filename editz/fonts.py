@@ -12,15 +12,18 @@ These files are only used locally to render video; nothing modified is redistrib
 Font Name rule (Playfair Display, Abril Fatface, Lobster, Righteous, DM Serif Display's "Source") is not
 triggered. Permanent Marker is Apache-2.0, not OFL, and is recorded as such.
 """
+import fcntl
 import hashlib
 import io
 import os
 import re
 import shutil
 import urllib.error
+import urllib.parse
 import urllib.request
-from collections.abc import Callable
-from dataclasses import dataclass, field
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field, replace
 from pathlib import Path, PurePosixPath
 from typing import Annotated, Literal
 
@@ -127,6 +130,18 @@ def save_catalog(root: Path, catalog: FontCatalog) -> None:
     write_json(catalog_path(root), catalog.model_dump(mode="json"))
 
 
+@contextmanager
+def catalog_lock(root: Path) -> Iterator[None]:
+    """Exclusive lock for every read-modify-write of fonts.json (fonts add, fonts sync)."""
+    root.mkdir(parents=True, exist_ok=True)
+    with open(root / ".catalog.lock", "a") as f:
+        fcntl.flock(f, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
+
+
 def sha256_bytes(data: bytes) -> str:
     return hashlib.sha256(data).hexdigest()
 
@@ -192,8 +207,9 @@ def _set_names(font: TTFont, family: str, weight: int) -> None:
     font["head"].macStyle = (font["head"].macStyle & ~1) | (1 if weight == 700 else 0)
 
 
-def instantiate(data: bytes, family: str, weight: int) -> bytes:
-    """A static instance of a variable font at `weight` (other axes at their defaults), deterministically."""
+def instantiate(data: bytes, family: str, weight: int, opsz: float | None = None) -> bytes:
+    """A static instance of a variable font at `weight`, deterministically. Other axes stay at their defaults,
+    except `opsz` (optical size) when given and the font has that axis: it is clamped into the axis range."""
     font = _open(data)
     if "fvar" not in font:
         raise FontError(f"{family}: not a variable font")
@@ -201,6 +217,8 @@ def instantiate(data: bytes, family: str, weight: int) -> bytes:
     if "wght" not in axes or not axes["wght"].minValue <= weight <= axes["wght"].maxValue:
         raise FontError(f"{family}: weight {weight} is outside the font's wght axis")
     location = {tag: (weight if tag == "wght" else a.defaultValue) for tag, a in axes.items()}
+    if opsz is not None and "opsz" in axes:
+        location["opsz"] = min(max(opsz, axes["opsz"].minValue), axes["opsz"].maxValue)
     static = instancer.instantiateVariableFont(font, location)
     _set_names(static, family, weight)
     out = io.BytesIO()
@@ -243,6 +261,16 @@ def add_font(root: Path, file: Path, tags: list[str], roles: list[str], family: 
         err = e.errors()[0]
         raise FontError(f"invalid --tags/--role: {err['input']!r}: {err['msg']}") from e
     root.mkdir(parents=True, exist_ok=True)
+    with catalog_lock(root):
+        return _add_font_locked(root, file, data, info, fam_id, fam_name, moods)
+
+
+def _add_font_locked(root: Path, file: Path, data: bytes, info: dict, fam_id: str, fam_name: str,
+                     moods: FontFamily) -> FontFamily:
+    catalog = load_catalog(root)
+    existing = next((f for f in catalog.families if f.id == fam_id), None)
+    if existing is not None and existing.source != "user":  # checked before anything is written
+        raise FontError(f"{fam_name!r} is a synced Google Fonts family; pass --family to add it under another name")
     base = root.resolve()
     src = file.resolve()
     if base in src.parents:
@@ -250,10 +278,6 @@ def add_font(root: Path, file: Path, tags: list[str], roles: list[str], family: 
     else:
         rel = f"user/{fam_id}/{_safe_filename(file.name)}"
         _write(base / rel, data)
-    catalog = load_catalog(root)
-    existing = next((f for f in catalog.families if f.id == fam_id), None)
-    if existing is not None and existing.source != "user":
-        raise FontError(f"{fam_name!r} is a synced Google Fonts family; pass --family to add it under another name")
     entry = FontFile(path=rel, weight=info["weight"], italic=info["italic"], ass_name=info["legacy_family"],
                      ass_bold=info["bold"], sha256=sha256_bytes(data))
     files = [f for f in (existing.files if existing else []) if f.path != rel] + [entry]
@@ -310,6 +334,8 @@ class Curated:
     tags: tuple[Mood, ...]
     roles: tuple[Role, ...]
     license: License = "OFL-1.1"
+    meta_sha256: str = ""  # of METADATA.pb at the pinned commit ("" = not verified; only fakes in tests)
+    license_sha256: str = ""  # of the licence text
 
     @property
     def license_file(self) -> str:
@@ -387,6 +413,29 @@ CURATED: tuple[Curated, ...] = (
 )
 
 
+_DOC_SHA = {
+    "bebas-neue": ("180da4f2ee7757e589eb5cb82f32c58b64c49f015e504ccab6b21401e7f5d43a", "72082f6cb4d04be2ecf7cc7d9e1e7d73787f0af8a5a278a47cade70c16b78341"),
+    "anton": ("53e7d98a610693d7163915083540a2400f2663ec775753230d15861087c116e1", "ee67e6ee22790b7929f1a3769ca2801d565c64b5a9096942c1adf5596de9c9e4"),
+    "archivo-black": ("def0eb81b3f0d8739a25566ce484cac9e396ad46108a02a809dd8a04c26bfdc5", "3173acd82f8c6159b5b1037b539fcbd4edff68e65c2ea8b9412b5a5ca97b08ff"),
+    "oswald": ("3d5119d2e99a15e7c2973937d10a77e7aa1fc6a28fe173b02e059485aa596097", "0fd731a904b729a4e02eaf5e8ebd06783edd9abe400e8882760160230675b652"),
+    "bungee": ("ec1a73318ff76d666c2e3cad5948b6799f4a9ed6d6af59e787f4e5372c291edf", "d5787a50dde5be6c6daecab9ed459939b1bc37cff0d0e00257eaf1ec2cf4c16c"),
+    "montserrat": ("c48dbcaee013b8f6a33e7e6a79191adbf098a36839367d9750598594ff664e5f", "8b7141c03fa4f8d44e6345d5d4931709290f0f67875e452e95ac1fd3a027802e"),
+    "poppins": ("8121646e47a90cbcd2f4664e0df036944880035522b4f25ec51cb9465428b346", "6be04893d770899a015649c7aa3b582f871b272f8747a92b78b17c3e5c8b2573"),
+    "inter": ("79e4721ef4f72251c6080a40dfd9efb6728b4df1fc690f0c70eb4b1b5303a5b0", "5b9321a4298cfeb6b34354164a1c3afc3db114569984c502b9b35d988fd58c57"),
+    "space-grotesk": ("3713adf5c1a21affdbede103b6bb23f551d4195771fa8bc1b91ce813bd1623ee", "564ce565c371c5e5bbf286006565a7c9aa55a9f56e7ca58d56e05d649dd61a72"),
+    "syne": ("ed8e42eac65f684ca698aaa4f918b3985c932a7a12d57e55183184fe8dcaadb7", "cc43cdce6f91c57989af8459341c276655e34224e954fa69c2ad700831a742d8"),
+    "playfair-display": ("c9e6a996754f710fb7ff2ba36f8dd807244318d561d63d247a22199ea1a5e94a", "566be814f8e96e93dfa16101331557eb6b5467e9e03f627c0910fe93ca12300e"),
+    "dm-serif-display": ("3014380ddec81e774af2ab07a903542367573ce4e4d19ca8c01b928e970c1268", "a3e5cdd67d4571dd0a24fcc968de0efde7ae97ef752daf0906e4767619dd7231"),
+    "abril-fatface": ("fb7807509c5cdceaa33c8748b4e387b14d37a70a24cdc7511101a6208fc86c19", "aba8997e16b1e3888c6e855ba883c70d96bd4375bff8cb9c7ce0f097200f74b8"),
+    "caveat": ("038342ea08d3f09e11b7f08cfd1e1d556b4f56a48269b0909395aa6fecd4c4f7", "1f9d81d094273d82f3898a1ee8b598a717d050ecbf5ff7bede105b704880157b"),
+    "permanent-marker": ("b599556f98f06e259fa85f6a774e036aa9eac3b8db6dc74f9288bf377b0f416e", "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30"),
+    "pacifico": ("397f1aaefe8d0e372e23f4959a95498373a7b03b1e373f0799b2896499286ae5", "a47e5daeda73568969395c656823102678f2eefb0d7d7ecb47aac4cc17e42204"),
+    "lobster": ("f4ec557428a890a5256da9da2aa484a18ac861b36096f09be123eaf6cf0af99e", "88aece7d90f2bb7049719f11619a560af22af3451af141f12aa4f46bb157a99b"),
+    "righteous": ("bff2ea4eb25ab6a2b5f9f00ef0109c1d20f75827233420e97c45b95f54fe9b6a", "1c5bc055869d5e9151ec7774082727db720ec4293c65be67f91a4bdcaeb02998"),
+}
+CURATED = tuple(replace(c, meta_sha256=_DOC_SHA[c.id][0], license_sha256=_DOC_SHA[c.id][1]) for c in CURATED)
+
+
 @dataclass
 class SyncReport:
     installed: list[str] = field(default_factory=list)
@@ -402,13 +451,40 @@ def parse_metadata(text: str) -> tuple[str | None, str]:
     return (cat.group(1).lower() if cat else None), copyright_
 
 
+ALLOWED_HOSTS = ("raw.githubusercontent.com",)
+MAX_DOWNLOAD = 20 * 1024 * 1024  # bytes per file
+
+
+def _check_url(url: str) -> None:
+    u = urllib.parse.urlparse(url)
+    if u.scheme != "https" or u.hostname not in ALLOWED_HOSTS:
+        raise FontError(f"refusing {url}: downloads are only allowed from https://{ALLOWED_HOSTS[0]}")
+
+
+class _SafeRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _check_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+_opener = urllib.request.build_opener(_SafeRedirect)
+
+
+def _open_url(req):
+    return _opener.open(req, timeout=HTTP_TIMEOUT)
+
+
 def http_get(url: str) -> bytes:
+    _check_url(url)
     req = urllib.request.Request(url, headers={"User-Agent": "editz-fonts-sync"})
     try:
-        with urllib.request.urlopen(req, timeout=HTTP_TIMEOUT) as r:
-            return r.read()
+        with _open_url(req) as r:
+            data = r.read(MAX_DOWNLOAD + 1)
     except (urllib.error.URLError, TimeoutError, OSError) as e:
         raise FontError(f"download failed: {url}: {e}") from e
+    if len(data) > MAX_DOWNLOAD:
+        raise FontError(f"{url}: larger than {MAX_DOWNLOAD // 1024 // 1024} MB; refusing")
+    return data
 
 
 def _family_ok(root: Path, fam: FontFamily | None, cur: Curated) -> bool:
@@ -434,15 +510,25 @@ def _install_family(root: Path, cur: Curated, get: Getter, commit: str) -> FontF
     rel_dir = f"google/{cur.id}"
     files: list[FontFile] = []
     try:
-        category, copyright_ = parse_metadata(fetch("METADATA.pb").decode("utf-8", "replace"))
-        _write(staging / cur.license_file, fetch(cur.license_file))
+        def verified(name: str, want: str) -> bytes:
+            data = fetch(name)
+            if want and sha256_bytes(data) != want:
+                raise FontError(f"{cur.folder}/{name}: sha256 mismatch (got {sha256_bytes(data)[:12]}..., "
+                                f"pinned {want[:12]}...); refusing to install")
+            return data
+
+        category, copyright_ = parse_metadata(verified("METADATA.pb", cur.meta_sha256).decode("utf-8", "replace"))
+        _write(staging / cur.license_file, verified(cur.license_file, cur.license_sha256))
+        opsz = None
+        if "display" in cur.roles:
+            opsz = float("inf")  # display text: the largest optical size the font offers (clamped to its axis)
         for cf in cur.files:
             data = fetch(cf.name)
             if sha256_bytes(data) != cf.sha256:
                 raise FontError(f"{cur.folder}/{cf.name}: sha256 mismatch (got {sha256_bytes(data)[:12]}..., "
                                 f"pinned {cf.sha256[:12]}...); refusing to install")
             origin = f"{cur.folder}/{cf.name}@{cf.sha256}"
-            outputs = ([(w, instantiate(data, cur.family, w), {"wght": float(w)}) for w in cf.instances]
+            outputs = ([(w, instantiate(data, cur.family, w, opsz), {"wght": float(w)}) for w in cf.instances]
                        if cf.instances else [(None, data, None)])
             for w, blob, inst in outputs:
                 info = font_info(blob)
@@ -478,16 +564,25 @@ def sync_fonts(root: Path, get: Getter = http_get, curated: tuple[Curated, ...] 
     """Install (or verify) the curated families; user fonts in the catalog are kept. The catalog is saved after
     each family, so an interrupted sync keeps what it finished."""
     root.mkdir(parents=True, exist_ok=True)
-    catalog = load_catalog(root)
     report = SyncReport()
+    with catalog_lock(root):
+        for fam in load_catalog(root).families:  # refuse before downloading anything
+            if fam.source == "user" and any(fam.id == c.id for c in curated):
+                raise FontError(f"your font family {fam.family!r} uses the id {fam.id!r} that the synced Google "
+                                "Fonts family needs; re-add yours under another name (`fonts add --family`) and "
+                                "remove it from fonts.json first")
     for cur in curated:
-        existing = next((f for f in catalog.families if f.id == cur.id), None)
-        if not force and _family_ok(root, existing, cur):
-            report.unchanged.append(cur.id)
-            continue
-        fam = _install_family(root, cur, get, commit)
-        catalog.families = [f for f in catalog.families if f.id != cur.id] + [fam]
-        catalog.google_fonts_commit = commit
-        save_catalog(root, catalog)
-        report.installed.append(cur.id)
+        with catalog_lock(root):
+            catalog = load_catalog(root)  # re-read: another process may have added fonts meanwhile
+            existing = next((f for f in catalog.families if f.id == cur.id), None)
+            if not force and _family_ok(root, existing, cur):
+                report.unchanged.append(cur.id)
+                continue
+            if existing is not None and existing.source == "user":
+                raise FontError(f"{cur.id!r} is a user font family; refusing to replace it")
+            fam = _install_family(root, cur, get, commit)
+            catalog.families = [f for f in catalog.families if f.id != cur.id] + [fam]
+            catalog.google_fonts_commit = commit
+            save_catalog(root, catalog)
+            report.installed.append(cur.id)
     return report

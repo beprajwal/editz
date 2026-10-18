@@ -140,3 +140,16 @@ def test_grade_rejects_bad_targets(tmp_path: Path):
         grade(tmp_path / "frames", tmp_path / "out.mp4", look)
     with pytest.raises(GradeError, match="not an image"):
         grade(tmp_path / "notes.txt", tmp_path / "out.mp4", look)
+
+
+@needs_ffmpeg
+def test_grade_video_is_tagged_bt709(tmp_path: Path):
+    src = clip(tmp_path / "in.mp4")
+    look = AppliedLook("g", _cube(tmp_path, Colour()), Finish(), seed=1)
+    grade(src, tmp_path / "o.mp4", look)
+    probe = run_ff(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                    "stream=color_space,color_primaries,color_transfer", "-of", "json", str(tmp_path / "o.mp4")])
+    stream = json.loads(probe)["streams"][0]
+    assert (stream["color_space"], stream["color_primaries"], stream["color_transfer"]) == ("bt709",) * 3
+    head = (tmp_path / "o.mp4").read_bytes()[:64]
+    assert b"ftyp" in head and b"moov" in (tmp_path / "o.mp4").read_bytes()[:4096]  # +faststart
