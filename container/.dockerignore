@@ -1,2 +1,3 @@
 vendor/.tmp.*
-vendor/mediasdk-dev
+vendor/mediasdk-dev/example
+shims/out
