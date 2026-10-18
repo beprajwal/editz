@@ -5,11 +5,15 @@ from dataclasses import dataclass
 
 from editz.config import SdkConfig
 from editz.runtime import build_run_cmd
+from editz.sdkrun import json_lines
 
 Runner = Callable[[list[str], int], tuple[int, str]]
 
 PROBE_TIMEOUT = 15
 CONTAINER_TIMEOUT = 600
+SHIMS = ("ins-probe", "ins-telemetry", "ins-stitch-frames")
+# One container run for all three (each run boots a VM): every shim prints {"name": ..., "version": ...}.
+SHIM_VERSION_SCRIPT = "; ".join(f"{s} --version" for s in SHIMS)
 
 
 @dataclass
@@ -62,5 +66,12 @@ def run_checks(
         code, out = run(build_run_cmd(cfg, ["glxinfo", "-B"]), CONTAINER_TIMEOUT)
         ok = "llvmpipe" in out
         checks.append(Check("software GL (xvfb)", ok, "" if ok else f"exit {code}: {out[-400:]}"))
+
+    code, out = run(build_run_cmd(cfg, ["sh", "-c", SHIM_VERSION_SCRIPT]), CONTAINER_TIMEOUT)
+    versions = {o.get("name"): o.get("version") for o in json_lines(out)}
+    for shim in SHIMS:
+        ok = shim in versions
+        detail = f"v{versions[shim]}" if ok else "missing: rebuild with `editz build-image`"
+        checks.append(Check(f"shim {shim}", ok, detail))
 
     return checks
