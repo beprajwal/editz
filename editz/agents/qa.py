@@ -15,6 +15,7 @@ from editz.fsutil import write_json
 from editz.reel import reel_dir
 
 HELP = "Submit {passed, issues: [{stage, clip, time_s, issue, severity}], notes}."
+MAX_ISSUES = 30  # QAOutput.issues
 SUBJECT_OVERLAP = 0.1  # share of a caption box covering a tracked subject that counts as covering it
 
 
@@ -66,13 +67,19 @@ def run_qa(ctx: RunContext, reel: int, plan: ReelPlan) -> QAOutput:
     content += [image(p, f"t={t:.2f}s") for t, p in frames]
     ids = {c.id for c in plan.clips}
 
+    room = MAX_ISSUES - len(auto)  # the merged list is one QAOutput (at most MAX_ISSUES): the agent gets the rest
+
     def check(out: QAOutput) -> list[str]:
-        return [f"issue clip {i.clip!r} is not a clip id of this reel" for i in out.issues
-                if i.clip is not None and i.clip not in ids]
+        errors = [f"issue clip {i.clip!r} is not a clip id of this reel" for i in out.issues
+                  if i.clip is not None and i.clip not in ids]
+        if len(out.issues) > room:
+            errors.append(f"at most {max(room, 0)} issues (the automatic checks already list {len(auto)}); "
+                          "keep the most important")
+        return errors
 
     req = ctx.request("qa", "qa", "qa", reel, content, QAOutput, HELP, check=check)
     out = ctx.call(req)
     passed = out.passed and not any(i.severity == "major" for i in auto)
-    merged = QAOutput(passed=passed, issues=[*auto, *out.issues], notes=out.notes)
+    merged = QAOutput(passed=passed, issues=[*auto, *out.issues][:MAX_ISSUES], notes=out.notes)
     write_json(qa_path(ctx, reel), merged.model_dump(mode="json"))
     return merged

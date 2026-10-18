@@ -6,9 +6,11 @@ Scout hint is shown labelled as proxy space. editz, not the agent, fills each pa
 measured_on, stabilization and track fields from the stitched entry and its track file."""
 from dataclasses import dataclass
 
+from pydantic import ValidationError
+
 from editz.agents.context import RunContext
 from editz.agents.prompting import image, task, untrusted, user_feedback
-from editz.agents.runner import ImageBudget
+from editz.agents.runner import ImageBudget, errors_of
 from editz.agents.schemas import CameramanOutput
 from editz.agents.scout import hint_for
 from editz.agents.stills import StitchedClip, stitched_overview
@@ -50,6 +52,14 @@ def run_cameraman(ctx: RunContext, reel: int, plan: ReelPlan, stitched: dict[str
     content += images
     by_id = {c.id: c for c in plan.clips}
 
+    def make_path(x) -> CameraPath:
+        c, tr = by_id[x.clip], tracks.get(x.clip)
+        stab = {k: v for k, v in (tr.file.stabilization if tr else stabilization.get(c.id, {})).items()
+                if isinstance(v, SCALARS)}
+        return CameraPath(space="stitched", source=c.source, measured_on=stitched[c.id].key,
+                          stabilization=stab or None, keyframes=x.keyframes, smoothing_s=x.smoothing_s,
+                          track=tr.rel if tr else None, subjects=x.subjects if tr else None)
+
     def check(out: CameramanOutput) -> list[str]:
         errors = []
         got = [x.clip for x in out.clips]
@@ -68,19 +78,20 @@ def run_cameraman(ctx: RunContext, reel: int, plan: ReelPlan, stitched: dict[str
                 known = {t.id for t in tracks[c.id].file.tracks}
                 if unknown := sorted(set(x.subjects) - known):
                     errors.append(f"clip {c.id}: subjects {unknown} are not track ids ({sorted(known)})")
+            try:  # the exact model that gets saved: its own rules (increasing t, ...) are the agent's to fix
+                make_path(x)
+            except ValidationError as e:
+                errors += [f"clip {c.id}: {m}" for m in errors_of(e)]
+        if not errors:
+            try:
+                CameraFile(version=1, reel=reel, clips={x.clip: make_path(x) for x in out.clips})
+            except ValidationError as e:
+                errors += errors_of(e)
         return errors
 
     tools = [stitched_view_tool(tctx, stitched), track_query_tool(tctx, {k: v.file for k, v in tracks.items()})]
     req = ctx.request("cameraman", "cameraman", "cameraman", reel, content, CameramanOutput, HELP, tools=tools,
                       check=check, budget=budget)
     out = ctx.call(req)
-    paths = {}
-    for x in out.clips:
-        c, tr = by_id[x.clip], tracks.get(x.clip)
-        stab = {k: v for k, v in (tr.file.stabilization if tr else stabilization.get(c.id, {})).items()
-                if isinstance(v, SCALARS)}
-        paths[c.id] = CameraPath(space="stitched", source=c.source, measured_on=stitched[c.id].key,
-                                 stabilization=stab or None, keyframes=x.keyframes, smoothing_s=x.smoothing_s,
-                                 track=tr.rel if tr else None, subjects=x.subjects if tr else None)
-    camera = CameraFile(version=1, reel=reel, clips=paths)
+    camera = CameraFile(version=1, reel=reel, clips={x.clip: make_path(x) for x in out.clips})
     return CameraFile.model_validate_json(camera.model_dump_json())

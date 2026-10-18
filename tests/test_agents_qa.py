@@ -1,3 +1,4 @@
+from editz.agents.schemas import QAOutput
 from editz.agents import qa
 
 
@@ -11,3 +12,52 @@ def test_qa_static_issues():
         ("director", "major"), ("director", "major"), ("director", "major"), ("compose", "major"),
         ("director", "major"), ("compose", "major"), ("director", "major"), ("compose", "minor")]
     assert qa.static_issues({"beats": {"ok": True, "cuts": []}, "fits": {}, "music": {}, "captions": []}) == []
+
+
+
+def test_agent_issue_limit_leaves_room_for_automatic_issues(tmp_path, monkeypatch):
+    import json
+
+    from agentfix import context, copy_template, director_plan, template
+    from media import needs_ffmpeg
+
+    from editz.agents.runner import FakeRunner, FakeStep
+    from editz.edit import ReelPlan
+
+    del needs_ffmpeg
+    project, cfg = copy_template(template(_mk(tmp_path / "t")), _mk(tmp_path / "r"))
+    plan = ReelPlan.model_validate_json(json.dumps(director_plan(project, cfg)))
+    report = {"beats": {"ok": True, "cuts": []}, "fits": {}, "music": {}, "duration_s": 6.0, "clips": [],
+              "captions": [{"text": f"c{k}", "start_s": 1.0, "overflow": True} for k in range(29)]}
+    monkeypatch.setattr(qa, "load_draft", lambda project, reel: (tmp_path, report))
+    monkeypatch.setattr(qa, "sample_video", lambda *a, **k: [])
+    two = {"passed": True, "issues": [{"stage": "compose", "issue": "x", "severity": "minor"}] * 2}
+    one = {"passed": True, "issues": [{"stage": "compose", "issue": "x", "severity": "minor"}]}
+    runner = FakeRunner({"qa": [[FakeStep("submit_result", two), FakeStep("submit_result", one)]]})
+    out = qa.run_qa(context(project, cfg, runner), 1, plan)  # no ValidationError after acceptance
+    assert "at most 1 issues" in runner.results[0][0].text and len(out.issues) == 30
+
+
+def _mk(p):
+    p.mkdir(parents=True, exist_ok=True)
+    return p
+
+
+def test_a_validation_error_in_stage_code_is_a_stage_failure(tmp_path):
+    import pytest
+    from agentfix import context, copy_template, template
+    from pydantic import ValidationError
+
+    from editz.agents.checkpoints import ScriptedConsole
+    from editz.agents.orchestrator import Pipeline, StageFailed
+    from editz.agents.runner import FakeRunner
+
+    project, cfg = copy_template(template(_mk(tmp_path / "t")), _mk(tmp_path / "r"))
+    pipe = Pipeline(context(project, cfg, FakeRunner({})), ScriptedConsole([]))
+
+    def boom():
+        QAOutput(passed=False)
+
+    with pytest.raises(StageFailed, match="passed is false") as e:
+        pipe.step("qa", 1, boom)
+    assert isinstance(e.value.__cause__, ValidationError)
