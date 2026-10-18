@@ -1,0 +1,23 @@
+editz/agents/checkpoints.py
+  s_e84bd860941f2b::t_f9a931939f49e1 1-99
+editz/agents/review.py
+  s_e84bd860941f2b::t_6c03279bae4875 1-102
+tests/test_agents_review.py
+  s_e84bd860941f2b::t_6f5bf0c8367e8b 1-45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7d727a44c5bd19a5362f1bd1e04313768a8fbb12",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
