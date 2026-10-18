@@ -5,6 +5,7 @@ import math
 import re
 import shutil
 from collections.abc import Callable
+from pathlib import Path
 from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, model_validator
@@ -94,12 +95,27 @@ class StitchJob(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     source: str
-    in_s: float = Field(ge=0)
-    out_s: float = Field(gt=0)
+    in_s: float | None = Field(None, ge=0)
+    out_s: float | None = Field(None, gt=0)
+    # Alternative to in_s/out_s: explicit [start, end) frame ranges (ascending, disjoint), e.g. [[50, 54], [300, 302]]
+    frame_ranges: list[tuple[int, int]] | None = None
     params: StitchParams = StitchParams()
 
     @model_validator(mode="after")
     def _check(self) -> "StitchJob":
+        if self.frame_ranges is not None:
+            if self.in_s is not None or self.out_s is not None:
+                raise ValueError("give either in_s/out_s or frame_ranges, not both")
+            prev_end = 0
+            if not self.frame_ranges:
+                raise ValueError("frame_ranges is empty")
+            for start, end in self.frame_ranges:
+                if start < prev_end or end <= start:
+                    raise ValueError("frame_ranges must be ascending, disjoint, non-empty [start, end) pairs")
+                prev_end = end
+            return self
+        if self.in_s is None or self.out_s is None:
+            raise ValueError("give in_s and out_s, or frame_ranges")
         if self.out_s <= self.in_s:
             raise ValueError("out_s must be greater than in_s")
         return self
@@ -152,25 +168,36 @@ def frame_range(in_s: float, out_s: float, fps: float, frame_count: int) -> tupl
     return start, end
 
 
-def cache_key(inputs: list[tuple[str, int]], frames: tuple[int, int], params: StitchParams) -> str:
+Frames = tuple[int, int] | list[tuple[int, int]]  # one [start, end) range, or several
+
+
+def ranges_of(frames: Frames) -> list[tuple[int, int]]:
+    return [frames] if isinstance(frames, tuple) else list(frames)  # type: ignore[list-item]
+
+
+def frame_indices(frames: Frames) -> list[int]:
+    return [f for start, end in ranges_of(frames) for f in range(start, end)]
+
+
+def cache_key(inputs: list[tuple[str, int]], frames: Frames, params: StitchParams) -> str:
     """hash(source, in, out, stitch + base colour params). Source = file names + sizes, so the key
     survives moving the footage; in/out = the frame range they map to."""
     payload = {
         "v": CACHE_VERSION,
         "shim": SHIM_VERSION,
         "inputs": [list(i) for i in inputs],
-        "frames": list(frames),
+        "frames": [list(r) for r in ranges_of(frames)] if not isinstance(frames, tuple) else list(frames),
         "params": params.model_dump(mode="json", exclude={"cpu"}),
     }
     blob = json.dumps(payload, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
 
-def build_shim_job(params: StitchParams, guest_inputs: list[str], guest_out: str, frames: tuple[int, int]) -> ShimJob:
+def build_shim_job(params: StitchParams, guest_inputs: list[str], guest_out: str, frames: Frames) -> ShimJob:
     return ShimJob(
         inputs=guest_inputs,
         output_dir=guest_out,
-        frame_ranges=[frames],
+        frame_ranges=ranges_of(frames),
         image_type=params.image_type,
         output_size=(params.output_width, params.output_height),
         **params.model_dump(include={
@@ -180,9 +207,14 @@ def build_shim_job(params: StitchParams, guest_inputs: list[str], guest_out: str
     )
 
 
-def job_frames(job: StitchJob, probe: SourceProbe) -> tuple[int, int]:
+def job_frames(job: StitchJob, probe: SourceProbe) -> Frames:
     if probe.kind == "photo":
         return 0, 1
+    if job.frame_ranges is not None:
+        if job.frame_ranges[-1][1] > probe.frame_count:
+            raise StitchError(f"frame range {list(job.frame_ranges[-1])} is past the clip's {probe.frame_count} frames")
+        # one range keeps the tuple form so it shares a cache entry with the equivalent in_s/out_s job
+        return job.frame_ranges[0] if len(job.frame_ranges) == 1 else list(job.frame_ranges)
     return frame_range(job.in_s, job.out_s, probe.fps, probe.frame_count)
 
 
@@ -195,7 +227,7 @@ def require_probe(probe: ProbeFile, source: Source) -> SourceProbe:
     return p
 
 
-def resolve_job(project: Project, probe: ProbeFile, job: StitchJob) -> tuple[Source, tuple[int, int], str]:
+def resolve_job(project: Project, probe: ProbeFile, job: StitchJob) -> tuple[Source, Frames, str]:
     """(source, frame range, cache key) for a job."""
     source = project.source(job.source)
     frames = job_frames(job, require_probe(probe, source))
@@ -231,6 +263,20 @@ def _artifacts_present(project: Project, key: str, result: dict) -> bool:
         files = [f.name for f in frames_dir.iterdir()] if frames_dir.is_dir() else []
         return len(files) >= result.get("frames", 1) and all(_nonempty(frames_dir / f) for f in files)
     return len(files) == result.get("frames") and all(_nonempty(frames_dir / f) for f in files)
+
+
+def map_frames(files: list[str], indices: list[int], key: str) -> tuple[list[str], list[dict], str]:
+    """Pair output files with source frame indices. If every file stem is an integer, the names must be exactly
+    the requested frames (checked); otherwise files are paired in natural order with the ascending frame list."""
+    stems = [Path(f).stem for f in files]
+    if all(s.isdigit() for s in stems):
+        by_frame = {int(s): f for s, f in zip(stems, files)}
+        if sorted(by_frame) != sorted(indices) or len(by_frame) != len(files):
+            raise StitchError(f"stitch {key}: output file names {sorted(by_frame)[:6]}... are not the requested "
+                              f"frames {indices[:6]}...")
+        ordered = [by_frame[i] for i in sorted(by_frame)]
+        return ordered, [{"file": by_frame[i], "frame": i} for i in sorted(by_frame)], "by-name"
+    return files, [{"file": f, "frame": i} for f, i in zip(files, sorted(indices))], "positional"
 
 
 _EXTS = {"jpg": (".jpg", ".jpeg"), "png": (".png",)}
@@ -292,20 +338,26 @@ def stitch_one(
         detail = f"{final.get('error')}: {final.get('message')}" if final else explain_exit(code)
         raise StitchError(f"stitch {key} ({job.source} {job.in_s}-{job.out_s}s) failed: {detail}")
     files = frame_files(frames_dir, job.params.image_type)
-    expected = frames[1] - frames[0]
+    indices = frame_indices(frames)
+    expected = len(indices)
     if len(files) != expected:
         raise StitchError(f"stitch {key}: expected {expected} frames, found {len(files)} in {frames_dir}")
     empty = [f for f in files if (frames_dir / f).stat().st_size == 0]
     if empty:
         raise StitchError(f"stitch {key}: {len(empty)} empty frame file(s), first {empty[0]} in {frames_dir}")
+    files, frame_map, mapping = map_frames(files, indices, key)
+    ranges = ranges_of(frames)
     result = {
         "ok": True,
         "kind": "frames",
         "key": key,
         "source": job.source,
-        "frame_range": list(frames),
+        "frame_range": [ranges[0][0], ranges[-1][1]],
+        "frame_ranges": [list(r) for r in ranges],
         "frames": expected,
-        "files": files,
+        "files": files,  # in frame order
+        "frame_map": frame_map,  # [{"file": ..., "frame": source frame index}, ...]
+        "mapping": mapping,  # "by-name": the SDK names files by frame index; "positional": names gave no hint
         "first": files[0],
         "last": files[-1],
         "features": final.get("features", {}),
