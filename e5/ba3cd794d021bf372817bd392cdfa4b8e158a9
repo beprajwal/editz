@@ -1,0 +1,43 @@
+container/shims/ins_probe.cc
+  s_e84bd860941f2b::t_35e037af9e66ac 35,38-39,46-47
+container/shims/ins_stitch_frames.cc
+  s_e84bd860941f2b::t_926eb3f79b5d96 12,15,38,60-65,67-68,86-87,89-96,98,110-111,122-129,219-221,224,229-249,270-274,278-279,282-284,289-291,297-299,307-316,319,321-328,331,337
+container/shims/ins_telemetry.cc
+  s_e84bd860941f2b::t_9bb32eed4afa8f 6,15-24,76-79,85,90,94,97,99-102
+editz/cli.py
+  s_e84bd860941f2b::t_46f07376b76337 197-198,201-202,248-249,251-256,259-260
+editz/probe.py
+  s_e84bd860941f2b::t_390d70f5df4975 38,64,66-67,71,74-77,98-102
+editz/proc.py
+  s_e84bd860941f2b::t_584ecb63e45fb2 93-112,117,125,128
+editz/project.py
+  s_e84bd860941f2b::t_8741f55b2621c9 149,237-238,243-246,255,257-258,271,274,280,321,330-332,335-336,338,346-349,352-353,358-360
+editz/telemetry.py
+  s_e84bd860941f2b::t_398eb8d498dac4 14,31-33,35-39,52,78-82,85-86,98-102,106-111,113,115-120
+tests/test_cli_stages.py
+  s_e84bd860941f2b::t_e9e76e3f3803be 107-124
+tests/test_probe.py
+  s_e84bd860941f2b::t_bb8c04cb9c478e 116-147
+tests/test_proc.py
+  s_e84bd860941f2b::t_884b9477a932ac 185,215-228
+tests/test_project.py
+  s_e84bd860941f2b::t_ea6749fc132335 41,165-191
+tests/test_telemetry.py
+  s_e84bd860941f2b::t_6757329bc57958 89-136
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e5ba3cd794d021bf372817bd392cdfa4b8e158a9",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
