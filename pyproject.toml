@@ -9,6 +9,7 @@ dependencies = [
     "pyarrow>=17",
     "numpy>=2",
     "librosa>=1.0,<1.1",
+    "fonttools>=4.60",
 ]
 
 [project.scripts]
@@ -32,5 +33,7 @@ testpaths = ["tests"]
 markers = [
     "container: runs the real SDK image (set EDITZ_CONTAINER_TESTS=1; needs `editz build-image`)",
     "needs_video: needs a real X5 .insv clip in EDITZ_SAMPLE_INSV",
+    "network: downloads from the internet (set EDITZ_NETWORK_TESTS=1)",
+    "libass: renders text with an ffmpeg that has libass (skipped when there is none)",
     "vision: real YOLO + ByteTrack (set EDITZ_VISION_TESTS=1; needs `uv sync --extra vision`)",
 ]

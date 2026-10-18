@@ -3,7 +3,7 @@ import tomllib
 from pathlib import Path
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, Field, PositiveInt, StringConstraints, model_validator
+from pydantic import BaseModel, ConfigDict, Field, PositiveInt, StringConstraints, field_validator, model_validator
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -26,6 +26,8 @@ class PathsConfig(BaseModel):
     projects_dir: Path | None = None
     music_dir: Path | None = None
     models_dir: Path | None = None
+    luts_dir: Path | None = None  # default: <repo root>/luts
+    fonts_dir: Path | None = None  # default: <repo root>/fonts
 
 
 class ProxyConfig(BaseModel):
@@ -106,6 +108,54 @@ class TrackConfig(BaseModel):
     ]
 
 
+class LooksConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # Two baked LUTs closer than this (mean absolute difference over the 33^3 table, in 0-255 units) are the
+    # same look: bake-lut reuses the existing entry. Measured: contrast +0.01 -> 0.25, saturation +0.05 -> 1.34.
+    dedupe_threshold: float = Field(1.0, ge=0.0, le=10.0)
+    reference_still: Path | None = None  # thumbnail background; default: a synthetic reference card
+
+
+class TextConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    # An ffmpeg built with libass (the `ass` filter). Default: Homebrew's keg-only ffmpeg-full if installed,
+    # else `ffmpeg` on PATH. Homebrew's plain `ffmpeg` formula has no libass.
+    ffmpeg: Path | None = None
+    min_contrast: float = Field(4.5, ge=1.0, le=21.0)  # WCAG-style ratio below which text gets a box
+
+
+Fraction = Annotated[float, Field(ge=0.0, le=0.45)]
+
+
+class SafeZone(BaseModel):
+    """Margins (fractions of the frame) covered by a platform's UI. Text stays inside the rest."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    top: Fraction
+    bottom: Fraction
+    left: Fraction
+    right: Fraction
+
+
+class PlatformConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    safe_zone: SafeZone
+
+
+# Defaults for 1080x1920 organic posts (no platform publishes these; see the plan's sources). The intersection
+# is top 14%, bottom 22%, left 6%, right 15%, as in the spec.
+DEFAULT_PLATFORMS: dict[str, dict] = {
+    "reels": {"safe_zone": {"top": 0.12, "bottom": 0.20, "left": 0.05, "right": 0.12}},
+    "shorts": {"safe_zone": {"top": 0.12, "bottom": 0.20, "left": 0.05, "right": 0.15}},
+    "tiktok": {"safe_zone": {"top": 0.14, "bottom": 0.22, "left": 0.06, "right": 0.15}},
+}
+PlatformName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,31}$")]
+
+
 class Config(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -115,6 +165,27 @@ class Config(BaseModel):
     candidates: CandidatesConfig = CandidatesConfig()
     music: MusicConfig = MusicConfig()
     track: TrackConfig = TrackConfig()
+    looks: LooksConfig = LooksConfig()
+    text: TextConfig = TextConfig()
+    platforms: dict[PlatformName, PlatformConfig] = Field(default_factory=dict, validate_default=True)
+
+    @field_validator("platforms", mode="before")
+    @classmethod
+    def _merge_platform_defaults(cls, value):
+        """[platforms.reels.safe_zone] top = 0.1 changes only that key; other platforms keep their defaults."""
+        if not isinstance(value, dict):
+            return value
+        merged = {name: {"safe_zone": dict(p["safe_zone"])} for name, p in DEFAULT_PLATFORMS.items()}
+        for name, p in value.items():
+            if isinstance(p, PlatformConfig):
+                p = p.model_dump()
+            if not isinstance(p, dict):
+                merged[name] = p
+                continue
+            base = merged.get(name, {})
+            zone = {**base.get("safe_zone", {}), **(p.get("safe_zone") or {})}
+            merged[name] = {**base, **p, "safe_zone": zone}
+        return merged
 
 
 def _repo_path(p: Path | None, default: str) -> Path:
@@ -138,6 +209,16 @@ def music_root(cfg: Config) -> Path:
 def models_root(cfg: Config) -> Path:
     """Downloaded model weights (YOLO)."""
     return _repo_path(cfg.paths.models_dir, "models")
+
+
+def luts_root(cfg: Config) -> Path:
+    """The look library: <name>.cube + <name>.json pairs."""
+    return _repo_path(cfg.paths.luts_dir, "luts")
+
+
+def fonts_root(cfg: Config) -> Path:
+    """The font library: synced and user fonts plus fonts.json."""
+    return _repo_path(cfg.paths.fonts_dir, "fonts")
 
 
 def find_config_path() -> Path | None:
