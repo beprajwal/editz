@@ -58,8 +58,8 @@ projects/<name>/
   sources/          # symlinks to .insv / .LRV
   probe.json        # duration, fps, resolution, media type per clip
   telemetry/        # gyro/gps/exposure per clip (.parquet)
-  proxy/            # 1920x960 equirect proxies
-  candidates.json   # telemetry/scene-ranked windows + keyframe paths
+  proxy/<id>/       # 1920x960 equirect proxies: current.json -> gen-<n>/{proxy.mp4,meta.json}
+  candidates/       # current.json -> gen-<n>/{candidates.json, keyframes/}: telemetry/scene-ranked windows
   scout.json        # vision scores, tags, best yaw/pitch, description
   stitched/         # shared cache of full-quality frame sequences, keyed by
                     #   hash(source, in, out, stitch + base colour params)
@@ -165,12 +165,12 @@ If the spike passes but is too slow, the pipeline still works: the stitch runs o
 | `editz doctor` | Mac | Check runtime, Rosetta, image, offscreen GL, ffmpeg, librosa, models |
 | `editz probe` | container | Read media info per clip → `probe.json` |
 | `editz telemetry` | container | Extract gyro/GPS/exposure → `telemetry/*.parquet` |
-| `editz proxy` | Mac / container | LRV present: ffmpeg `v360=dfisheye:equirect` → 1920×960. No LRV: MediaSDK TEMPLATE stitch at 1920×960 |
-| `editz candidates` | Mac | Score over time, find peaks, output 2–8s windows plus 4–6 flat keyframes each → `candidates.json` |
+| `editz proxy` | Mac (container only with `[proxy] no_lrv = "sdk"`) | ffmpeg `v360` → 1920×960 from the LRV, or, without one, straight from the `.insv` (an X5 stores its two lenses as two video streams). `no_lrv = "sdk"` restores the MediaSDK TEMPLATE stitch (about 25× slower than real time). Proxies are scouting-only: camera-frame, unstabilised |
+| `editz candidates` | Mac | Score over time, find peaks, output 2–8s windows plus 4–6 flat keyframes each → `candidates/gen-<n>/candidates.json` (published behind `candidates/current.json`; recomputed when inputs, proxies or config change) |
 | `editz music scan` / `fetch` / `add` | Mac | Build the music catalog (librosa BPM, beats, energy, tags); fetch CC tracks from Jamendo; add a track, optionally tagged `--trending` |
 | `editz beats` | Mac | Beat grid + energy curve for one track (cached; agent tool) |
 | `editz preview-view` | Mac | Render a flat view (yaw/pitch/fov) of a proxy at time t (agent tool) |
-| `editz track` | Mac | YOLO + ByteTrack on proxy frames → subject yaw/pitch over time (agent tool) |
+| `editz track` | Mac | YOLO + ByteTrack on four flat views → subject yaw/pitch over time (agent tool). On a proxy it writes `space: "proxy"` (scouting hints); `--stitched <key>` tracks the final stitched frames and writes `space: "stitched"` (authoritative) |
 | `editz grade-preview` | Mac | Render a still with base and look settings applied (agent tool) |
 | `editz stitch-frames` | container | For each `plan.json` clip: in/out → frame indices → `ins-stitch-frames` with DYNAMICSTITCH + FlowState + cleanup + base colour → JPG (default) or PNG sequence in `stitched/` |
 | `editz reframe` | Mac | ffmpeg `v360=e:flat` driven by a sendcmd script from `camera.json` (eased, smoothed) → 1080×1920 clips |
@@ -192,7 +192,7 @@ Per-second score, smoothed, then peak-picked:
 score = w_gyro·gyro_energy + w_speed·gps_speed_peak + w_scene·scene_change + w_look·exposure_colour_appeal
 ```
 
-Defaults: travel `{0.15, 0.15, 0.30, 0.40}`, action `{0.35, 0.25, 0.20, 0.20}`, set in `config.toml`. The content type per clip comes from telemetry (sustained speed or gyro variance above a threshold means action). Golden hour is detected from exposure and white-balance data plus the GPS timestamp. Only the top 40 candidates go to Scout.
+Defaults: travel `{0.15, 0.15, 0.30, 0.40}`, action `{0.35, 0.25, 0.20, 0.20}`, set in `config.toml`. The content type per clip comes from telemetry (sustained speed or gyro variance above a threshold means action). Golden hour is the sun's elevation (−4° to +6°) at the GPS fix when the GPS gives UTC; otherwise it falls back to warm, moderately exposed frames (warmth and luma over the window). Only the top 40 candidates go to Scout.
 
 ## Agents
 
@@ -205,6 +205,8 @@ All agents are defined in `agents/` with a prompt, a tool allowlist, and a Pydan
 | Colorist | claude-sonnet-5-5 | 3 stills per clip | `editz grade-preview` | `grade.json`: pass 1 MediaSDK base params per clip; pass 2 three look options (one recommended), each baked to `luts/<name>.cube` |
 | Cameraman | claude-sonnet-5-5 | proxy per clip, Scout yaw/pitch hints, Director intent | `editz track`, `editz preview-view` | `camera.json`: yaw/pitch/fov keyframes per clip |
 | Editor/QA | claude-sonnet-5-5 | `draft.mp4` sampled at 2 fps, `plan.json` | image viewing | pass/fail + issues `{stage, clip, time, issue}` |
+
+**Coordinate contract.** Yaw/pitch measured on a proxy are scouting hints only (Scout, keyframes, Director intent): proxies are unstabilised camera-frame views, while final frames are stitched with FlowState. The Cameraman therefore stitches a low-res FlowState preview of the chosen range, runs `editz track --stitched <key>` on it and writes `camera.json` from that. Reframe consumes only `space: "stitched"` angles.
 
 Models are set per agent in `config.toml`.
 
