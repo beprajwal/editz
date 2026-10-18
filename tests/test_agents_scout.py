@@ -102,3 +102,20 @@ def test_tool_sets_get_their_own_folders(tmp_path: Path, built: Path):
     ctx = context(project, cfg, FakeRunner({}))
     a, b = ctx.tools(ImageBudget(1)), ctx.tools(ImageBudget(1))
     assert a.out("x") != b.out("x") and a.out_dir != b.out_dir and a.out_dir.parent == b.out_dir.parent
+
+
+def test_forced_scout_rescores_everything(tmp_path: Path, built: Path):
+    project, cfg = copy_template(built, tmp_path)
+
+    def answer(call):
+        ids = sorted({b.label.split(" kf")[0] for b in call.content if hasattr(b, "label")})
+        return submit({"items": [{"candidate": i, "score": 5, "tags": [], "yaw": 0, "pitch": 0,
+                                  "description": "x"} for i in ids]})
+
+    runner = FakeRunner({"scout": [answer]})
+    ctx = context(project, cfg, runner)
+    scout.run_scout(ctx)
+    scout.run_scout(ctx)
+    assert len(runner.calls) == 1  # reused
+    scout.run_scout(ctx, rescore=True)
+    assert len(runner.calls) == 2  # `--from scout`

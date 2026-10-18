@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from pydantic import ValidationError
 
 from editz.agents.context import RunContext
-from editz.agents.prompting import image, task, untrusted, user_feedback
+from editz.agents.prompting import feedback_block, image, task, untrusted
 from editz.agents.runner import ImageBudget, errors_of
 from editz.agents.schemas import CameramanOutput
 from editz.agents.scout import hint_for
@@ -48,7 +48,7 @@ def run_cameraman(ctx: RunContext, reel: int, plan: ReelPlan, stitched: dict[str
     content = [task(f"Frame the {len(plan.clips)} clips of reel {reel}. Each clip has an equirect overview of its "
                     "stitched frames at mid-clip."), untrusted("clips", clips_data)]
     if feedback:
-        content.append(user_feedback(feedback))
+        content.append(feedback_block(feedback))
     content += images
     by_id = {c.id: c for c in plan.clips}
 

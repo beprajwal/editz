@@ -9,7 +9,7 @@ from pathlib import Path
 
 from editz.agents.context import MustSpec, RunContext
 from editz.agents.cuts import SourceInfo, check_reel, snap_plan
-from editz.agents.prompting import image, task, untrusted, user_feedback
+from editz.agents.prompting import feedback_block, image, task, untrusted
 from editz.agents.runner import ImageBudget, scrub
 from editz.agents.schemas import DirectorOutput, ScoutFile
 from editz.agents.scout import ranked
@@ -253,7 +253,7 @@ def run_director(ctx: RunContext, scout: ScoutFile, reels: list[int], existing: 
     if previous:
         content.append(untrusted("previous_plans", {r: p.model_dump(mode="json") for r, p in previous.items()}))
     if feedback:
-        content.append(user_feedback(feedback))
+        content.append(feedback_block(feedback))
     stills: dict[str, Path] = {}
     for c, _ in pairs[:ctx.cfg.agents.director_images]:
         kf = next((k for k in c.keyframes if k.kind == "moment"), c.keyframes[0] if c.keyframes else None)

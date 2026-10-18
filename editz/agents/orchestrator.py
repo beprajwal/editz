@@ -21,8 +21,9 @@ from editz.agents import cameraman, colorist, director, qa, scout
 from editz.agents.checkpoints import CheckpointUnavailable, Console, Decision, checkpoint1, checkpoint2
 from editz.agents.context import RunContext
 from editz.agents.cuts import timings
+from editz.agents.prompting import Untrusted
 from editz.agents.review import draft_page, plan_page, plan_section
-from editz.agents.runner import AgentFailed
+from editz.agents.runner import AgentFailed, scrub
 from editz.agents.schemas import REDO_ORDER, QAOutput
 from editz.agents.stills import StitchedClip, proxy_still
 from editz.agents.usage import BudgetExceeded
@@ -188,7 +189,7 @@ class Pipeline:
                       else "up to date")
         cands = load_candidates(self.project)
         if self.forced("scout") or not scout.is_current(self.ctx, cands):
-            self._scout = self.step("scout", None, lambda: scout.run_scout(self.ctx))
+            self._scout = self.step("scout", None, lambda: scout.run_scout(self.ctx, rescore=self.forced("scout")))
         else:
             self.step("scout", None, lambda: None, skip="scout.json matches the candidates")
         self._scout = scout.load_scout(self.ctx)
@@ -466,7 +467,8 @@ class Pipeline:
             self.log(compose_sendback=n, redo="director", count=counts["director"])
             self.console.say(f"  ~ compose cannot use reel {n}'s plan; back to the Director "
                              f"({counts['director']}/{self.cfg.agents.redo_limit}): {e.__cause__}")
-            return "director", f"Composing the draft failed because of the plan: {e.__cause__}"
+            return "director", Untrusted(f"Composing the draft failed because of the plan: {scrub(str(e.__cause__))}",
+                                         "compose_error")
         return None
 
     def stage_qa(self, n: int, feedback: str | None):
@@ -479,9 +481,9 @@ class Pipeline:
             mine = [i for i in majors if i.stage == s]
             if mine and counts.get(s, 0) < self.cfg.agents.redo_limit:
                 counts[s] = counts.get(s, 0) + 1
-                text = "QA found these problems:\n" + "\n".join(
+                text = Untrusted("QA found these problems:\n" + "\n".join(
                     f"- {i.issue}" + (f" (clip {i.clip})" if i.clip else "") +
-                    (f" at {i.time_s:g}s" if i.time_s is not None else "") for i in mine)
+                    (f" at {i.time_s:g}s" if i.time_s is not None else "") for i in mine), "qa_issues")
                 self.log(qa=n, redo=s, count=counts[s])
                 self.console.say(f"  ~ QA sends reel {n} back to {s} ({counts[s]}/{self.cfg.agents.redo_limit})")
                 return s, text

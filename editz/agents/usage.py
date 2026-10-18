@@ -76,10 +76,12 @@ class Ledger:
 
     def check(self, agent: str) -> None:
         """Refuse to start a call once the run's budget is spent."""
-        if self.remaining() < 0.01:
+        reserve = max(0.01, self.data.max_usd * RESERVE)
+        if self.remaining() < reserve:
             self.data.stopped = f"budget of ${self.data.max_usd:.2f} spent before the {agent} call"
             self._save()
-            raise BudgetExceeded(f"agent budget spent: ${self.spent:.2f} of ${self.data.max_usd:.2f} "
+            raise BudgetExceeded(f"agent budget spent: ${self.spent:.2f} of ${self.data.max_usd:.2f}; less than the "
+                                 f"${reserve:.2f} reserve is left, so no new {agent} call starts "
                                  f"([agents] max_usd_per_run, or --budget-usd)")
 
     def record(self, **fields) -> CallRecord:
