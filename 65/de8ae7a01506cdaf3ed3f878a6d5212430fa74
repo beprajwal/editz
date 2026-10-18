@@ -1,0 +1,41 @@
+editz/audio.py
+  s_e84bd860941f2b::t_94c97bb12624cb 71-85,87-91,93-94,97-105,108-109,115-116,120,123,133,154,161
+editz/compose.py
+  s_e84bd860941f2b::t_19b470cde4c2c3 190
+editz/edit.py
+  s_e84bd860941f2b::t_963d49806c7ef4 12,362-370,376-379
+editz/export.py
+  s_e84bd860941f2b::t_5bb2063bfdf181 220,227
+editz/ffprobe.py
+  s_e84bd860941f2b::t_af64bf32783bbf 19,37-43,63
+editz/probe.py
+  s_e84bd860941f2b::t_f084073250cc42 34,83
+editz/rate.py
+  s_e84bd860941f2b::t_9a3a26c91dee73 9-10
+editz/reel.py
+  s_e84bd860941f2b::t_ee7f1cd041c5e9 78,87-93,150-151
+tests/test_audio.py
+  s_e84bd860941f2b::t_46fce461201e9f 87-88
+tests/test_edit.py
+  s_e84bd860941f2b::t_d1065b78bd23ef 230-246
+tests/test_export.py
+  s_e84bd860941f2b::t_42e34bfd8f93d1 127-130,134-137,141-142,145,149,151,154-166
+tests/test_rate.py
+  s_e84bd860941f2b::t_b094aec3a776bf 20-39
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "65de8ae7a01506cdaf3ed3f878a6d5212430fa74",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
