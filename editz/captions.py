@@ -1,0 +1,206 @@
+"""The reel's text: one ASS document for every hook / caption / CTA cue, placed and styled on real frames.
+
+For each cue (in time order): the font from the plan's pair (fonts.json, Plan 2c), its size (style or Plan 2c's
+default for the role, never below the spec's minimum), its position (the cue's, else --captions, else the
+plan's, else [placement] mode), and, for `auto`, the spot editz.placement picks on frames sampled from the
+textless graded video. A placement is written back into plan.json (`placed`, with a `basis` fingerprint of
+what it saw), and reused while the basis matches, so a re-run is repeatable; `replace=True` (compose
+--replace-text, the QA loop's re-placement) always places again. Then the text colour and style come from the
+worst-case background behind the final box over the same frames (Plan 2c's contrast.pick), and the cue
+becomes one ASS event with its entry animation. Rendering is compose's job (libass).
+"""
+import hashlib
+import json
+import math
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+
+import numpy as np
+
+from editz import ass
+from editz.camera import poses_for
+from editz.config import Config
+from editz.contrast import pick
+from editz.edit import CameraFile, CameraPath, Placed, Point, ReelPlan
+from editz.fonts import FontError, find_family, font_path, load_catalog, pick_file
+from editz.fsutil import read_json
+from editz.placement import Box, Sample, Spot, choose, crop_region, overlap, score, spots, subject_boxes
+from editz.platforms import SafeRect
+from editz.project import Project
+from editz.raster import BytesRunner, RasterError, ffmpeg_argv, rgb_of, run_ff, run_bytes
+from editz.reel import ClipInput
+from editz.reframe import frame_times
+from editz.textpreview import WEIGHTS
+from editz.timeline import ClipTiming
+from editz.track import SubjectTrack, TrackFile
+
+Subjects = Callable[[float], tuple[Box, ...]]
+
+
+class CaptionError(Exception):
+    pass
+
+
+@dataclass
+class Captions:
+    ass: str
+    items: list[dict]  # per cue, in plan order: what was chosen and why (QA reads this)
+    placed: dict[int, Placed]  # cue index -> new auto placement to write back into plan.json
+    fonts: list[Path]  # font files the document uses
+
+
+def load_tracks(project: Project, path: CameraPath) -> tuple[list[SubjectTrack], float]:
+    """The subjects a clip's captions keep clear of (stitched-space tracks only, Plan 2b's contract)."""
+    if path.track is None:
+        return [], 1.0
+    file = project.root / path.track
+    try:
+        tf = TrackFile.model_validate(read_json(file))
+    except (OSError, ValueError) as e:
+        raise CaptionError(f"cannot read track file {file}: {e}") from e
+    if tf.space != "stitched":
+        raise CaptionError(f"{file} is a proxy-space track (scouting hints only); track the stitched range with "
+                           "`editz track --stitched <key>`")
+    if tf.source != path.source:
+        raise CaptionError(f"{file} tracks {tf.source}, the clip is {path.source}")
+    tracks = [t for t in tf.tracks if path.subjects is None or t.id in path.subjects]
+    return tracks, tf.fps
+
+
+def subject_lookup(project: Project, camera: CameraFile, inputs: list[ClipInput], timings: list[ClipTiming],
+                   frame: tuple[int, int]) -> Subjects:
+    """reel time -> subject boxes in the reframed frame (through each clip's per-frame camera poses)."""
+    per_clip = []
+    for inp, tm in zip(inputs, timings):
+        path = camera.clips[inp.clip.id]
+        tracks, fps = load_tracks(project, path)
+        poses = poses_for(path, frame_times(inp), inp.fps) if tracks else []
+        per_clip.append((tm, inp, tracks, fps, poses))
+
+    def at(t: float) -> tuple[Box, ...]:
+        for tm, inp, tracks, fps, poses in per_clip:
+            if tm.start_s <= t < tm.end_s:
+                if not tracks:
+                    return ()
+                src = tm.source_time(t)
+                k = min(len(poses) - 1, max(0, math.floor(src * inp.fps + 0.5) - inp.f0))
+                return subject_boxes(tracks, src, poses[k], frame, fps)
+        return ()
+
+    return at
+
+
+def grab(video: Path, t: float, width: int, height: int, run: BytesRunner = run_bytes) -> np.ndarray:
+    """One frame of the video at t seconds, scaled to width x height, as RGB 0..1."""
+    cmd = ffmpeg_argv("-ss", f"{t:.3f}", "-i", str(video), "-frames:v", "1",
+                      "-vf", f"scale={width}:{height}:flags=area,format=rgb24", "-f", "rawvideo", "-pix_fmt", "rgb24",
+                      "-")
+    try:
+        return rgb_of(run_ff(cmd, run), width, height)
+    except RasterError as e:
+        raise CaptionError(f"cannot sample {video} at {t:.2f}s: {e}") from e
+
+
+def sample_times(start: float, end: float, cfg) -> list[float]:
+    dur = end - start
+    n = min(cfg.max_samples, max(cfg.min_samples, math.ceil(dur * cfg.samples_per_s)))
+    return [round(start + (i + 0.5) * dur / n, 3) for i in range(n)]
+
+
+def _basis(**parts) -> str:
+    return hashlib.sha256(json.dumps(parts, sort_keys=True, default=str).encode()).hexdigest()[:16]
+
+
+def build_captions(plan: ReelPlan, cfg: Config, fonts_root: Path, video: Path, video_fingerprint: str,
+                   duration_s: float, rect: SafeRect, frame: tuple[int, int], subjects: Subjects,
+                   mode: str | Point | None = None, replace: bool = False, run: BytesRunner = run_bytes) -> Captions:
+    if not plan.cues:
+        return Captions(ass.document(frame, {}, []), [], {}, [])
+    try:
+        catalog = load_catalog(fonts_root)
+        families = {"display": find_family(catalog, plan.fonts.display), "body": find_family(catalog, plan.fonts.body)}
+    except FontError as e:
+        raise CaptionError(str(e)) from e
+    pc = cfg.placement
+    w, h = frame
+    aw = pc.analysis_width
+    ah = max(2, round(aw * h / w / 2) * 2)
+    styles: dict[str, tuple[str, float, bool, ass.TextStyle]] = {}
+    events: list[ass.Event] = []
+    items: dict[int, dict] = {}
+    placed: dict[int, Placed] = {}
+    fonts: list[Path] = []
+    previous: Spot | None = None
+    for idx, cue in sorted(enumerate(plan.cues), key=lambda p: (p[1].start_s, p[0])):
+        if cue.start_s >= duration_s:
+            raise CaptionError(f"cue {cue.text!r} starts at {cue.start_s:g}s, after the reel ends ({duration_s:g}s)")
+        end = min(cue.end_s, duration_s)
+        st = plan.style_for(cue)
+        family = families[st.font]
+        file = pick_file(family, st.weight or WEIGHTS[cue.role])
+        fpath = font_path(fonts_root, file.path)
+        if not fpath.is_file():
+            raise CaptionError(f"font file missing: {fpath} (run `editz fonts sync`)")
+        metrics = ass.load_metrics(fpath)
+        size = st.size or ass.default_size(cue.role, h)
+        floor = ass.min_size(cue.role, h)
+        if size < floor:
+            raise CaptionError(f"{cue.role} text must be at least {floor} px at this frame height (got {size})")
+        align = cue.align or pc.align
+        max_width = cue.max_width or pc.max_width
+        position = cue.position or mode or plan.placement or pc.mode
+        probe = ass.style_for("box" if st.preset == "auto" else st.preset, size, "#FFFFFF", "#000000")
+
+        def lay(pos, al, _m=metrics, _t=cue.text, _s=size, _p=probe, _w=max_width):
+            return ass.layout(_m, _t, _s, _p, rect, frame, pos, al, _w).box
+
+        samples = [Sample(t, grab(video, t, aw, ah, run), subjects(t)) for t in sample_times(cue.start_s, end, pc)]
+        reused, scored = False, None
+        if position == "auto":
+            basis = _basis(text=cue.text, role=cue.role, style=st.model_dump(mode="json"), size=size, start=cue.start_s,
+                           end=end, video=video_fingerprint, rect=[rect.x0, rect.y0, rect.x1, rect.y1], align=align,
+                           max_width=max_width, file=file.sha256, placement=pc.model_dump(mode="json"))
+            if cue.placed is not None and cue.placed.basis == basis and not replace:
+                spot = Spot(cue.placed.x, cue.placed.y, cue.placed.align, lay((cue.placed.x, cue.placed.y),
+                                                                              cue.placed.align))
+                scored, reused = score(spot, samples, frame, pc, cfg.text.min_contrast), True
+            else:
+                scored = choose(spots(lay, rect, frame, cue.role, pc.rows, align), samples, frame, pc, cue.role,
+                                previous if cue.role == "caption" else None, cfg.text.min_contrast)
+                placed[idx] = Placed(x=round(scored.spot.x, 4), y=round(scored.spot.y, 4), align=scored.spot.align,
+                                     cost=round(scored.cost, 4), basis=basis)
+            pos, al = (scored.spot.x, scored.spot.y), scored.spot.align
+            if cue.role == "caption":
+                previous = scored.spot
+        elif isinstance(position, Point):
+            pos, al = (position.x, position.y), align
+        else:
+            pos, al = position, align
+        first = ass.layout(metrics, cue.text, size, probe, rect, frame, pos, al, max_width)
+        scale = aw / w
+        region = np.concatenate([crop_region(s.rgb, first.box, scale).reshape(-1, 3) for s in samples])
+        choice = pick(region, cfg.text.min_contrast, box=None if st.preset == "auto" else st.preset == "box")
+        preset = st.preset if st.preset != "auto" else ("box" if choice.box else "outline")
+        tstyle = ass.style_for(preset, size, choice.text, choice.outline)
+        laid = ass.layout(metrics, cue.text, size, tstyle, rect, frame, pos, al, max_width)
+        name = f"{cue.role}{idx}"
+        styles[name] = (file.ass_name, size, file.ass_bold, tstyle)
+        events.append(ass.Event(name, laid, cue.start_s, end, st.animation))
+        fonts.append(fpath)
+        missing = metrics.missing(cue.text)
+        items[idx] = {
+            "role": cue.role, "text": cue.text, "start_s": cue.start_s, "end_s": end,
+            "mode": "auto" if position == "auto" else (position if isinstance(position, str) else "point"),
+            "x": round(((laid.box[0] + laid.box[2]) / 2) / w, 4), "y": round(((laid.box[1] + laid.box[3]) / 2) / h, 4),
+            "align": al, "reused": reused, "cost": scored.cost if scored else None,
+            "parts": scored.parts if scored else None, "lines": laid.lines, "box": list(laid.box),
+            "inside_safe_zone": laid.inside, "overflow": laid.overflow,
+            "subject_overlap": round(max(overlap(laid.box, s.subjects) for s in samples), 4),
+            "family": family.family, "font_file": file.path, "size": size, "min_size": floor, "style": preset,
+            "animation": st.animation, "contrast": choice.as_dict(),
+            "contrast_ok": choice.contrast_ratio >= cfg.text.min_contrast,
+            **({"missing_glyphs": missing} if missing else {}),
+        }
+    return Captions(ass.document(frame, styles, events), [items[i] for i in sorted(items)], placed,
+                    list(dict.fromkeys(fonts)))
