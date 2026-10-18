@@ -112,3 +112,23 @@ gl = "xvfb"                # "xvfb" (GLX on a virtual X server) or "egl" (surfac
 # fps = "source"             # keep the footage frame rate (X5: 25); or an integer, e.g. 30, to convert
 #
 # The draft's frame rate is the plan's "fps" ("source" by default: the footage's own, e.g. 25 for the X5).
+
+# ---- Agents (Plan 3) ----------------------------------------------------------------------------------------
+[agents]
+# max_usd_per_run = 5.0      # hard stop for one `editz run` (or --budget-usd); costs are the SDK's estimates
+# redo_limit = 2             # QA send-backs per stage per run
+# qa_fps = 2.0               # draft frames per second QA sees (lowered to fit [agents.qa] max_images)
+# length_tolerance_s = 5.0   # the Director's reels must be --length +- this
+# hook_max_s = 2.5           # the hook cue must be over by then
+# max_snap_s = 0.35          # how far editz may move a cut to put it on a beat
+# One table per agent (scout, director, colorist, cameraman, qa), e.g.:
+# [agents.director]
+# model = "claude-opus-5-5"
+# effort = "high"            # low | medium | high | xhigh | max
+# max_turns = 16
+# max_images = 16            # prompt images + images returned by tools, per call
+# max_usd = 2.0              # per call (the SDK's max_budget_usd)
+
+[run]
+# length_s = 30              # --length
+# reels = 1                  # --reels
