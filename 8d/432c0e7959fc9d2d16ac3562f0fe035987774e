@@ -1,0 +1,21 @@
+editz/lut.py
+  s_e84bd860941f2b::t_c2d38c7a16700b 1-96
+tests/test_lut.py
+  s_e84bd860941f2b::t_31fcb9291bcc96 1-94
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8d432c0e7959fc9d2d16ac3562f0fe035987774e",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "unknown"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
