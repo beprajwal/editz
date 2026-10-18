@@ -60,3 +60,30 @@ def test_telemetry_prints_counts(tmp_path: Path, monkeypatch):
     result = runner.invoke(app, ["telemetry", "trip"])
     assert result.exit_code == 0, result.output
     assert f"{SID}: Insta360 X5 fw v1: gyro 5, gps 0, exposure 1" in result.output
+
+
+def test_stitch_frames_reads_job_file(tmp_path: Path, monkeypatch):
+    _new(tmp_path)
+    job = tmp_path / "job.json"
+    job.write_text(json.dumps({"source": SID, "in_s": 1, "out_s": 2}))
+    seen = {}
+
+    def fake(project, cfg, jobs, force, on_progress):
+        seen["jobs"] = jobs
+        on_progress("k1", 100)
+        return [{"key": "k1", "frames": 30, "source": SID, "features": {"denoise": "failed"}}]
+
+    monkeypatch.setattr(cli, "run_stitch_jobs", fake)
+    result = runner.invoke(app, ["stitch-frames", "trip", "--job", str(job)])
+    assert result.exit_code == 0, result.output
+    assert seen["jobs"][0].in_s == 1
+    assert f"k1: stitched 30 frame(s) of {SID}  (features failed: denoise)" in result.output
+
+
+def test_stitch_frames_bad_job_file(tmp_path: Path):
+    _new(tmp_path)
+    job = tmp_path / "job.json"
+    job.write_text('{"source": "x", "in_s": 2, "out_s": 1}')
+    result = runner.invoke(app, ["stitch-frames", "trip", "--job", str(job)])
+    assert result.exit_code == 1
+    assert "invalid job file" in result.output

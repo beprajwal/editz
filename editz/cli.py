@@ -14,6 +14,7 @@ from editz.proc import run_passthrough
 from editz.project import AddReport, Project, ProjectError, add_sources, create_project, load_project, relink as relink_sources
 from editz.runtime import build_build_cmd, build_builder_start_cmd, build_cleanup_cmds, build_run_cmd, parse_mount
 from editz.status import stage
+from editz.stitch import StitchError, StitchJob, parse_jobs, run_stitch_jobs
 from editz.telemetry import TelemetryError, run_telemetry
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
@@ -247,3 +248,37 @@ def telemetry(project_name: ProjectArg, force: ForceOpt = False) -> None:
                    f"exposure {c['exposure']}")
     if not done:
         typer.echo("telemetry up to date")
+
+
+def _read_jobs(path: Path) -> list[StitchJob]:
+    try:
+        return parse_jobs(path.read_text())
+    except OSError as e:
+        raise _fail(f"cannot read {path}: {e}") from e
+    except ValueError as e:  # pydantic ValidationError is a ValueError
+        raise _fail(f"invalid job file {path}: {e}") from e
+
+
+@app.command("stitch-frames")
+def stitch_frames(
+    project_name: ProjectArg,
+    job: Annotated[Path, typer.Option("--job", help="JSON file: one StitchJob or a list of them.")],
+    force: ForceOpt = False,
+) -> None:
+    """Stitch selected frame ranges in the container -> stitched/<key>/frames/."""
+    cfg, project = _project(project_name)
+    jobs = _read_jobs(job)
+
+    def progress(key: str, pct: int) -> None:
+        typer.echo(f"\rstitch {key}: {pct:3d}%", nl=pct >= 100, err=True)
+
+    try:
+        with stage(project.root, "stitch-frames"):
+            results = run_stitch_jobs(project, cfg.sdk, jobs, force=force, on_progress=progress)
+    except (StitchError, ProjectError) as e:
+        raise _fail(str(e)) from e
+    for r in results:
+        state = "cached" if r.get("cached") else "stitched"
+        failed = [k for k, v in r.get("features", {}).items() if v == "failed"]
+        warn = f"  (features failed: {', '.join(failed)})" if failed else ""
+        typer.echo(f"{r['key']}: {state} {r['frames']} frame(s) of {r['source']}{warn}")
