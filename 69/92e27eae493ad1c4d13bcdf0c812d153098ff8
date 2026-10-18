@@ -1,0 +1,23 @@
+editz/sun.py
+  s_e84bd860941f2b::t_9272dfc8d9da0a 1-25
+editz/timebase.py
+  s_e84bd860941f2b::t_2c06dc921e8d57 1-86
+tests/test_timebase_sun.py
+  s_e84bd860941f2b::t_e3cd367e75f747 1-60
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6992e27eae493ad1c4d13bcdf0c812d153098ff8",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
