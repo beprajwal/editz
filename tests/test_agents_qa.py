@@ -61,3 +61,9 @@ def test_a_validation_error_in_stage_code_is_a_stage_failure(tmp_path):
     with pytest.raises(StageFailed, match="passed is false") as e:
         pipe.step("qa", 1, boom)
     assert isinstance(e.value.__cause__, ValidationError)
+
+
+def test_static_issues_without_beats_do_not_crash():
+    report = {"beats": {"ok": False, "cuts": [{"t": 2.0, "beat": None, "off_frames": None}]}, "fits": {},
+              "music": {}, "captions": []}
+    assert len(qa.static_issues(report)) == 1

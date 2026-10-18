@@ -4,7 +4,7 @@ from typing import Annotated
 import typer
 
 from editz.agents.checkpoints import TerminalConsole
-from editz.agents.context import OptionsError, RunContext, RunOptions, parse_must
+from editz.agents.context import OptionsError, RunContext, RunOptions, parse_must, select_sources
 from editz.agents.evals import run_evals
 from editz.agents.orchestrator import STAGES, Pipeline, StageFailed, Stopped
 from editz.agents.runner import AgentFailed
@@ -12,6 +12,10 @@ from editz.agents.sdk import SdkRunner
 from editz.agents.usage import BudgetExceeded
 from editz.cli import ProjectArg, _fail, _load_config, _project, app
 from editz.cli_reel import parse_captions
+from editz.config import luts_root, music_root
+from editz.library import LibraryError, load_entry
+from editz.music import MusicError, resolve_track
+from editz.project import ProjectError
 
 agents_app = typer.Typer(no_args_is_help=True, add_completion=False)
 app.add_typer(agents_app, name="agents", help="Agent tools: evals.")
@@ -32,7 +36,15 @@ def _options(cfg, project, from_stage, auto, length, reels, use, must, look, fon
         raise typer.BadParameter(f"--from must be one of: {', '.join(STAGES)}")
     try:
         musts = [parse_must(project, m) for m in must or []]
-    except OptionsError as e:
+        chosen = select_sources(project, list(use or []))
+        for m in musts:
+            if m.source not in chosen:
+                raise OptionsError(f"--must {m.label()} is not among the sources --use selects ({', '.join(chosen)})")
+        if look:
+            load_entry(luts_root(cfg), look)  # an unknown look would only fail after Scout and the Director ran
+        if music:
+            resolve_track(music_root(cfg), music)
+    except (OptionsError, LibraryError, MusicError, ProjectError) as e:
         raise _fail(str(e)) from e
     return RunOptions(length_s=length or cfg.run.length_s, reels=reels or cfg.run.reels, auto=auto,
                       from_stage=from_stage, use=list(use or []), must=musts, look=look, font=_font(font),

@@ -76,16 +76,16 @@ class Stopped(Exception):
     """The user quit at a checkpoint; everything so far is saved."""
 
 
-def _probe(project: Project, cfg: Config) -> bool:
-    result, probed = run_probe(project, cfg.sdk)
+def _probe(project: Project, cfg: Config, force: bool = False) -> bool:
+    result, probed = run_probe(project, cfg.sdk, force)
     bad = [p.id for p in result.sources.values() if not p.ok]
     if bad:
         raise ProbeError(f"probe failed for: {', '.join(bad)}")
     return bool(probed)
 
 
-def _candidates(project: Project, cfg: Config) -> bool:
-    if current_candidates(project, cfg) is not None:
+def _candidates(project: Project, cfg: Config, force: bool = False) -> bool:
+    if not force and current_candidates(project, cfg) is not None:
         return False
     run_candidates(project, cfg)
     return True
@@ -93,12 +93,13 @@ def _candidates(project: Project, cfg: Config) -> bool:
 
 @dataclass
 class Engines:
-    """The media side. Defaults are the real editz functions."""
+    """The media side. Defaults are the real editz functions. The four analysis stages take (project, cfg, force):
+    `--from probe|telemetry|proxy|candidates` redoes them (and everything after) instead of using their caches."""
 
-    probe: Callable[[Project, Config], bool] = _probe
-    telemetry: Callable[[Project, Config], bool] = lambda p, c: bool(run_telemetry(p, c.sdk))
-    proxy: Callable[[Project, Config], bool] = lambda p, c: bool(run_proxy(p, c)[0])
-    candidates: Callable[[Project, Config], bool] = _candidates
+    probe: Callable[[Project, Config, bool], bool] = _probe
+    telemetry: Callable[[Project, Config, bool], bool] = lambda p, c, force=False: bool(run_telemetry(p, c.sdk, force))
+    proxy: Callable[[Project, Config, bool], bool] = lambda p, c, force=False: bool(run_proxy(p, c, force)[0])
+    candidates: Callable[[Project, Config, bool], bool] = _candidates
     stitch: Callable[[Project, Config, list[StitchJob]], list[dict]] = \
         lambda p, c, jobs: run_stitch_jobs(p, c.sdk, jobs)
     track: Callable = lambda p, inp, c, a, b: run_track(p, inp, c, a, b)
@@ -156,6 +157,20 @@ class Pipeline:
             self.log(stage=name, reel=reel, failed=str(e))
             raise StageFailed(name, reel, e) from e
 
+    def guard(self, name: str, reel: int | None, fn: Callable[[], object]):
+        """Work outside a stage's own step() (page rendering, loading plans): a known error is recorded as the
+        stage's failed status and raised as StageFailed, never a traceback. Success records nothing."""
+        try:
+            return fn()
+        except STAGE_ERRORS as e:
+            try:
+                with stage(self.project.root, name, reel):
+                    raise e
+            except STAGE_ERRORS:
+                pass
+            self.log(stage=name, reel=reel, failed=str(e))
+            raise StageFailed(name, reel, e) from e
+
     def plan(self, reel: int) -> ReelPlan:
         return load_plan(plan_path(self.project, reel))
 
@@ -168,7 +183,9 @@ class Pipeline:
         """Run to the end; returns the reels exported. Raises StageFailed or Stopped."""
         for name in ("probe", "telemetry", "proxy", "candidates"):
             fn = getattr(self.engines, name)
-            self.step(name, None, lambda fn=fn: None if fn(self.project, self.cfg) else "up to date")
+            force = self.forced(name)
+            self.step(name, None, lambda fn=fn, force=force: None if fn(self.project, self.cfg, force)
+                      else "up to date")
         cands = load_candidates(self.project)
         if self.forced("scout") or not scout.is_current(self.ctx, cands):
             self._scout = self.step("scout", None, lambda: scout.run_scout(self.ctx))
@@ -190,9 +207,10 @@ class Pipeline:
         return done
 
     def direct(self, reels: list[int], feedback: str | None = None) -> None:
-        existing = {r: p for r, p in director.project_plans(self.project, list(range(1, 21))).items()
-                    if r not in reels}
-        previous = director.project_plans(self.project, reels) if feedback else None
+        existing = {r: p for r, p in self.guard("director", reels[0], lambda: director.project_plans(
+            self.project, list(range(1, 21)))).items() if r not in reels}
+        previous = self.guard("director", reels[0], lambda: director.project_plans(self.project, reels)) \
+            if feedback else None
         for r in reels:
             reel_dir(self.project, r).mkdir(parents=True, exist_ok=True)
 
@@ -257,10 +275,20 @@ class Pipeline:
 
     def checkpoint1(self, reels: list[int]) -> None:
         while True:
-            page = self.render_plans(reels)
+            page = self.guard("checkpoint-1", reels[0], lambda: self.render_plans(reels))
             decision = Decision("approve") if self.opts.auto else checkpoint1(self.console, str(page))
             self.log(checkpoint=1, reels=reels, decision=decision.action, text=decision.text)
             if decision.action == "approve":
+                # the plan files may have been edited by hand since the Director wrote them: approve only plans
+                # that pass the Director's checks (nothing is rewritten here)
+                problems = self.recheck(reels, save=False)
+                if problems:
+                    for p in problems:
+                        self.console.say(f"  ! {p}")
+                    if self.opts.auto:
+                        raise StageFailed("checkpoint-1", reels[0], EditError("; ".join(problems)))
+                    self.console.say("  ! fix reels/<n>/plan.json (or give feedback) before approving")
+                    continue
                 for r in reels:
                     self.step("checkpoint-1", r, lambda: None)
                 return
@@ -273,7 +301,7 @@ class Pipeline:
                 continue
             self.direct(reels, decision.text)
 
-    def recheck(self, reels: list[int]) -> list[str]:
+    def recheck(self, reels: list[int], save: bool = True) -> list[str]:
         """Hand-edited plans: strict schema, then the Director's checks; good plans are saved snapped."""
         checker = director.PlanChecker(self.ctx, director.allowed_tracks(self.ctx), reels, {}, 0)
         problems = []
@@ -286,7 +314,7 @@ class Pipeline:
             snapped, errors = checker.one(plan, r)
             if errors:
                 problems += [f"reel {r}: {e}" for e in errors]
-            else:
+            elif save:
                 self.save_plan(snapped)
         return problems
 
@@ -472,8 +500,8 @@ class Pipeline:
 
     def stage_checkpoint_2(self, n: int, feedback: str | None):
         while True:
-            page = self.render_draft(n)
-            looks = colorist.load_grade(self.ctx, n).looks
+            page = self.guard("checkpoint-2", n, lambda: self.render_draft(n))
+            looks = self.guard("checkpoint-2", n, lambda: colorist.load_grade(self.ctx, n)).looks
             decision = Decision("approve") if self.opts.auto else checkpoint2(self.console, str(page), len(looks))
             self.log(checkpoint=2, reel=n, decision=decision.action, text=decision.text, look=decision.look)
             if decision.action == "approve":
