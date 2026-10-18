@@ -1,5 +1,6 @@
 # editz SDK image: Insta360 MediaSDK 3.1.5 + InsMetaDataSDK 2.0.2 on Ubuntu 22.04 amd64,
-# with Mesa software GL. Build context = container/ (needs vendor/ from scripts/vendor-sdks.sh).
+# with Mesa software GL and the editz shims. Build context = container/ (needs vendor/ from
+# scripts/vendor-sdks.sh).
 
 FROM --platform=linux/amd64 ubuntu:22.04 AS unpack
 COPY vendor/mediasdk.deb /tmp/mediasdk.deb
@@ -7,7 +8,7 @@ COPY vendor/mediasdk.deb /tmp/mediasdk.deb
 RUN mkdir /unpacked && dpkg -x /tmp/mediasdk.deb /unpacked
 COPY vendor/metadatasdk/ /unpacked/opt/InsMetaDataSDK/
 
-FROM --platform=linux/amd64 ubuntu:22.04
+FROM --platform=linux/amd64 ubuntu:22.04 AS runtime
 ENV DEBIAN_FRONTEND=noninteractive
 # First line = the .deb's Depends: list; second = Mesa software GL, Xvfb, tini (PID 1 signal forwarding) and GL diagnostics; third = libs the .deb links but does not declare (found with ldd)
 RUN apt-get update && apt-get install -y --no-install-recommends \
@@ -23,3 +24,16 @@ RUN chmod +x /usr/local/bin/editz-entrypoint \
 ENV PATH=/opt/MediaSDK-3.1.5-linux/bin:$PATH
 ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/editz-entrypoint"]
 CMD ["MediaSDKTest", "-help"]
+
+# Shims are compiled on top of the runtime stage (every SDK dependency present, so linking is
+# checked for real) but only the binaries reach the final image: no g++, no second SDK copy.
+FROM runtime AS shims
+RUN apt-get update && apt-get install -y --no-install-recommends g++ make nlohmann-json3-dev \
+ && rm -rf /var/lib/apt/lists/*
+COPY vendor/mediasdk-dev/include/ /usr/local/include/mediasdk/
+COPY shims/ /src/shims/
+RUN make -C /src/shims OUT=/out MEDIASDK_INC=/usr/local/include/mediasdk \
+ && ! ldd /out/* | grep "not found"
+
+FROM runtime
+COPY --from=shims /out/ /usr/local/bin/

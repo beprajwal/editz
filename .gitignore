@@ -8,3 +8,4 @@ fonts/
 container/vendor/
 .spike/
 .pytest_cache/
+.shimbin/
