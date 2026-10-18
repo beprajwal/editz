@@ -167,7 +167,7 @@ If the spike passes but is too slow, the pipeline still works: the stitch runs o
 | `editz import-stitched` | Mac | Fallback: import equirectangular MP4s exported from Insta360 Studio into `stitched/` |
 | `editz compose` | Mac | Concatenate clips, speed ramps (`setpts` + frame blending), ASS text via libass, music mix (fades, −14 LUFS) → `draft.mp4` |
 | `editz export` | Mac | 1080×1920, H.264 High, 30 fps, ~12 Mbps, AAC 48 kHz, `+faststart` → `final/reel.mp4` |
-| `editz run [--from <stage>] [--auto] [--length 30] [--reels 1] [--use <glob>] [--must <file>[@in-out]] [--look <name>] [--font <display>[,<body>]] [--captions auto|top|middle|bottom]` | Mac | Run the orchestrator end to end; target reel length in seconds (default 30) and number of reels (default 1) |
+| `editz run [--from <stage>] [--auto] [--length 30] [--reels 1] [--use <glob>] [--must <file>[@in-out]] [--look <name>] [--font <display>[,<body>]] [--captions <mode>]` | Mac | Run the orchestrator end to end; target reel length in seconds (default 30) and number of reels (default 1) |
 
 ### Candidate scoring
 
