@@ -214,7 +214,8 @@ def test_video_default_production_settings(video_project, tmp_path):
     """DYNAMICSTITCH + FlowState + denoise at 3840x1920: the settings the pipeline really uses."""
     root, sid = video_project
     r = _stitch_and_check(root, sid, tmp_path, [[300, 303]], {}, (3840, 1920), "dynamicstitch-flowstate")
-    assert r["features"].get("flowstate") in ("on", "failed", "skipped", "off")  # reported, whatever the CPU allows
+    # known-good fixture: both features must really have run, not been skipped, failed or left off
+    assert r["features"].get("flowstate") == "on" and r["features"].get("denoise") == "on", r["features"]
 
 
 @pytest.mark.needs_video
