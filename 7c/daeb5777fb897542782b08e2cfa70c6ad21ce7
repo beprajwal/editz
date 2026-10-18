@@ -1,0 +1,25 @@
+editz/ass.py
+  s_e84bd860941f2b::t_9c8e9b2a6e9d3d 13,209-212
+editz/fonts.py
+  s_e84bd860941f2b::t_62c8e64c8f3666 154-157
+tests/test_ass.py
+  s_e84bd860941f2b::t_37ce05ade239c5 120-127
+tests/test_fonts.py
+  s_e84bd860941f2b::t_5584b30547a8ed 96-104
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7cdaeb5777fb897542782b08e2cfa70c6ad21ce7",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
