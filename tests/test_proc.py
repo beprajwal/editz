@@ -62,7 +62,7 @@ def test_timeout_escalates_to_terminate_then_kill(monkeypatch):
     _patch(monkeypatch, fake)
     assert proc.run_passthrough(["x"]) == 130
     assert _names(fake) == [signal.SIGINT, "terminate", "kill"]
-    assert fake.events[-1] == ("kill",) or fake.events[-1][0] == "wait"
+    assert fake.events[-1] == ("wait", None)  # child reaped after kill
 
 
 def test_second_ctrl_c_jumps_to_next_step(monkeypatch):

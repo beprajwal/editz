@@ -19,6 +19,8 @@ def run_passthrough(cmd: list[str]) -> int:
     forward SIGINT, then escalate SIGTERM, then SIGKILL (a further Ctrl-C skips to the next
     step). Returns 130 after an interrupt, 127 if the binary is missing.
     """
+    # Own session: only our forwarded SIGINT reaches the child. Consequence: terminal
+    # SIGHUP / Ctrl-Z don't reach it, and interactive `-it` use would need a non-session mode.
     try:
         proc = subprocess.Popen(cmd, start_new_session=True)
     except FileNotFoundError:
