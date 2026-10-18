@@ -147,8 +147,10 @@ def grade_cmd(src: Path, out: Path, filters: str, fps: float | None, has_audio_m
     if out.suffix.lower() in IMAGE_EXTS:
         return ffmpeg_argv(*inp, "-frames:v", "1", "-vf", chain(filters, "format=rgb24"), "-update", "1", str(out))
     maps = ["-map", "0:v:0", "-map", "0:a?", "-c:a", "copy"] if has_audio_maps else ["-map", "0:v:0"]
-    return ffmpeg_argv(*inp, *maps, "-vf", chain(filters, "format=yuv420p"), "-c:v", "libx264", "-preset", "medium",
-                       "-crf", "16", "-movflags", "+faststart", "-f", "mp4" if out.suffix.lower() != ".mov" else "mov",
+    return ffmpeg_argv(*inp, *maps, "-vf", chain(filters, "scale=out_color_matrix=bt709", "format=yuv420p",
+                                    "setparams=colorspace=bt709:color_primaries=bt709:color_trc=bt709:range=tv"), "-c:v",
+                       "libx264", "-preset", "medium", "-crf", "16", "-colorspace", "bt709",
+                       "-color_primaries", "bt709", "-color_trc", "bt709", "-movflags", "+faststart", "-f", "mp4" if out.suffix.lower() != ".mov" else "mov",
                        str(out))
 
 

@@ -154,3 +154,40 @@ def test_libass_renders_the_catalog_font_inside_the_box(tmp_path: Path, families
     lit_cols = np.nonzero((inside > 0.5).any(axis=0))[0]
     width = lit_cols[-1] - lit_cols[0]
     assert width == pytest.approx(4 * 600 * 0.1 - 100 * 0.1, rel=0.1)  # metrics model: em = 100 px at size 120
+
+
+@needs_ffmpeg
+def test_size_cap_shrink_substitutions_and_aspect_warning(tmp_path: Path, families):
+    root, display, _ = families
+    still = flat(tmp_path / "b.png", "black")
+    with pytest.raises(TextError, match="more than 25% of the frame height"):
+        _preview(tmp_path, still, [TextSpec("hook", "x", display, size=60)], root)
+    # a long hook shrinks (down to the 7 px minimum) instead of overflowing
+    long = _preview(tmp_path, still, [TextSpec("hook", "BIG " * 6, display, size=40)], root)["items"][0]
+    assert long["shrunk"] and 7 <= long["size"] < 40 == long["requested_size"] and not long["overflow"]
+    # text that cannot fit even at the minimum is reported clearly
+    huge = _preview(tmp_path, still, [TextSpec("hook", "WORD " * 80, display, size=12)], root)["items"][0]
+    assert huge["overflow"] and "shorten the text" in huge["fit_note"] and huge["size"] == 7
+    # substitutions are reported, and the drawn lines are the escaped text
+    item = _preview(tmp_path, still, [TextSpec("caption", r"{x}\c", display)], root)["items"][0]
+    assert item["substitutions"] == ["{ -> (", "} -> )"] and item["lines"] == ["(x)\\⁠c"]
+    report = text_preview(still, tmp_path / "o.png", [TextSpec("hook", "A", display, size=8)], Config(), root, ZONE,
+                          ["reels"], size=(120, 120), render=False)
+    assert "not 9:16" in report["warnings"][0]
+    assert _preview(tmp_path, still, [TextSpec("hook", "A", display, size=8)], root)["warnings"] == []
+
+
+@pytest.mark.libass
+@pytest.mark.skipif(_libass() is None, reason="no ffmpeg with libass (brew install ffmpeg-full)")
+def test_libass_draws_braces_and_backslashes_literally(tmp_path: Path, families):
+    """Tag-like user text must be drawn (braces as parentheses, a backslash as a backslash), never interpreted."""
+    root, display, _ = families
+    still = flat(tmp_path / "b.png", "black", 1080, 1920)
+    report = text_preview(still, tmp_path / "o.png", [TextSpec("hook", r"{\fs10}A\NB", display, size=100)],
+                          Config(), root, ZONE, ["reels"], size=(1080, 1920))
+    item = report["items"][0]
+    img = read_rgb(tmp_path / "o.png", 1080, 1920).mean(axis=2)
+    x0, y0, x1, y1 = (int(v) for v in item["box"])
+    assert len(item["lines"]) == 1  # \N was not interpreted as a line break
+    rows = np.nonzero((img[y0:y1, x0:x1] > 0.5).any(axis=1))[0]
+    assert rows[-1] - rows[0] < 1.5 * 100  # one line of ink: the \\N was drawn, not turned into a line break

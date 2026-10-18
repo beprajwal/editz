@@ -12,6 +12,7 @@ import fcntl
 import json
 import os
 import tempfile
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -88,8 +89,8 @@ def _read_entry(root: Path, json_path: Path) -> tuple[Entry, np.ndarray]:
         raise LibraryError(f"{json_path.name}: names inside don't match the file name")
     cube_path, _, _ = entry_paths(root, name)
     try:
-        text = cube_path.read_text()
-    except OSError as e:
+        text = cube_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as e:
         raise LibraryError(f"{json_path.name}: its cube {entry.cube} is missing") from e
     if sha256_text(text) != entry.cube_sha256:
         raise LibraryError(f"{json_path.name}: {entry.cube} doesn't match the recorded sha256 (interrupted write?)")
@@ -117,21 +118,23 @@ def _iter(root: Path) -> Iterator[tuple[Entry | None, np.ndarray | None, str | N
 
 
 def list_entries(root: Path) -> Listing:
-    listing = Listing()
-    for entry, _, problem in _iter(root):
-        if entry is not None:
-            listing.entries.append(entry)
-        else:
-            listing.broken.append(problem)
-    return listing
+    with _shared(root):
+        listing = Listing()
+        for entry, _, problem in _iter(root):
+            if entry is not None:
+                listing.entries.append(entry)
+            else:
+                listing.broken.append(problem)
+        return listing
 
 
 def load_entry(root: Path, name: str) -> Entry:
     _, json_path, _ = entry_paths(root, name)
-    if not json_path.is_file():
-        known = ", ".join(e.look.name for e in list_entries(root).entries) or "none"
-        raise LibraryError(f"no look {name!r} in {root} (known: {known})")
-    return _read_entry(root, json_path)[0]
+    with _shared(root):
+        if not json_path.is_file():
+            known = ", ".join(e.look.name for e, _, _ in _iter(root) if e) or "none"
+            raise LibraryError(f"no look {name!r} in {root} (known: {known})")
+        return _read_entry(root, json_path)[0]
 
 
 def cube_path(root: Path, name: str) -> Path:
@@ -144,8 +147,7 @@ def finish_matches(a: Finish, b: Finish) -> bool:
     return abs(a.grain - b.grain) <= 1 and abs(a.vignette - b.vignette) <= 0.05
 
 
-def find_duplicate(root: Path, table: np.ndarray, finish: Finish, threshold: float) -> tuple[Entry, float] | None:
-    """The closest library entry whose LUT is within `threshold` and whose grain/vignette match."""
+def _find_duplicate(root: Path, table: np.ndarray, finish: Finish, threshold: float) -> tuple[Entry, float] | None:
     best: tuple[Entry, float] | None = None
     for entry, other, _ in _iter(root):
         if entry is None or not finish_matches(entry.look.finish, finish):
@@ -154,6 +156,27 @@ def find_duplicate(root: Path, table: np.ndarray, finish: Finish, threshold: flo
         if d <= threshold and (best is None or d < best[1]):
             best = (entry, d)
     return best
+
+
+def find_duplicate(root: Path, table: np.ndarray, finish: Finish, threshold: float) -> tuple[Entry, float] | None:
+    """The closest library entry whose LUT is within `threshold` and whose grain/vignette match."""
+    with _shared(root):
+        return _find_duplicate(root, table, finish, threshold)
+
+
+@contextmanager
+def _shared(root: Path) -> Iterator[None]:
+    """Readers hold a shared lock so they never see a half-swapped pair."""
+    lock = root / ".lock"
+    if not lock.is_file():  # nothing was ever published here
+        yield
+        return
+    with open(lock, "r") as f:
+        fcntl.flock(f, fcntl.LOCK_SH)
+        try:
+            yield
+        finally:
+            fcntl.flock(f, fcntl.LOCK_UN)
 
 
 @contextmanager
@@ -167,6 +190,17 @@ def _locked(root: Path) -> Iterator[None]:
             fcntl.flock(f, fcntl.LOCK_UN)
 
 
+def _fsync_dir(root: Path) -> None:
+    fd = os.open(root, os.O_RDONLY)
+    try:
+        try:
+            fcntl.fcntl(fd, fcntl.F_FULLFSYNC)  # macOS: really flush to disk
+        except (OSError, AttributeError):
+            os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
 def _stage(root: Path, final: Path, text: str) -> Path:
     fd, tmp = tempfile.mkstemp(dir=root, prefix=f".{final.name}.", suffix=".tmp")
     with os.fdopen(fd, "w") as f:
@@ -177,28 +211,71 @@ def _stage(root: Path, final: Path, text: str) -> Path:
     return Path(tmp)
 
 
+def _sweep_stale(root: Path, max_age: float = 60.0) -> None:
+    """Remove temp files left by a crashed publish (older than a minute, so a live one is never touched)."""
+    now = time.time()
+    for p in root.glob(".*.tmp"):
+        try:
+            if p.is_file() and not p.is_symlink() and now - p.stat().st_mtime > max_age:
+                p.unlink()
+        except OSError:
+            pass
+
+
+def _recover(root: Path, name: str) -> None:
+    """A crash in the middle of a --replace swap leaves `.<name>.*.prev` backups: if the live pair is not
+    valid, put the old look back; either way drop the backups."""
+    cube_bak, json_bak = root / f".{name}.cube.prev", root / f".{name}.json.prev"
+    if not (cube_bak.exists() or json_bak.exists()):
+        return
+    try:
+        _read_entry(root, root / f"{name}.json")
+    except LibraryError:
+        if cube_bak.exists() and json_bak.exists():
+            os.replace(cube_bak, root / f"{name}.cube")
+            os.replace(json_bak, root / f"{name}.json")
+    cube_bak.unlink(missing_ok=True)
+    json_bak.unlink(missing_ok=True)
+
+
+def _publish_locked(root: Path, look: Look, table: np.ndarray, filters: str, replace: bool) -> Entry:
+    _sweep_stale(root)
+    cube, json_path, thumb = entry_paths(root, look.name)
+    _recover(root, look.name)
+    exists = json_path.exists() or cube.exists()
+    if exists and not replace:
+        raise LibraryError(f"a look named {look.name!r} already exists in {root}; pick another name or "
+                           "pass --replace")
+    text = cube_text(table, look.name)
+    entry = Entry(look=look, lut_size=table.shape[0], cube=cube.name, cube_sha256=sha256_text(text), filter=filters)
+    staged: list[Path] = []
+    backups: list[Path] = []
+    try:
+        staged.append(_stage(root, cube, text))
+        staged.append(_stage(root, json_path, json.dumps(entry.model_dump(mode="json"), indent=2,
+                                                         sort_keys=True) + "\n"))
+        if exists:  # keep the old pair until the new one is committed, so a crash can't lose the old look
+            for live, bak in ((cube, root / f".{look.name}.cube.prev"), (json_path, root / f".{look.name}.json.prev")):
+                if live.is_file():
+                    bak.unlink(missing_ok=True)
+                    os.link(live, bak)
+                    backups.append(bak)
+        os.replace(staged[0], cube)
+        os.replace(staged[1], json_path)
+        _fsync_dir(root)
+        for b in backups:
+            b.unlink(missing_ok=True)
+    finally:
+        for p in staged:
+            p.unlink(missing_ok=True)
+    thumb.unlink(missing_ok=True)  # stale after a replace; `editz looks thumb` re-renders it
+    return entry
+
+
 def publish(root: Path, look: Look, table: np.ndarray, filters: str, replace: bool = False) -> Entry:
     """Write luts/<name>.cube + .json as one unit (see the module docstring)."""
     with _locked(root):
-        cube, json_path, thumb = entry_paths(root, look.name)
-        if (json_path.exists() or cube.exists()) and not replace:
-            raise LibraryError(f"a look named {look.name!r} already exists in {root}; pick another name or "
-                               "pass --replace")
-        text = cube_text(table, look.name)
-        entry = Entry(look=look, lut_size=table.shape[0], cube=cube.name, cube_sha256=sha256_text(text),
-                      filter=filters)
-        staged: list[Path] = []
-        try:
-            staged.append(_stage(root, cube, text))
-            staged.append(_stage(root, json_path, json.dumps(entry.model_dump(mode="json"), indent=2,
-                                                             sort_keys=True) + "\n"))
-            os.replace(staged[0], cube)
-            os.replace(staged[1], json_path)
-        finally:
-            for p in staged:
-                p.unlink(missing_ok=True)
-        thumb.unlink(missing_ok=True)  # stale after a replace; `editz looks thumb` re-renders it
-        return entry
+        return _publish_locked(root, look, table, filters, replace)
 
 
 def bake_look(
@@ -210,12 +287,14 @@ def bake_look(
     run: BytesRunner = run_bytes,
     now: datetime | None = None,
 ) -> BakeResult:
-    """Bake the look's colour chain to a 33^3 table; reuse a near-duplicate entry, else publish a new one."""
+    """Bake the look's colour chain to a 33^3 table; reuse a near-duplicate entry, else publish a new one.
+    The duplicate check and the publish happen under one exclusive lock, so two bakes can't both miss each other."""
     filters = colour_filter(look.colour)
     table = bake_table(filters, run=run)
-    if dedupe:
-        dup = find_duplicate(root, table, look.finish, threshold)
-        if dup is not None and dup[0].look.name != look.name:
-            return BakeResult(dup[0], reused=True, distance=dup[1])
-    stamped = look.model_copy(update={"created_at": look.created_at or now or datetime.now(UTC)})
-    return BakeResult(publish(root, stamped, table, filters, replace=replace), reused=False)
+    with _locked(root):
+        if dedupe:
+            dup = _find_duplicate(root, table, look.finish, threshold)
+            if dup is not None and dup[0].look.name != look.name:
+                return BakeResult(dup[0], reused=True, distance=dup[1])
+        stamped = look.model_copy(update={"created_at": look.created_at or now or datetime.now(UTC)})
+        return BakeResult(_publish_locked(root, stamped, table, filters, replace), reused=False)

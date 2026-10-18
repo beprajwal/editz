@@ -27,6 +27,7 @@ RENDER_AT = 1.0  # seconds into the events: after every entry animation has fini
 LIBASS_HINT = ("text rendering needs an ffmpeg built with libass (the `ass` filter); Homebrew's `ffmpeg` has none. "
                "Install the keg-only `brew install ffmpeg-full` (editz looks for "
                f"{FFMPEG_FULL}) or set [text] ffmpeg in config.toml")
+MAX_SIZE_FRACTION = 0.25  # largest allowed font size as a fraction of the frame height
 WEIGHTS = {"hook": 700, "caption": 600, "cta": 700}
 
 
@@ -87,14 +88,22 @@ def build(specs: list[TextSpec], frame_rgb, rect: SafeRect, frame: tuple[int, in
         floor = ass.min_size(spec.role, height)
         if size < floor:
             raise TextError(f"{spec.role} text must be at least {floor} px at this frame height (got {size})")
+        cap = round(MAX_SIZE_FRACTION * height)
+        if size > cap:
+            raise TextError(f"{spec.role} size {size} px is more than {MAX_SIZE_FRACTION:.0%} of the frame height "
+                            f"({cap} px)")
         file = pick_file(spec.family, spec.weight or WEIGHTS[spec.role])
         path = font_path(fonts_root, file.path)
         if not path.is_file():
             raise TextError(f"font file missing: {path} (run `editz fonts sync`)")
         metrics = ass.load_metrics(path)
-        # place with the thicker of the two styles first, so the sampled region covers what will be drawn
-        probe = ass.style_for("box" if spec.preset == "auto" else spec.preset, size, "#FFFFFF", "#000000")
-        laid = ass.layout(metrics, spec.text, size, probe, rect, frame, spec.position, spec.align)
+        # place with the thicker of the two styles first, so the sampled region covers what will be drawn;
+        # shrink-to-fit (down to the role minimum) happens here
+        probe_preset = "box" if spec.preset == "auto" else spec.preset
+        requested = size
+        size, _, laid = ass.fit(metrics, spec.text, size, floor,
+                                lambda sz: ass.style_for(probe_preset, sz, "#FFFFFF", "#000000"), rect, frame,
+                                spec.position, spec.align)
         x0, y0, x1, y1 = (max(0, int(v)) for v in laid.box)
         region = frame_rgb[y0:max(y0 + 1, y1), x0:max(x0 + 1, x1)]
         forced = None if spec.preset == "auto" else spec.preset == "box"
@@ -102,6 +111,7 @@ def build(specs: list[TextSpec], frame_rgb, rect: SafeRect, frame: tuple[int, in
         preset = spec.preset if spec.preset != "auto" else ("box" if choice.box else "outline")
         style = ass.style_for(preset, size, choice.text, choice.outline)
         laid = ass.layout(metrics, spec.text, size, style, rect, frame, spec.position, spec.align)
+        fits = laid.inside and not laid.overflow
         name = f"{spec.role}{i}"
         styles[name] = (file.ass_name, size, file.ass_bold, style)
         events.append(ass.Event(name, laid, 0.0, duration, spec.animation))
@@ -110,8 +120,12 @@ def build(specs: list[TextSpec], frame_rgb, rect: SafeRect, frame: tuple[int, in
         report.append({
             "role": spec.role, "text": spec.text, "lines": laid.lines, "family": spec.family.family,
             "font_file": file.path, "ass_fontname": file.ass_name, "bold": file.ass_bold, "weight": file.weight,
-            "size": size, "min_size": floor, "style": preset, "box": list(laid.box), "inside_safe_zone": laid.inside,
-            "overflow": laid.overflow, "contrast": choice.as_dict(),
+            "size": size, "requested_size": requested, "shrunk": size != requested, "min_size": floor, "style": preset, "box": list(laid.box), "inside_safe_zone": laid.inside,
+            "overflow": not fits,
+            **({} if fits else {"fit_note": "does not fit the safe zone even at the role's minimum size; "
+                                            "shorten the text"}),
+            **({"substitutions": subs} if (subs := ass.substitutions(spec.text)) else {}),
+            "contrast": choice.as_dict(),
             "contrast_ok": choice.contrast_ratio >= min_contrast,
             **({"missing_glyphs": missing} if missing else {}),
         })
@@ -147,7 +161,9 @@ def text_preview(
     if ass_out is not None:
         ass_out.parent.mkdir(parents=True, exist_ok=True)
         ass_out.write_text(doc)
-    report = {"out": str(out) if render else None, "ass": str(ass_out) if ass_out else None, "size": [w, h],
+    warnings = [] if abs(w / h - 9 / 16) < 0.01 else [
+        f"frame {w}x{h} is not 9:16; safe-zone margins are applied as fractions of each dimension"]
+    report = {"warnings": warnings, "out": str(out) if render else None, "ass": str(ass_out) if ass_out else None, "size": [w, h],
               "platforms": platforms, "safe_zone": zone.model_dump(),
               "safe_rect": [rect.x0, rect.y0, rect.x1, rect.y1], "items": items}
     if not render:

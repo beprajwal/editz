@@ -23,7 +23,7 @@ def _box(width: int):
 
 
 def make_font(path: Path, family: str = "Test Sans", style: str = "Regular", weight: int = 400,
-              advance: int = 600, variable: bool = False) -> Path:
+              advance: int = 600, variable: bool = False, opsz_axis: bool = False) -> Path:
     names = [".notdef"] + [f"g{ord(c)}" for c in CHARS]
     fb = FontBuilder(1000, isTTF=True)
     fb.setupGlyphOrder(names)
@@ -42,9 +42,9 @@ def make_font(path: Path, family: str = "Test Sans", style: str = "Regular", wei
     fb.setupPost()
     fb.setupHead(unitsPerEm=1000, created=3786912000, modified=3786912000)  # 2024, in seconds since 1904
     if variable:
-        fb.setupFvar(axes=[("wght", 100, 400, 900, "Weight")],
-                     instances=[{"location": {"wght": 400}, "stylename": "Regular"},
-                                {"location": {"wght": 700}, "stylename": "Bold"}])
+        fb.setupFvar(axes=[("wght", 100, 400, 900, "Weight")] + ([("opsz", 14, 14, 32, "Optical size")] if opsz_axis else []),
+                     instances=[{"location": {"wght": 400, **({"opsz": 14} if opsz_axis else {})}, "stylename": "Regular"},
+                                {"location": {"wght": 700, **({"opsz": 14} if opsz_axis else {})}, "stylename": "Bold"}])
         def deltas(name):
             # at wght 900 the box's right edge moves +100 units and the advance +160 (4 phantom points last)
             outline = [] if name == "g32" else [(30, 0), (30, 0), (130, 0), (130, 0)]

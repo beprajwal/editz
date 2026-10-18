@@ -52,3 +52,15 @@ def test_as_dict_rounds():
     d = pick(_field([0.1, 0.1, 0.1])).as_dict()
     assert set(d) == {"text", "outline", "background_luminance", "worst_luminance", "contrast_ratio", "box"}
     assert d["contrast_ratio"] == round(d["contrast_ratio"], 3)
+
+
+def test_box_ratio_blends_in_encoded_srgb():
+    """White text on a dark box over a mid-grey worst case: the box is mixed in sRGB (as libass does), not linear."""
+    from editz.contrast import BOX_OPACITY, DARK, encode, linear
+    p = pick(_field([0.5, 0.5, 0.5]), box=True)
+    assert p.text == "#FFFFFF" or p.text == "#101010"
+    bg = encode(p.worst_luminance)
+    other = DARK[0] if p.text == "#FFFFFF" else 1.0
+    blended = float(linear(np.array(BOX_OPACITY * other + (1 - BOX_OPACITY) * bg)))
+    text_l = 1.0 if p.text == "#FFFFFF" else float(luminance(np.array(DARK)))
+    assert p.contrast_ratio == pytest.approx(contrast_ratio(text_l, blended))

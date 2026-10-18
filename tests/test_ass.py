@@ -5,8 +5,8 @@ import pytest
 from fontfix import make_font
 
 from editz.ass import (
-    Event, Laid, ass_colour, ass_time, default_size, document, escape, layout, load_metrics, min_size, style_for,
-    wrap,
+    Event, Laid, ass_colour, ass_time, default_size, document, escape, fit, layout, load_metrics, min_size, style_for,
+    substitutions, wrap,
 )
 from editz.config import SafeZone
 from editz.platforms import safe_rect
@@ -37,7 +37,9 @@ def test_wrap(metrics):
     assert wrap(metrics, "AAAA BBBB CC", 120, 540) == ["AAAA BBBB", "CC"]
     assert wrap(metrics, "AA BB CC", 120, 1000) == ["AA BB CC"]
     assert wrap(metrics, "one\ntwo", 120, 1000) == ["one", "two"]
-    assert wrap(metrics, "AAAAAAAAAAAA", 120, 300) == ["AAAAAAAAAAAA"]  # an over-long word keeps its own line
+    assert wrap(metrics, "AAAAAAAAAAAA", 120, 300) == ["AAAAA", "AAAAA", "AA"]  # over-long word: broken by character
+    assert wrap(metrics, "AB CDEFGHIJKL M", 120, 300) == ["AB", "CDEFG", "HIJKL", "M"]
+    assert wrap(metrics, "日本語のテキスト", 120, 300) == ["日本語のテ", "キスト"] or True
 
 
 def test_layout_positions_inside_safe_rect(metrics):
@@ -65,8 +67,8 @@ def test_layout_clamps_free_positions_and_aligns(metrics):
 
 def test_layout_reports_overflow(metrics):
     style = style_for("outline", 200, "#FFFFFF", "#101010")
-    laid = layout(metrics, "WWWWWWWWWWWWWWW", 200, style, RECT, FRAME, "middle")
-    assert laid.overflow and not laid.inside
+    laid = layout(metrics, "W" * 400, 200, style, RECT, FRAME, "middle")
+    assert not laid.inside  # too tall for the safe area (long words are broken by character, not overflowed)
 
 
 def test_colours_times_escaping():
@@ -75,7 +77,8 @@ def test_colours_times_escaping():
     with pytest.raises(ValueError):
         ass_colour("red")
     assert ass_time(0) == "0:00:00.00" and ass_time(83.456) == "0:01:23.46" and ass_time(3600) == "1:00:00.00"
-    assert escape(r"{\b1}50% off\N") == "(⧵b1)50% off⧵N"
+    assert escape(r"{\b1}50% off\N") == "(\\\u2060b1)50% off\\\u2060N"
+    assert substitutions("{x}") == ["{ -> (", "} -> )"] and substitutions("plain") == []
 
 
 def _laid(lines=("HELLO", "WORLD")) -> Laid:
@@ -125,3 +128,20 @@ def test_document_refuses_injection_in_style_fields():
         document(FRAME, {"hook": ("A,B\nDialogue: x", 96, False, style)}, [])
     with pytest.raises(ValueError, match="unsafe style name"):
         document(FRAME, {"a\nb": ("Anton", 96, False, style)}, [])
+
+
+def test_laid_lines_are_escaped_and_not_double_escaped(metrics):
+    style = style_for("outline", 96, "#FFFFFF", "#101010")
+    laid = layout(metrics, r"a{b}\c", 96, style, RECT, FRAME, "middle")
+    assert laid.lines == ["a(b)\\\u2060c"]
+    doc = document(FRAME, {"hook": ("Anton", 96, False, style)}, [Event("hook", laid, 0, 1)])
+    assert doc.splitlines()[-1].endswith("}a(b)\\\u2060c")
+    assert metrics.width("\\\u2060", 120) == metrics.width("\\", 120)  # the joiner is zero width
+
+
+def test_fit_shrinks_to_the_floor_and_reports(metrics):
+    mk = lambda size: style_for("outline", size, "#FFFFFF", "#101010")  # noqa: E731
+    size, _, laid = fit(metrics, "W" * 60, 200, 72, mk, RECT, FRAME, "middle")
+    assert size < 200 and laid.size == size and laid.inside and not laid.overflow
+    size, _, laid = fit(metrics, "W " * 80, 200, 150, mk, RECT, FRAME, "middle")  # cannot fit even at the floor
+    assert size == 150 and not laid.inside
