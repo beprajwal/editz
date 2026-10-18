@@ -76,13 +76,13 @@ def video_entry(project: Project, key: str, clip: Path, frame_range: tuple[int, 
 
 
 def plan_dict(clips: list[dict], **over) -> dict:
-    data = {"reel": 1, "clips": clips, "music": {"track": "click", "start_s": 0.0, "fade_out_s": 0.5}}
+    data = {"version": 1, "reel": 1, "clips": clips, "music": {"track": "click", "start_s": 0.0, "fade_out_s": 0.5}}
     data.update(over)
     return data
 
 
 def camera_dict(paths: dict[str, list[dict]], sid: str = SID, **over) -> dict:
-    return {"reel": 1, "clips": {cid: {"space": "stitched", "source": sid, "keyframes": kfs, "smoothing_s": 0.0,
+    return {"version": 1, "reel": 1, "clips": {cid: {"space": "stitched", "source": sid, "keyframes": kfs, "smoothing_s": 0.0,
                                        **over} for cid, kfs in paths.items()}}
 
 

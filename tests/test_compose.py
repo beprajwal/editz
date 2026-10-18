@@ -53,9 +53,10 @@ def test_graphs():
 def reel(tmp_path: Path, clips: list[dict], cfg: Config, **plan_over) -> tuple:
     project = project_with_probe(tmp_path, fps=10.0, duration_s=12.0)
     frames_entry(project, KEY_A, equirect_clip(tmp_path / "eq.mp4"), [(0, 120)])
-    track = click_track(tmp_path / "click.mp3", bpm=120, seconds=16)
+    (tmp_path / "music").mkdir(exist_ok=True)
+    track = click_track(tmp_path / "music" / "click.mp3", bpm=120, seconds=16)
     plan = plan_dict(clips, **{"fps": 30, **plan_over})  # 10 fps footage -> 30 fps draft (the conversion option)
-    plan["music"]["track"] = str(track)
+    plan["music"]["track"] = "click.mp3"
     write_reel(project, plan, camera_dict({c["id"]: KF for c in clips}))
     run_reframe(project, 1, cfg)
     return project, track

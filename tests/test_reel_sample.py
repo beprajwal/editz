@@ -50,8 +50,10 @@ def _cfg(tmp_path: Path) -> Config:
 
 def _reel(tmp_path: Path, project, sid: str, key: str, fps: int | str = "source") -> dict:
     """Plan three clips on the beat, pan the camera, reframe, compose and export for all three platforms."""
+    (tmp_path / "music").mkdir(exist_ok=True)
+    click_track(tmp_path / "music" / "click.mp3", seconds=16)
     clips = [{"id": f"c{i}", "source": sid, "stitched": key, "frames": list(r)} for i, r in enumerate(RANGES)]
-    plan = {"reel": 1, "fps": fps, "clips": clips, "music": {"track": str(click_track(tmp_path / "click.mp3", seconds=16)),
+    plan = {"version": 1, "reel": 1, "fps": fps, "clips": clips, "music": {"track": "click.mp3",
                                                 "fade_out_s": 0.5}}
     try:
         libass_ffmpeg(None)

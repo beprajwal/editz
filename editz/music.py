@@ -255,3 +255,20 @@ def resolve_track(music_dir: Path, key: str) -> Path:
     if p.is_file():
         return p
     raise MusicError(f"no track {key!r} in {catalog_path(music_dir)} and no such file")
+
+
+def resolve_plan_track(music_dir: Path, key: str) -> Path:
+    """A track named by an (agent-written) plan: a catalogue id, or a path inside the music folder. Absolute,
+    `~` and `..` paths are refused, and symlinks may not lead out of the folder."""
+    track = load_catalog(music_dir).find(key)
+    if track is not None:
+        return resolve_track(music_dir, key)
+    p = Path(key)
+    if p.is_absolute() or key.startswith("~") or ".." in p.parts:
+        raise MusicError(f"music track {key!r} must be a catalogue id or a path inside {music_dir}")
+    path = music_dir / p
+    if not path.resolve().is_relative_to(music_dir.resolve()):
+        raise MusicError(f"music track {key!r} resolves outside {music_dir}")
+    if not path.is_file():
+        raise MusicError(f"no track {key!r} in {catalog_path(music_dir)} and no such file in {music_dir}")
+    return path

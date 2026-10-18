@@ -38,7 +38,7 @@ def busy_top_video(path: Path, seconds: int = 3) -> Path:
 
 
 def plan(cues: list[dict], **over) -> ReelPlan:
-    data = {"clips": [{"id": "a", "source": SID, "in_s": 0.0, "out_s": 3.0}], "cues": cues,
+    data = {"version": 1, "clips": [{"id": "a", "source": SID, "in_s": 0.0, "out_s": 3.0}], "cues": cues,
             "music": {"track": "x"}, "fonts": {"display": "Test Display", "body": "Test Body"}}
     data.update(over)
     return ReelPlan.model_validate_json(json.dumps(data))
@@ -118,7 +118,7 @@ def _camera(track: str | None) -> CameraFile:
             "smoothing_s": 0.0}
     if track:
         path["track"] = track
-    return CameraFile.model_validate_json(json.dumps({"clips": {"a": path}}))
+    return CameraFile.model_validate_json(json.dumps({"version": 1, "clips": {"a": path}}))
 
 
 def test_tracks_must_be_stitched_and_lookup_maps_them(tmp_path: Path):

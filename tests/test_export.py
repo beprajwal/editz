@@ -55,7 +55,9 @@ def _drafted(tmp_path: Path, fps: int | str = 30, **cfg_over) -> tuple:
     frames_entry(project, KEY_A, equirect_clip(tmp_path / "eq.mp4"), [(0, 120)])
     plan = plan_dict([{"id": "a", "source": SID, "frames": [0, 20]}, {"id": "b", "source": SID, "frames": [40, 60]}],
                      fps=fps)
-    plan["music"]["track"] = str(click_track(tmp_path / "click.mp3", bpm=120, seconds=16))
+    (tmp_path / "music").mkdir(exist_ok=True)
+    click_track(tmp_path / "music" / "click.mp3", bpm=120, seconds=16)
+    plan["music"]["track"] = "click.mp3"
     write_reel(project, plan, camera_dict({"a": KF, "b": KF}))
     run_reframe(project, 1, cfg)
     run_compose(project, 1, cfg)

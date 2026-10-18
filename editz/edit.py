@@ -9,6 +9,8 @@ Times: clip in/out, speed segments and camera keyframes are SOURCE seconds (Plan
 ducking are REEL seconds (0 = first frame of the reel). Camera angles must be in "stitched" space: measured on
 the final stitched range (`editz track --stitched`), never on a proxy (proxy angles are scouting hints only).
 """
+import math
+import unicodedata
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -16,7 +18,21 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from editz.fsutil import write_json
 
-STRICT = ConfigDict(extra="forbid", strict=True)
+STRICT = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+
+# Caps on what an agent-written file may hold (a runaway agent must not be able to make compose crawl).
+MAX_CLIPS = MAX_CUES = 200
+MAX_SPEED = MAX_DUCKS = 50
+MAX_KEYFRAMES = 100_000
+MAX_STYLES = 20
+MAX_PLATFORMS = 8
+MAX_SUBJECTS = 50
+MAX_STAB_KEYS = 16
+MAX_STAB_TEXT = 64
+MAX_SECONDS = 86_400.0  # a day
+MAX_FRAME = 10**9
+# Text length caps per role (characters); constants so a project can change them in one place.
+TEXT_LIMITS: dict[str, int] = {"hook": 120, "caption": 240, "cta": 80}
 
 ClipId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,31}$")]
 SourceId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")]
@@ -24,7 +40,8 @@ StitchKey = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{16}$")]
 StyleName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,31}$")]
 PlatformName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,31}$")]
 LookName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,63}$")]
-Seconds = Annotated[float, Field(ge=0)]
+Seconds = Annotated[float, Field(ge=0, le=MAX_SECONDS)]
+FrameNo = Annotated[int, Field(ge=0, le=MAX_FRAME)]
 Unit = Annotated[float, Field(ge=0, le=1)]
 Role = Literal["hook", "caption", "cta"]
 Align = Literal["left", "center", "right"]
@@ -60,10 +77,10 @@ class CameraPath(BaseModel):
     source: SourceId
     measured_on: StitchKey | None = None  # the stitched entry the angles were measured on (e.g. a low-res preview)
     stabilization: dict[str, str | bool | int | float | None] | None = None  # from `editz track --stitched`
-    keyframes: Annotated[list[Keyframe], Field(min_length=1)]
+    keyframes: Annotated[list[Keyframe], Field(min_length=1, max_length=MAX_KEYFRAMES)]
     smoothing_s: Annotated[float, Field(ge=0, le=5)] = 0.25  # zero-phase smoothing time constant (0 = off)
     track: str | None = None  # tracks/<source>/stitched-....json: subjects caption placement keeps clear of
-    subjects: list[int] | None = None  # track ids to keep clear of (default: every track in the file)
+    subjects: Annotated[list[Annotated[int, Field(ge=0, le=MAX_FRAME)]], Field(max_length=MAX_SUBJECTS)] | None = None  # track ids to keep clear of (default: every track in the file)
 
     @field_validator("space", mode="before")
     @classmethod
@@ -71,6 +88,18 @@ class CameraPath(BaseModel):
         if value == "proxy":
             raise ValueError("camera paths must be measured on stitched frames: proxy-space angles are scouting "
                              "hints only (track the stitched range with `editz track --stitched <key>`)")
+        return value
+
+    @field_validator("stabilization")
+    @classmethod
+    def _small_stabilization(cls, value):
+        if value is None:
+            return value
+        if len(value) > MAX_STAB_KEYS:
+            raise ValueError(f"stabilization has more than {MAX_STAB_KEYS} keys")
+        for k, v in value.items():
+            if len(k) > MAX_STAB_TEXT or (isinstance(v, str) and len(v) > MAX_STAB_TEXT):
+                raise ValueError(f"stabilization keys and text values are at most {MAX_STAB_TEXT} characters")
         return value
 
     @field_validator("track")
@@ -88,15 +117,17 @@ class CameraPath(BaseModel):
         times = [k.t for k in self.keyframes]
         if any(b <= a for a, b in zip(times, times[1:])):
             raise ValueError("keyframe times must be strictly increasing")
+        if self.track is not None and Path(self.track).parts[1] != self.source:
+            raise ValueError(f"track must be under tracks/{self.source}/ (the clip's source)")
         return self
 
 
 class CameraFile(BaseModel):
     model_config = STRICT
 
-    version: Literal[1] = 1
-    reel: Annotated[int, Field(ge=1)] = 1
-    clips: dict[ClipId, CameraPath]
+    version: Literal[1]  # required: files without one are refused with a hint (none exist in the wild)
+    reel: Annotated[int, Field(ge=1, le=100000)] = 1
+    clips: Annotated[dict[ClipId, CameraPath], Field(max_length=MAX_CLIPS)]
 
 
 # ---- plan.json --------------------------------------------------------------------------------------------
@@ -127,8 +158,8 @@ class ClipPlan(BaseModel):
     stitched: StitchKey | None = None  # stitched/<key>/ holding the frames (default: the one entry covering them)
     in_s: Seconds | None = None
     out_s: Seconds | None = None
-    frames: tuple[Annotated[int, Field(ge=0)], Annotated[int, Field(ge=0)]] | None = None  # or [start, end) frames
-    speed: list[SpeedSegment] = []
+    frames: tuple[FrameNo, FrameNo] | None = None  # or [start, end) frames
+    speed: Annotated[list[SpeedSegment], Field(max_length=MAX_SPEED)] = []
     intent: Annotated[str, Field(max_length=300)] = ""
 
     @model_validator(mode="after")
@@ -136,8 +167,14 @@ class ClipPlan(BaseModel):
         if self.frames is not None:
             if self.in_s is not None or self.out_s is not None:
                 raise ValueError("give in_s/out_s or frames, not both")
-            if self.frames[1] <= self.frames[0]:
+            f0, f1 = self.frames
+            if f1 <= f0:
                 raise ValueError("frames must be a non-empty [start, end) range")
+            for seg in self.speed:  # the frame rate isn't known here: some rate in 1..240 fps must fit the segment
+                lo = max(1.0, f0 / seg.from_s) if seg.from_s > 0 else (1.0 if f0 == 0 else math.inf)
+                if lo > min(240.0, f1 / seg.to_s) + 1e-9:
+                    raise ValueError(f"speed segment {seg.from_s:g}-{seg.to_s:g}s is not inside the clip's "
+                                     f"frames {f0}-{f1} at any frame rate")
         else:
             if self.in_s is None or self.out_s is None:
                 raise ValueError("give in_s and out_s, or frames")
@@ -187,7 +224,7 @@ class Placed(BaseModel):
     x: Unit
     y: Unit
     align: Align
-    cost: float
+    cost: Annotated[float, Field(ge=-1e6, le=1e6)]
     basis: Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{16}$")]  # fingerprint of what the choice saw
 
 
@@ -195,7 +232,7 @@ class TextCue(BaseModel):
     model_config = STRICT
 
     role: Role
-    text: Annotated[str, Field(min_length=1, max_length=300)]
+    text: Annotated[str, Field(min_length=1, max_length=1000)]
     start_s: Seconds  # reel seconds
     end_s: Seconds
     style: StyleName | None = None  # a key of ReelPlan.styles or a default style (hook, caption, cta)
@@ -208,6 +245,17 @@ class TextCue(BaseModel):
     def _check(self) -> "TextCue":
         if not self.text.strip():
             raise ValueError("cue text is empty")
+        for ch in self.text:
+            cat = unicodedata.category(ch)
+            if cat == "Cc":
+                raise ValueError(f"cue text has a control character (U+{ord(ch):04X})")
+            if "\u202a" <= ch <= "\u202e" or "\u2066" <= ch <= "\u2069":
+                raise ValueError(f"cue text has a bidirectional override (U+{ord(ch):04X})")
+        if not any(unicodedata.category(ch) not in ("Cf", "Zs", "Zl", "Zp") for ch in self.text):
+            raise ValueError("cue text is empty (only spaces or zero-width characters)")
+        if len(self.text) > TEXT_LIMITS[self.role]:
+            raise ValueError(f"a {self.role} cue is at most {TEXT_LIMITS[self.role]} characters "
+                             f"(got {len(self.text)})")
         if self.end_s <= self.start_s:
             raise ValueError("cue end_s must be greater than start_s")
         return self
@@ -232,11 +280,20 @@ class Duck(BaseModel):
 class MusicCue(BaseModel):
     model_config = STRICT
 
-    track: Annotated[str, Field(min_length=1, max_length=500)]  # music.json id, path under music/, or a file
+    track: Annotated[str, Field(min_length=1, max_length=500)]  # music.json id, or a path relative to music/
+
+    @field_validator("track")
+    @classmethod
+    def _contained(cls, value: str) -> str:
+        p = Path(value)
+        if p.is_absolute() or value.startswith("~") or ".." in p.parts or "\\" in value:
+            raise ValueError("music track must be a catalogue id or a path inside the music folder "
+                             "(no absolute, ~ or .. paths)")
+        return value
     start_s: Seconds = 0.0  # offset into the track that plays at reel time 0
     fade_in_s: Annotated[float, Field(ge=0, le=10)] = 0.0
     fade_out_s: Annotated[float, Field(ge=0, le=10)] = 1.0
-    duck: list[Duck] = []
+    duck: Annotated[list[Duck], Field(max_length=MAX_DUCKS)] = []
     reason: Annotated[str, Field(max_length=300)] = ""
 
 
@@ -251,17 +308,17 @@ class FontPair(BaseModel):
 class ReelPlan(BaseModel):
     model_config = STRICT
 
-    version: Literal[1] = 1
-    reel: Annotated[int, Field(ge=1)] = 1
+    version: Literal[1]  # required (see CameraFile)
+    reel: Annotated[int, Field(ge=1, le=100000)] = 1
     fps: Literal["source", 24, 25, 30, 50, 60] = "source"  # draft frame rate: "source" keeps the footage rate (25 for X5)
-    clips: Annotated[list[ClipPlan], Field(min_length=1)]
-    cues: list[TextCue] = []
+    clips: Annotated[list[ClipPlan], Field(min_length=1, max_length=MAX_CLIPS)]
+    cues: Annotated[list[TextCue], Field(max_length=MAX_CUES)] = []
     music: MusicCue
     look: LookName | None = None  # a luts/ library look (Plan 2c); None = ungraded
     fonts: FontPair | None = None
-    styles: dict[StyleName, CueStyle] = {}
+    styles: Annotated[dict[StyleName, CueStyle], Field(max_length=MAX_STYLES)] = {}
     placement: Mode | None = None  # reel default for cues without a position
-    platforms: list[PlatformName] = []  # export targets (empty: [platforms] defaults)
+    platforms: Annotated[list[PlatformName], Field(max_length=MAX_PLATFORMS)] = []  # export targets (empty: [platforms] defaults)
     platform: PlatformName | None = None  # optimise for one platform (its safe zone and cap)
     notes: Annotated[str, Field(max_length=2000)] = ""
 
@@ -277,6 +334,8 @@ class ReelPlan(BaseModel):
                 raise ValueError(f"cue {cue.text!r} uses unknown style {name!r}")
         if self.cues and self.fonts is None:
             raise ValueError("the plan has text cues but no fonts (set fonts.display and fonts.body)")
+        if len(set(self.platforms)) != len(self.platforms):
+            raise ValueError("platforms must not repeat")
         if self.platforms and self.platform:
             raise ValueError("give platforms or platform, not both")
         return self
@@ -309,7 +368,8 @@ def load_model(path: Path, model: type[BaseModel], what: str):
     except ValidationError as e:
         err = e.errors()[0]
         loc = ".".join(str(x) for x in err["loc"]) or "(file)"
-        raise EditError(f"invalid {what} {path}: {loc}: {err['msg']}") from e
+        hint = ' (add "version": 1)' if err["type"] == "missing" and err["loc"] == ("version",) else ""
+        raise EditError(f"invalid {what} {path}: {loc}: {err['msg']}{hint}") from e
 
 
 def load_plan(path: Path) -> ReelPlan:
