@@ -153,3 +153,11 @@ def test_relink_repoints_missing_targets(tmp_path: Path):
 def test_load_path_without_manifest_says_no_project(tmp_path: Path):
     with pytest.raises(ProjectError, match="no project at"):
         load_project(tmp_path / "p", str(tmp_path / "nowhere"))
+
+
+def test_no_project_hint_only_for_names(tmp_path: Path):
+    with pytest.raises(ProjectError) as e:
+        load_project(tmp_path, str(tmp_path / "x"))
+    assert "editz new" not in str(e.value)
+    with pytest.raises(ProjectError, match="editz new nope"):
+        load_project(tmp_path, "nope")
