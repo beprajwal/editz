@@ -1,0 +1,33 @@
+README.md
+  s_e84bd860941f2b::t_e0f5cef5bd530c 2,18,37,119-120
+docs/assets/banner.svg
+  s_e84bd860941f2b::t_e168380c5e8f6c 1-2,5-6,8-10,12-14,16-18,20-26,29-31,34-35,39-42,44-46,54-55,61-68,70-72,76-77,79-82,87-89
+docs/assets/cover.svg
+  s_e84bd860941f2b::t_e8f59e0216a1e3 1-2,5-6,8-10,12-14,16-18,20-26,29-31,34-35,39-42,44-46,51-53,63-70,72-74,78-80,82-91,94-100,107-113,115-118,120-123
+docs/assets/logo.svg
+  s_e84bd860941f2b::t_9bd976bd62493f 1,5-6,8-10,12-14,20-27,30-33
+docs/superpowers/plans/2026-10-18-plan-1-spike-and-container.md
+  s_e84bd860941f2b::t_46ab995285cc7f 100,174,571
+docs/superpowers/specs/2026-10-18-editz-design.md
+  s_e84bd860941f2b::t_2730ced987567d 1,8,21,71,86,94,108,111-117,184-185
+editz/cli.py
+  s_e84bd860941f2b::t_6456c6ca2c96c4 31
+pyproject.toml
+  s_e84bd860941f2b::t_12a1c0261bfc3e 4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ebac9197b65c958073d2411ab45c3830e80e7ccc",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "unknown"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
