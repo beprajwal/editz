@@ -216,14 +216,21 @@ def iter_view_frames(
     try:
         if not times:
             return
-        count = 0
+        count = extra = 0
         for chunk in reader(cmd, len(views) * s * s * 3):
             if count >= len(times):
+                if not inp.frames and count == len(times):  # one extra at the tail (rounding tie): drop it
+                    extra += 1
+                    count += 1
+                    continue
                 raise TrackError(f"ffmpeg produced more frames than the {len(times)} expected for {inp.source}")
             strip = np.frombuffer(chunk, dtype=np.uint8).reshape(s, len(views) * s, 3)
             yield times[count], [strip[:, i * s:(i + 1) * s] for i in range(len(views))]
             count += 1
-        if count == len(times) - 1 and not inp.frames:
+        if extra:
+            if notes is not None:
+                notes.append(f"{inp.source}: ffmpeg produced one frame more than expected; the extra tail frame was dropped")
+        elif count == len(times) - 1 and not inp.frames:
             # ffmpeg's fps filter may drop the last partial sample at a range end: trim, don't fail
             if notes is not None:
                 notes.append(f"{inp.source}: the last sample (t={times[-1]:g} s) was not decoded and is omitted")
