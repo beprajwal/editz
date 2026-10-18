@@ -1,4 +1,5 @@
 import tomllib
+from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -9,14 +10,18 @@ from editz import __version__
 from editz import config as config_mod
 from editz.config import Config, SdkConfig, find_config_path, load_config, projects_root
 from editz.doctor import run_checks
+from editz.ff import FFmpegError
 from editz.import_stitched import import_stitched
+from editz.preview import PreviewError, render_preview
 from editz.probe import ProbeError, run_probe
 from editz.proc import run_passthrough
 from editz.project import AddReport, Project, ProjectError, add_sources, create_project, load_project, relink as relink_sources
+from editz.proxy import ProxyError, run_proxy
 from editz.runtime import build_build_cmd, build_builder_start_cmd, build_cleanup_cmds, build_run_cmd, parse_mount
 from editz.status import stage
 from editz.stitch import StitchError, StitchJob, parse_jobs, run_stitch_jobs
 from editz.telemetry import TelemetryError, run_telemetry
+from editz.views import View, parse_size, wrap_yaw
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
 
@@ -320,3 +325,52 @@ def import_stitched_cmd(
     for r in results:
         v = r["video"]
         typer.echo(f"imported {r['path']} ({v['width']}x{v['height']}, {v['codec']})")
+
+
+def _progress(label: str) -> Callable[[str, int], None]:
+    def show(item: str, pct: int) -> None:
+        typer.echo(f"\r{label} {item}: {pct:3d}%", nl=pct >= 100, err=True)
+
+    return show
+
+
+@app.command()
+def proxy(project_name: ProjectArg, force: ForceOpt = False) -> None:
+    """Make a 2:1 equirect proxy per video source (LRV via ffmpeg, else an SDK stitch) -> proxy/<id>.mp4."""
+    cfg, project = _project(project_name)
+    try:
+        with stage(project.root, "proxy") as run:
+            made, photos = run_proxy(project, cfg, force=force, on_progress=_progress("proxy"))
+            if not made:
+                run.skip("every video source has a proxy")
+    except (ProxyError, ProjectError, FFmpegError) as e:
+        raise _fail(str(e)) from e
+    for m in made:
+        how = f"SDK TEMPLATE, every {m.stride} frame(s)" if m.via == "sdk" else f"{m.via.upper()} {m.layout}"
+        typer.echo(f"{m.source}: {m.width}x{m.height} {m.fps:g} fps {m.duration_s:g} s ({how})")
+    for sid in photos:
+        typer.echo(f"{sid}: photo, no proxy")
+    if not made:
+        typer.echo("proxies up to date")
+
+
+@app.command("preview-view")
+def preview_view(
+    project_name: ProjectArg,
+    source_id: Annotated[str, typer.Argument(help="Source id, as in project.json.")],
+    t: Annotated[float, typer.Option("--t", "-t", min=0, help="Time in seconds.")],
+    yaw: Annotated[float, typer.Option(help="Degrees; + looks right.")] = 0.0,
+    pitch: Annotated[float, typer.Option(min=-90, max=90, help="Degrees; + looks up.")] = 0.0,
+    fov: Annotated[float, typer.Option(min=1, max=179, help="Horizontal field of view, degrees.")] = 90.0,
+    size: Annotated[str, typer.Option(help="WIDTHxHEIGHT of the PNG.")] = "1080x1920",
+    out: Annotated[Path | None, typer.Option(help="Output PNG (default: previews/<id>_t.._y.._p.._f.._WxH.png).")] = None,
+) -> None:
+    """Render a flat view of a source's proxy at time t to a PNG and print its path (agent tool)."""
+    _, project = _project(project_name)
+    try:
+        w, h = parse_size(size)
+        project.source(source_id)
+        path = render_preview(project, source_id, t, View(wrap_yaw(yaw), pitch, fov, w, h), out)
+    except (ValueError, PreviewError, ProxyError, FFmpegError, ProjectError) as e:
+        raise _fail(str(e)) from e
+    typer.echo(str(path))
