@@ -51,3 +51,12 @@ def test_probe_failure_exits_1_and_records_failed(tmp_path: Path, monkeypatch):
     assert "E_OPEN_FILE: x" in result.output
     assert read_status(root, "probe").status == "failed"
 
+
+def test_telemetry_prints_counts(tmp_path: Path, monkeypatch):
+    _new(tmp_path)
+    summary = {"source": SID, "camera_type": "Insta360 X5", "firmware": "v1", "counts": {"gyro": 5, "gps": 0,
+               "exposure": 1, "timelapse": 0}}
+    monkeypatch.setattr(cli, "run_telemetry", lambda project, cfg, force: [summary])
+    result = runner.invoke(app, ["telemetry", "trip"])
+    assert result.exit_code == 0, result.output
+    assert f"{SID}: Insta360 X5 fw v1: gyro 5, gps 0, exposure 1" in result.output
