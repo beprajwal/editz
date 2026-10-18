@@ -126,15 +126,15 @@ def _rec_key(kind: str, rec: tuple[str, ...]) -> str:
     return f"{kind}:stem:{rec[1]}" if rec[0] == "stem" else f"{kind}:{rec[0]}_{rec[1]}_{rec[2]}"
 
 
-_LEGACY_ID_RE = re.compile(r"^(?:VID|IMG)_(\d{8})_(\d{6})_(\d{3})$")
-
-
 def source_key(source: "Source") -> str:
-    """The recording key of a source; manifests written before keys existed derive it from the id."""
+    """The recording key of a source. Manifests written before keys existed derive it from the original
+    file names (never from the sanitised id, which loses characters)."""
     if source.key:
         return source.key
-    m = _LEGACY_ID_RE.match(source.id)
-    return f"{source.kind}:{m[1]}_{m[2]}_{m[3]}" if m else f"{source.kind}:stem:{source.id}"
+    keys = {_rec_key(kind, rec) for kind, rec, _ in (_key(Path(n)) for n in source.files)}
+    if len(keys) != 1:
+        raise ProjectError(f"source {source.id}: its files disagree about which recording they belong to: {sorted(keys)}")
+    return keys.pop()
 
 
 def _unique_id(base: str, taken: set[str]) -> str:
