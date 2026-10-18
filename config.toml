@@ -82,3 +82,33 @@ gl = "xvfb"                # "xvfb" (GLX on a virtual X server) or "egl" (surfac
 # bottom = 0.22
 # left = 0.06
 # right = 0.15
+
+# ---- Reframe, compose and export (Plan 2d) ------------------------------------------------------------------
+[reframe]
+# width = 1080
+# height = 1920
+# interp = "cubic"           # v360 interpolation: line | cubic | lanczos (each camera command costs ~22/29/41 ms)
+# crf = 12                   # reframed clips are intermediates
+
+[compose]
+# base_blend = "none"        # frame-rate change at 1x or faster (only when converting, e.g. 25 -> 30 fps): none (repeat/drop) | blend | mci
+# slow_blend = "blend"       # segments slower than 1x
+# loudness_lufs = -14.0      # music bed of the draft (two-pass loudnorm)
+# true_peak_db = -1.0
+# beat_tolerance_frames = 1  # every cut must sit this close to a beat
+
+[placement]
+# mode = "auto"              # auto | top | middle | bottom (per reel: compose --captions; per cue: "position")
+# align = "center"
+# rows = 9                   # candidate heights inside the safe area
+# hysteresis = 0.15          # a caption moves only when another spot is clearly better
+
+# Export presets live in the platform tables, next to their safe zones (Plan 2c). Change one key at a time:
+# [platforms.tiktok]
+# max_duration_s = 600       # Reels and Shorts default to 180
+# video_kbps = 12000
+# audio_kbps = 192           # Shorts: 384
+# loudness_lufs = -14.0
+# fps = "source"             # keep the footage frame rate (X5: 25); or an integer, e.g. 30, to convert
+#
+# The draft's frame rate is the plan's "fps" ("source" by default: the footage's own, e.g. 25 for the X5).
