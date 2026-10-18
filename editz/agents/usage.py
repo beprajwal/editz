@@ -1,0 +1,87 @@
+"""Token and cost accounting per agent call -> runs/<ts>/usage.json, with a hard per-run budget.
+
+Costs are the Agent SDK's client-side estimates (ResultMessage.total_cost_usd), not billing data. The per-run cap
+is enforced twice: no call starts once the run has spent its budget, and every call gets the SDK's
+max_budget_usd = min(the agent's per-call cap, what is left), so a call stops itself near the remaining budget.
+"""
+from datetime import UTC, datetime
+from pathlib import Path
+
+from pydantic import BaseModel, ConfigDict
+
+from editz.fsutil import write_json
+
+
+class BudgetExceeded(Exception):
+    pass
+
+
+class CallRecord(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    n: int
+    agent: str
+    stage: str
+    reel: int | None
+    model: str
+    session: int  # 1, or 2 for the retry
+    subtype: str  # the SDK result subtype (success, error_max_turns, ...)
+    accepted: bool  # a valid submit_result arrived in this session
+    cost_usd: float
+    input_tokens: int
+    output_tokens: int
+    cache_read_tokens: int
+    cache_write_tokens: int
+    turns: int
+    images: int
+    tool_calls: list[str]
+    duration_s: float
+    started_at: datetime
+
+
+class UsageFile(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    version: int = 1
+    max_usd: float
+    total_usd: float = 0.0
+    by_agent: dict[str, float] = {}
+    calls: list[CallRecord] = []
+    stopped: str | None = None  # why the run hit the budget, if it did
+
+
+class Ledger:
+    def __init__(self, path: Path, max_usd: float):
+        self.path = path
+        self.data = UsageFile(max_usd=max_usd)
+        self._save()
+
+    @property
+    def spent(self) -> float:
+        return self.data.total_usd
+
+    def remaining(self) -> float:
+        return max(0.0, self.data.max_usd - self.data.total_usd)
+
+    def cap(self, per_call: float) -> float:
+        return round(min(per_call, self.remaining()), 4)
+
+    def check(self, agent: str) -> None:
+        """Refuse to start a call once the run's budget is spent."""
+        if self.remaining() < 0.01:
+            self.data.stopped = f"budget of ${self.data.max_usd:.2f} spent before the {agent} call"
+            self._save()
+            raise BudgetExceeded(f"agent budget spent: ${self.spent:.2f} of ${self.data.max_usd:.2f} "
+                                 f"([agents] max_usd_per_run, or --budget-usd)")
+
+    def record(self, **fields) -> CallRecord:
+        rec = CallRecord(n=len(self.data.calls) + 1, started_at=fields.pop("started_at", datetime.now(UTC)),
+                         **fields)
+        self.data.calls.append(rec)
+        self.data.total_usd = round(self.data.total_usd + rec.cost_usd, 6)
+        self.data.by_agent[rec.agent] = round(self.data.by_agent.get(rec.agent, 0.0) + rec.cost_usd, 6)
+        self._save()
+        return rec
+
+    def _save(self) -> None:
+        write_json(self.path, self.data.model_dump(mode="json"))
