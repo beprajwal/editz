@@ -9,6 +9,7 @@ Times: clip in/out, speed segments and camera keyframes are SOURCE seconds (Plan
 ducking are REEL seconds (0 = first frame of the reel). Camera angles must be in "stitched" space: measured on
 the final stitched range (`editz track --stitched`), never on a proxy (proxy angles are scouting hints only).
 """
+import json
 import math
 import unicodedata
 from pathlib import Path
@@ -358,11 +359,24 @@ def schema(name: str) -> dict:
     return {"$schema": "https://json-schema.org/draft/2020-12/schema", **model.model_json_schema()}
 
 
+def _no_duplicates(pairs: list[tuple[str, object]]) -> dict:
+    seen: set[str] = set()
+    for key, _ in pairs:
+        if key in seen:
+            raise ValueError(f"duplicate key {key!r}")
+        seen.add(key)
+    return dict(pairs)
+
+
 def load_model(path: Path, model: type[BaseModel], what: str):
     try:
         data = path.read_bytes()
     except OSError as e:
         raise EditError(f"cannot read {what} {path}: {e.strerror or e}") from e
+    try:  # a repeated key silently keeps the last value in json.loads; an agent's typo must not do that
+        json.loads(data, object_pairs_hook=_no_duplicates)
+    except ValueError as e:
+        raise EditError(f"invalid {what} {path}: {e}") from e
     try:
         return model.model_validate_json(data)
     except ValidationError as e:

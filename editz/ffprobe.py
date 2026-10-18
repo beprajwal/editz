@@ -16,6 +16,7 @@ class VideoInfo(BaseModel):
     width: int
     height: int
     fps: float | None = None
+    fps_exact: str | None = None  # ffprobe's r_frame_rate as written ("30000/1001"): the exact rate
     duration_s: float | None = None
     nb_frames: int | None = None
 
@@ -31,6 +32,13 @@ def _rate(value: str | None) -> float | None:
         return round(float(Fraction(value)), 6)
     except (ValueError, ZeroDivisionError):
         return None
+
+
+def _exact(value: str | None) -> str | None:
+    if _rate(value) is None:
+        return None
+    f = Fraction(value)
+    return f"{f.numerator}/{f.denominator}"
 
 
 def _float(value) -> float | None:
@@ -52,6 +60,7 @@ def parse_ffprobe(text: str) -> VideoInfo:
         width=int(stream["width"]),
         height=int(stream["height"]),
         fps=_rate(stream.get("avg_frame_rate")) or _rate(stream.get("r_frame_rate")),
+        fps_exact=_exact(stream.get("r_frame_rate")),
         duration_s=_float(stream.get("duration")) or _float(fmt.get("duration")),
         nb_frames=int(nb) if nb not in (None, "N/A") else None,
     )

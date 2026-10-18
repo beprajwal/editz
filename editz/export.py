@@ -217,13 +217,14 @@ def run_export(project: Project, reel: int, cfg: Config, platforms: str | None =
         out: dict = {}
         size, fps = tuple(report["size"]), exact_fps(report["fps_exact"])
         target = report["music"]["target_lufs"]
+        exact_duration = float(Fraction(report["frames"]) / fps)  # frames / rate: not the report's rounded seconds
         for n in names:
             p = cfg.platforms[n]
             audio = None
             if abs(p.loudness_lufs - target) > 0.05:
                 audio = gen / f".{stems[n]}.audio.m4a"
                 try:
-                    renormalise(draft, audio, p.loudness_lufs, p.true_peak_db, p.audio_kbps, run, duration)
+                    renormalise(draft, audio, p.loudness_lufs, p.true_peak_db, p.audio_kbps, run, exact_duration)
                 except AudioError as e:
                     raise ExportError(str(e)) from e
             file, silent = gen / f"{stems[n]}.mp4", gen / f"{stems[n]}_silent.mp4"

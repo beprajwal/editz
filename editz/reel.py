@@ -75,6 +75,7 @@ class ClipInput:
     video_offset: int  # kind "video": index of frame f0 inside the clip file
     stabilization: dict  # how the pixels were stabilised (compared with the camera path's)
     stamp: str  # content stamp of the entry's result.json (changes on every re-stitch / re-import)
+    rate_hint: str | None = None  # ffprobe's r_frame_rate of the source, when it was host-probed
 
     @property
     def frames(self) -> int:
@@ -83,6 +84,13 @@ class ClipInput:
     @property
     def rate(self) -> Fraction:
         """The exact source frame rate (the probe's float, snapped to 25, 30000/1001, ...)."""
+        if self.rate_hint:  # ffprobe's own rational, if it agrees with the float the frame counts came from
+            try:
+                hint = exact_fps(self.rate_hint)
+                if abs(float(hint) - self.fps) <= 1e-3 * self.fps:
+                    return hint
+            except (ValueError, ZeroDivisionError):
+                pass
         return exact_fps(self.fps)
 
 
@@ -139,7 +147,8 @@ def resolve_clip(project: Project, clip: ClipPlan, probe: ProbeFile) -> ClipInpu
     entry = source_dir(project.root, "stitched", key)
     stamp = hashlib.sha256((entry / "result.json").read_bytes()).hexdigest()[:16]
     params = read_json(entry / "job.json")["job"].get("params", {}) if (entry / "job.json").is_file() else {}
-    common = {"clip": clip, "key": key, "fps": sp.fps, "f0": f0, "f1": f1, "stamp": stamp}
+    common = {"clip": clip, "key": key, "fps": sp.fps, "f0": f0, "f1": f1, "stamp": stamp,
+              "rate_hint": getattr(sp, "fps_exact", None)}
     if (result.get("kind") or ("video" if result.get("imported") else "frames")) == "video":
         a, b = result["frame_range"]
         if not (a <= f0 and f1 <= b):
