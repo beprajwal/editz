@@ -1,0 +1,83 @@
+import json
+from pathlib import Path
+
+import pytest
+
+from editz.agents.runner import (
+    AgentFailed, AgentRequest, FakeRunner, FakeStep, ImageBlock, Submission, run_agent, submit,
+)
+from editz.agents.schemas import QAOutput
+from editz.agents.usage import BudgetExceeded, Ledger
+
+GOOD = {"passed": True, "issues": []}
+BAD = {"passed": "yes"}
+
+
+def req(check=None, **kw) -> AgentRequest:
+    base = dict(agent="qa", stage="qa", reel=1, model="claude-sonnet-5-5", effort="medium", max_turns=2,
+                max_usd=0.5, max_images=4, timeout_s=60, system="sys", content=["<task>check</task>"],
+                output=QAOutput, submit_help="submit", check=check)
+    return AgentRequest(**{**base, **kw})
+
+
+def ledger(tmp_path: Path, max_usd: float = 1.0) -> Ledger:
+    return Ledger(tmp_path / "usage.json", max_usd)
+
+
+def test_submission_accepts_rejects_and_stops():
+    sub = Submission(QAOutput, lambda v: [] if v.notes != "nope" else ["notes must not be nope"])
+    r = sub.handle(BAD)
+    assert r.is_error and "last attempt" in r.text and "passed: Input should be a valid boolean" in r.text
+    r = sub.handle({**GOOD, "notes": "nope"})
+    assert r.is_error and "no submissions left" in r.text and sub.accepted is None
+    assert sub.handle(GOOD).is_error  # a third try is refused
+    ok = Submission(QAOutput)
+    assert "accepted" in ok.handle(GOOD).text and ok.accepted.passed
+
+
+def test_run_agent_accepts_after_one_in_session_fix(tmp_path: Path):
+    runner = FakeRunner({"qa": [[FakeStep("submit_result", BAD), FakeStep("submit_result", GOOD)]]})
+    out = run_agent(req(), runner, ledger(tmp_path), tmp_path)
+    assert out.passed and len(runner.calls) == 1
+    assert runner.results[0][0].is_error and not runner.results[0][1].is_error
+
+
+def test_a_second_session_carries_the_errors(tmp_path: Path):
+    runner = FakeRunner({"qa": [[FakeStep("submit_result", BAD)], submit(GOOD)]})
+    led = ledger(tmp_path)
+    assert run_agent(req(), runner, led, tmp_path).passed
+    assert len(runner.calls) == 2 and "failed validation" in runner.calls[1].content[-1]
+    data = json.loads((tmp_path / "usage.json").read_text())
+    assert [c["session"] for c in data["calls"]] == [1, 2] and [c["accepted"] for c in data["calls"]] == [False, True]
+    assert data["total_usd"] == pytest.approx(0.02) and data["by_agent"] == {"qa": pytest.approx(0.02)}
+
+
+def test_two_rejections_fail_the_stage(tmp_path: Path):
+    runner = FakeRunner({"qa": [[FakeStep("submit_result", BAD)], [FakeStep("submit_result", BAD)]]})
+    with pytest.raises(AgentFailed, match="no valid result after 2 sessions: passed"):
+        run_agent(req(), runner, ledger(tmp_path), tmp_path)
+
+
+def test_no_submission_gets_one_more_session(tmp_path: Path):
+    runner = FakeRunner({"qa": [[], []]})
+    with pytest.raises(AgentFailed, match="ended with success"):
+        run_agent(req(), runner, ledger(tmp_path), tmp_path)
+    assert len(runner.calls) == 2 and "without an accepted submit_result" in runner.calls[1].content[-1]
+
+
+def test_budget_is_a_hard_stop(tmp_path: Path):
+    led = ledger(tmp_path, max_usd=0.015)
+    runner = FakeRunner({"qa": [submit(GOOD)]})
+    run_agent(req(), runner, led, tmp_path)
+    assert runner.calls[0].max_usd == pytest.approx(0.015)  # per-call cap = min(agent cap, what is left)
+    with pytest.raises(BudgetExceeded, match="agent budget spent"):
+        run_agent(req(), runner, led, tmp_path)
+    assert len(runner.calls) == 1 and "budget" in json.loads((tmp_path / "usage.json").read_text())["stopped"]
+
+
+def test_images_over_the_cap_and_unlisted_tools(tmp_path: Path):
+    imgs = [ImageBlock(tmp_path / f"{i}.png", str(i)) for i in range(5)]
+    with pytest.raises(AgentFailed, match="5 prompt images exceed max_images=4"):
+        run_agent(req(content=imgs), FakeRunner({"qa": [[]]}), ledger(tmp_path), tmp_path)
+    with pytest.raises(AssertionError, match="not in its allowlist"):
+        run_agent(req(), FakeRunner({"qa": [[FakeStep("Bash", {"command": "ls"})]]}), ledger(tmp_path), tmp_path)
