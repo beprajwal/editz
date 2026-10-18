@@ -1,0 +1,121 @@
+import struct
+from pathlib import Path
+
+import pytest
+from media import SID, click_track, equirect_clip, needs_ffmpeg
+from reelfix import KEY_A, camera_dict, frames_entry, plan_dict, project_with_probe, write_reel
+
+from editz.compose import run_compose
+from editz.config import Config, PathsConfig, PlacementConfig, PlatformConfig, ReframeConfig, SafeZone
+from editz.export import ExportError, atoms, export_cmd, faststart, gop, out_fps, run_export, video_filter
+from editz.mediainfo import count_frames, ffprobe_json
+from editz.reframe import run_reframe
+
+KF = [{"t": 0.0, "yaw": 0.0, "pitch": 0.0, "fov": 80.0}]
+ZONE = SafeZone(top=0.1, bottom=0.1, left=0.1, right=0.1)
+
+
+def test_atoms_and_faststart(tmp_path: Path):
+    def box(kind: bytes, payload: bytes = b"") -> bytes:
+        return struct.pack(">I4s", 8 + len(payload), kind) + payload
+
+    good, bad = tmp_path / "good.mp4", tmp_path / "bad.mp4"
+    good.write_bytes(box(b"ftyp", b"isom") + box(b"moov", b"x" * 20) + box(b"mdat", b"y" * 50))
+    bad.write_bytes(box(b"ftyp", b"isom") + box(b"mdat", b"y" * 50) + box(b"moov", b"x" * 20))
+    assert atoms(good) == ["ftyp", "moov", "mdat"] and faststart(good) and not faststart(bad)
+    big = tmp_path / "big.mp4"  # a 64-bit size box
+    big.write_bytes(box(b"ftyp") + struct.pack(">I4sQ", 1, b"mdat", 16 + 4) + b"zzzz" + box(b"moov"))
+    assert atoms(big) == ["ftyp", "mdat", "moov"]
+
+
+def test_export_command():
+    p = PlatformConfig(safe_zone=ZONE)
+    assert gop(p, 30) == 15 and gop(p, 25) == 12 and gop(PlatformConfig(safe_zone=ZONE, gop_s=2), 25) == 50
+    assert video_filter((1080, 1920), 30, p) == "format=yuv420p"  # fps "source": never re-timed
+    assert video_filter((216, 384), 25, p) == "scale=1080:1920:flags=lanczos,setsar=1,format=yuv420p"
+    thirty = PlatformConfig(safe_zone=ZONE, fps=30)  # an explicit rate converts (25 -> 30 repeats frames)
+    assert video_filter((1080, 1920), 25, thirty) == "fps=30,format=yuv420p"
+    assert out_fps(p, 25) == 25 and out_fps(thirty, 25) == 30
+    cmd = export_cmd(Path("d.mp4"), Path("o.mp4"), p, (1080, 1920), 30, None)
+    for pair in (("-profile:v", "high"), ("-level:v", "4.1"), ("-b:v", "12000k"), ("-maxrate", "18000k"),
+                 ("-bufsize", "24000k"), ("-g", "15"), ("-bf", "2"), ("-b:a", "192k"), ("-ar", "48000"),
+                 ("-movflags", "+faststart")):
+        assert cmd[cmd.index(pair[0]) + 1] == pair[1], pair
+    assert "0:a:0" in cmd  # the draft's own (already normalised) music
+    cmd = export_cmd(Path("d.mp4"), Path("o.mp4"), p, (1080, 1920), 30, Path("a.m4a"))
+    assert cmd[cmd.index("-i", cmd.index("-i") + 1) + 1] == "a.m4a" and "1:a:0" in cmd
+
+
+def _drafted(tmp_path: Path, fps: int | str = 30, **cfg_over) -> tuple:
+    cfg = Config(paths=PathsConfig(music_dir=tmp_path / "music", luts_dir=tmp_path / "luts",
+                                   fonts_dir=tmp_path / "fonts"),
+                 reframe=ReframeConfig(interp="line", preset="ultrafast"),
+                 placement=PlacementConfig(analysis_width=108), **cfg_over)
+    project = project_with_probe(tmp_path, fps=10.0, duration_s=12.0)
+    frames_entry(project, KEY_A, equirect_clip(tmp_path / "eq.mp4"), [(0, 120)])
+    plan = plan_dict([{"id": "a", "source": SID, "frames": [0, 20]}, {"id": "b", "source": SID, "frames": [40, 60]}],
+                     fps=fps)
+    plan["music"]["track"] = str(click_track(tmp_path / "click.mp3", bpm=120, seconds=16))
+    write_reel(project, plan, camera_dict({"a": KF, "b": KF}))
+    run_reframe(project, 1, cfg)
+    run_compose(project, 1, cfg)
+    return project, cfg
+
+
+@needs_ffmpeg
+def test_export_all_three_platforms(tmp_path: Path):
+    project, cfg = _drafted(tmp_path)
+    result = run_export(project, 1, cfg)
+    gen = Path(result["dir"])
+    assert sorted(p.name for p in gen.iterdir() if not p.name.startswith(".")) == [
+        "audio_cue.txt", "export.json", "reels.mp4", "reels_silent.mp4", "shorts.mp4", "shorts_silent.mp4",
+        "tiktok.mp4", "tiktok_silent.mp4"]
+    for name in ("reels", "shorts", "tiktok"):
+        checks = result["platforms"][name]["checks"]
+        assert all(c["ok"] for c in checks["file"].values()) and all(c["ok"] for c in checks["silent"].values())
+        assert checks["file"]["loudness"]["got"] == pytest.approx(-14.0, abs=1.0)
+        assert count_frames(gen / f"{name}.mp4") == 120 == count_frames(gen / f"{name}_silent.mp4")
+    video = next(s for s in ffprobe_json(gen / "reels.mp4")["streams"] if s["codec_type"] == "video")
+    assert (video["profile"], video["level"], video["avg_frame_rate"], video["pix_fmt"]) == ("High", 41, "30/1",
+                                                                                           "yuv420p")
+    cue = (gen / "audio_cue.txt").read_text()
+    assert "track: click" in cue and "start: 0.000 s into the track" in cue and "length: 4.000 s" in cue
+    again = run_export(project, 1, cfg)
+    assert again["cached"] and again["dir"] == result["dir"]
+
+
+@needs_ffmpeg
+def test_export_defaults_to_the_draft_frame_rate(tmp_path: Path):
+    project, cfg = _drafted(tmp_path, fps="source")
+    result = run_export(project, 1, cfg, platform="reels")
+    gen = Path(result["dir"])
+    video = next(s for s in ffprobe_json(gen / "reels.mp4")["streams"] if s["codec_type"] == "video")
+    assert video["avg_frame_rate"] == "10/1" and count_frames(gen / "reels.mp4") == 40
+
+
+@needs_ffmpeg
+def test_export_one_custom_platform(tmp_path: Path):
+    square = PlatformConfig(safe_zone=ZONE, width=720, height=1280, fps=25, loudness_lufs=-16.0,
+                            filename="vertical-25")
+    project, cfg = _drafted(tmp_path, platforms={"custom": square})
+    result = run_export(project, 1, cfg, platform="custom")
+    (entry,) = result["platforms"].values()
+    gen = Path(result["dir"])
+    assert entry["file"] == "vertical-25.mp4" and count_frames(gen / "vertical-25.mp4") == 100
+    assert entry["checks"]["file"]["loudness"]["got"] == pytest.approx(-16.0, abs=1.0)
+    assert entry["checks"]["file"]["size"]["got"] == "720x1280"
+
+
+@needs_ffmpeg
+def test_export_refuses_a_draft_over_the_cap(tmp_path: Path):
+    project, cfg = _drafted(tmp_path, platforms={"tiktok": {"max_duration_s": 3.0}})
+    with pytest.raises(ExportError, match=r"longer than the cap of tiktok \(3s\)"):
+        run_export(project, 1, cfg)
+    assert run_export(project, 1, cfg, platforms="reels,shorts")["platforms"].keys() == {"reels", "shorts"}
+
+
+def test_export_needs_a_draft(tmp_path: Path):
+    project = project_with_probe(tmp_path)
+    write_reel(project, plan_dict([{"id": "a", "source": SID, "frames": [0, 20]}]), camera_dict({"a": KF}))
+    with pytest.raises(ExportError, match="no draft"):
+        run_export(project, 1, Config())
