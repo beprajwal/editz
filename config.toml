@@ -1,0 +1,9 @@
+# editz project defaults. Every key is optional; see editz/config.py for defaults.
+
+[sdk]
+runtime = "container"      # "container" (apple/container) or "docker"
+image = "editz-sdk:3.1.5"
+cpus = 8
+memory = "16g"             # 8K stitching needs well above the 1 GB apple/container default
+gl = "xvfb"                # "xvfb" (GLX on a virtual X server) or "egl" (surfaceless EGL)
+# rosetta = false          # apple/container only: pass --rosetta to `run`

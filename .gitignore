@@ -5,3 +5,6 @@ __pycache__/
 .venv/
 luts/
 fonts/
+container/vendor/
+.spike/
+.pytest_cache/
