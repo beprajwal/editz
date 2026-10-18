@@ -1,0 +1,23 @@
+docs/spike/2026-10-18-results.md
+  s_e84bd860941f2b::t_00f6d4fb084005 1-40
+container/Containerfile
+  s_e84bd860941f2b::t_070d5c24414280 12,16
+docs/superpowers/plans/2026-10-18-plan-1-spike-and-container.md
+  s_e84bd860941f2b::t_73e900d8f0a088 922,926
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b70a543cfd23b13b3eb810432bfe874565e953b3",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "unknown"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
