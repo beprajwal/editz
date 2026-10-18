@@ -6,9 +6,12 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from editz.config import SdkConfig
+from editz.config import Config, SdkConfig, fonts_root
+from editz.fonts import FontError, load_catalog
+from editz.raster import BytesRunner, run_bytes
 from editz.runtime import build_run_cmd
 from editz.sdkrun import json_lines
+from editz.textpreview import TextError, libass_ffmpeg
 
 Runner = Callable[[list[str], int], tuple[int, str]]
 
@@ -139,4 +142,24 @@ def analysis_checks(
         checks.append(Check("vision extra", True, "ultralytics, torch, lap installed"))
     detail = str(weights) if weights.exists() else f"{weights} not downloaded yet (fetched on the first `editz track`)"
     checks.append(Check("YOLO weights", True, detail))
+    return checks
+
+
+def text_checks(
+    cfg: Config,
+    run: BytesRunner = run_bytes,
+    is_file: Callable[[Path], bool] = Path.is_file,
+) -> list[Check]:
+    """Plan 2c: an ffmpeg with libass for text, and the font library."""
+    try:
+        binary = libass_ffmpeg(cfg.text.ffmpeg, run, is_file)
+        checks = [Check("ffmpeg with libass", True, binary)]
+    except TextError as e:
+        checks = [Check("ffmpeg with libass", False, str(e))]
+    try:
+        catalog = load_catalog(fonts_root(cfg))
+        n = len(catalog.families)
+        checks.append(Check("font library", n > 0, f"{n} families" if n else "empty: run `editz fonts sync`"))
+    except FontError as e:
+        checks.append(Check("font library", False, str(e)))
     return checks

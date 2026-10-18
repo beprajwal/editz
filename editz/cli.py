@@ -15,10 +15,12 @@ from editz import config as config_mod
 from editz.beats import BeatsError, beats_for
 from editz.candidates import CandidatesError, candidates_path, current_candidates, run_candidates
 from editz.config import (
-    Config, SdkConfig, find_config_path, load_config, luts_root, models_root, music_root, projects_root,
+    Config, SdkConfig, find_config_path, fonts_root, load_config, luts_root, models_root, music_root, projects_root,
 )
-from editz.doctor import analysis_checks, default_runner, run_checks
+from editz.doctor import analysis_checks, default_runner, run_checks, text_checks
 from editz.ff import FFmpegError
+from editz.fonts import GOOGLE_FONTS_COMMIT, FontError, add_font, find_family, sync_fonts
+from editz.fonts import load_catalog as load_font_catalog
 from editz.grade import AppliedLook, GradeError, grade, grade_preview, stitched_still, thumbnail
 from editz.import_stitched import import_stitched
 from editz.jamendo import fetch as jamendo_fetch
@@ -30,6 +32,7 @@ from editz.music import (
     MusicError, Track, add_track, cache_dir, catalog_path, license_name, load_catalog, resolve_track, scan,
 )
 from editz.preview import PreviewError, render_preview
+from editz.platforms import PlatformError, safe_zone_for, select_platforms
 from editz.probe import ProbeError, run_probe
 from editz.proc import run_passthrough
 from editz.project import AddReport, Project, ProjectError, add_sources, create_project, load_project, relink as relink_sources
@@ -39,6 +42,7 @@ from editz.runtime import build_build_cmd, build_builder_start_cmd, build_cleanu
 from editz.status import stage
 from editz.stitch import ColorParams, StitchError, StitchJob, parse_jobs, run_stitch_jobs
 from editz.telemetry import TelemetryError, run_telemetry
+from editz.textpreview import TextError, TextSpec, text_preview
 from editz.track import TrackError, proxy_input, run_track, stitched_input, yaw_range
 from editz.views import View, parse_size, wrap_yaw
 from editz.vision import VisionMissing
@@ -171,7 +175,7 @@ def doctor() -> None:
     """Check the runtime, Rosetta, SDK image, ffmpeg, software GL, librosa and the vision extra."""
     cfg, path = _load_config()
     typer.echo(f"config: {path}" if path else "config: defaults (no config.toml found)")
-    checks = run_checks(cfg.sdk) + analysis_checks(models_root(cfg) / cfg.track.model, run=default_runner)
+    checks = run_checks(cfg.sdk) + analysis_checks(models_root(cfg) / cfg.track.model, run=default_runner) + text_checks(cfg)
     for c in checks:
         mark = "ok  " if c.ok else "FAIL"
         typer.echo(f"[{mark}] {c.name}" + (f"  {c.detail}" if c.detail else ""))
@@ -775,4 +779,129 @@ def grade_cmd(
             report = grade(src, out, applied, fps=fps)
         except (GradeError, RasterError) as e:
             raise _fail(str(e)) from e
+    typer.echo(json.dumps(report))
+
+
+# ---- Fonts and text previews (Plan 2c) ---------------------------------------------------------------------
+
+fonts_app = typer.Typer(no_args_is_help=True, add_completion=False)
+app.add_typer(fonts_app, name="fonts", help="The font library: sync the curated OFL set, add your own, list.")
+
+
+def _split_csv(values: list[str] | None) -> list[str]:
+    return [v.strip() for item in values or [] for v in item.split(",") if v.strip()]
+
+
+@fonts_app.command("sync")
+def fonts_sync(force: Annotated[bool, typer.Option("--force", help="Re-download even if installed.")] = False) -> None:
+    """Download the curated Google Fonts set (pinned commit, sha256-checked) into fonts/."""
+    cfg, _ = _load_config()
+    root = fonts_root(cfg)
+    try:
+        report = sync_fonts(root, force=force)
+    except FontError as e:
+        raise _fail(str(e)) from e
+    for fid in report.installed:
+        typer.echo(f"  + {fid}")
+    typer.echo(f"{root}: {len(report.installed)} installed, {len(report.unchanged)} already up to date "
+               f"(google/fonts @ {GOOGLE_FONTS_COMMIT[:12]})")
+
+
+@fonts_app.command("add")
+def fonts_add(
+    file: Annotated[Path, typer.Argument(help="A .ttf or .otf file.")],
+    tags: Annotated[list[str] | None, typer.Option("--tags", help="Moods, comma-separated: bold, energetic, "
+                                                   "elegant, calm, playful, adventurous, minimal.")] = None,
+    role: Annotated[list[str] | None, typer.Option("--role", help="display and/or body (repeatable).")] = None,
+    family: Annotated[str | None, typer.Option("--family", help="Family name (default: from the font).")] = None,
+) -> None:
+    """Add your own font to fonts/fonts.json (licence recorded as user-supplied)."""
+    cfg, _ = _load_config()
+    try:
+        fam = add_font(fonts_root(cfg), file, _split_csv(tags), _split_csv(role), family)
+    except FontError as e:
+        raise _fail(str(e)) from e
+    typer.echo(f"added {fam.family} ({fam.id}): {len(fam.files)} file(s), tags [{', '.join(fam.tags)}], "
+               f"roles [{', '.join(fam.roles)}]")
+
+
+@fonts_app.command("list")
+def fonts_list(as_json: Annotated[bool, typer.Option("--json", help="Print the catalog as JSON.")] = False) -> None:
+    """List the font catalog."""
+    cfg, _ = _load_config()
+    try:
+        catalog = load_font_catalog(fonts_root(cfg))
+    except FontError as e:
+        raise _fail(str(e)) from e
+    if as_json:
+        typer.echo(json.dumps(catalog.model_dump(mode="json")))
+        return
+    if not catalog.families:
+        typer.echo("no fonts yet: run `editz fonts sync`")
+    for fam in catalog.families:
+        weights = ",".join(str(f.weight) for f in fam.files)
+        typer.echo(f"{fam.family:<20} {'/'.join(fam.roles):<13} [{', '.join(fam.tags)}]  {weights}  {fam.license}")
+
+
+def _parse_position(text: str) -> str | tuple[float, float]:
+    if text in ("top", "middle", "bottom"):
+        return text
+    try:
+        x, y = (float(v) for v in text.split(","))
+    except ValueError as e:
+        raise typer.BadParameter(f"position is top, middle, bottom or x,y fractions (got {text!r})") from e
+    if not (0 <= x <= 1 and 0 <= y <= 1):
+        raise typer.BadParameter("x,y positions are fractions of the frame (0..1)")
+    return x, y
+
+
+@app.command("text-preview")
+def text_preview_cmd(
+    still: Annotated[Path, typer.Argument(help="Still image (any size: it is scaled to cover --size).")],
+    font: Annotated[str, typer.Option("--font", help='"<display>[,<body>]" font families.')],
+    out: Annotated[Path, typer.Option("--out", help="PNG to write.")] = Path("text-preview.png"),
+    hook: Annotated[str | None, typer.Option("--hook", help="Hook text (display font).")] = None,
+    caption: Annotated[str | None, typer.Option("--caption", help="Caption text (body font).")] = None,
+    cta: Annotated[str | None, typer.Option("--cta", help="Call-to-action text (display font).")] = None,
+    style: Annotated[Literal["auto", "outline", "shadow", "box"],
+                     typer.Option("--style", help="auto adds a box only when contrast is too low.")] = "auto",
+    hook_size: Annotated[int | None, typer.Option("--hook-size", help="px (min 72 at 1920 tall).")] = None,
+    caption_size: Annotated[int | None, typer.Option("--caption-size", help="px (min 48 at 1920 tall).")] = None,
+    hook_position: Annotated[str, typer.Option("--hook-position", help="top|middle|bottom|x,y")] = "middle",
+    caption_position: Annotated[str, typer.Option("--caption-position", help="top|middle|bottom|x,y")] = "bottom",
+    cta_position: Annotated[str, typer.Option("--cta-position", help="top|middle|bottom|x,y")] = "0.5,0.65",
+    align: Annotated[Literal["left", "center", "right"], typer.Option("--align")] = "center",
+    uppercase_hook: Annotated[bool, typer.Option("--uppercase-hook", help="Upper-case the hook.")] = False,
+    platforms: Annotated[str | None, typer.Option("--platforms", help="Comma list (default: all).")] = None,
+    platform: Annotated[str | None, typer.Option("--platform", help="Use only this platform's zone.")] = None,
+    show_safe_zone: Annotated[bool, typer.Option("--show-safe-zone", help="Tint the unsafe margins.")] = False,
+    size: Annotated[str, typer.Option("--size", help="Frame WxH.")] = "1080x1920",
+    ass_out: Annotated[Path | None, typer.Option("--ass-out", help="Also save the .ass file here.")] = None,
+    no_render: Annotated[bool, typer.Option("--no-render", help="Layout + contrast + .ass only (no libass).")] = False,
+) -> None:
+    """Render hook/caption/CTA text on a still with a font pair (ASS via libass, as compose does); JSON report."""
+    cfg, _ = _load_config()
+    try:
+        names = select_platforms(cfg, platforms, platform)
+        zone = safe_zone_for(cfg, names)
+        catalog = load_font_catalog(fonts_root(cfg))
+        display_name, _, body_name = font.partition(",")
+        display = find_family(catalog, display_name)
+        body = find_family(catalog, body_name) if body_name.strip() else display
+    except (PlatformError, FontError) as e:
+        raise _fail(str(e)) from e
+    specs = []
+    if hook:
+        specs.append(TextSpec("hook", hook.upper() if uppercase_hook else hook, display, hook_size,
+                              _parse_position(hook_position), align, style))
+    if caption:
+        specs.append(TextSpec("caption", caption, body, caption_size, _parse_position(caption_position), align,
+                              style))
+    if cta:
+        specs.append(TextSpec("cta", cta, display, None, _parse_position(cta_position), align, style))
+    try:
+        report = text_preview(still, out, specs, cfg, fonts_root(cfg), zone, names, size=_parse_size(size),
+                              show_safe_zone=show_safe_zone, ass_out=ass_out, render=not no_render)
+    except (TextError, FontError, RasterError) as e:
+        raise _fail(str(e)) from e
     typer.echo(json.dumps(report))
