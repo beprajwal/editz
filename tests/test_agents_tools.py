@@ -71,3 +71,21 @@ def test_text_preview_renders_or_reports_layout(ctx: ToolContext, tmp_path: Path
     out = tool.handler({"still": "s", "hook": "WATCH THIS", "display": "Test Display", "body": "Test Body"})
     assert not out.is_error and json.loads(out.text)["items"][0]["role"] == "hook"
     assert tool.handler({"still": "s", "hook": "x", "display": "Nope", "body": "Test Body"}).is_error
+
+
+def test_tool_errors_hide_paths_and_catalogs(ctx: ToolContext, tmp_path: Path):
+    s = still(tmp_path / "s.png")
+    look = look_preview_tool(ctx, {"s": s})
+    out = look.handler({"still": "s", "library": "missing", "look": None})
+    assert out.is_error and str(ctx.project.root) not in out.text and "/Users" not in out.text
+    unknown = look.handler({"still": "nope", "library": "x", "look": None})
+    assert "1 known" in unknown.text and "s" not in unknown.text.split("(")[0].split()[-1:]
+    fonts = text_preview_tool(ctx, {"s": s}).handler({"still": "s", "hook": "x", "display": "Nope", "body": "Nope"})
+    assert fonts.is_error and "known;" in fonts.text and "Test Display" not in fonts.text
+
+
+def test_text_preview_never_refunds_an_image_it_did_not_take(ctx: ToolContext, tmp_path: Path):
+    ctx.budget.left = 0
+    tool = text_preview_tool(ctx, {"s": still(tmp_path / "t.png", width=540, height=960)})
+    out = tool.handler({"still": "s", "hook": "HI", "display": "Test Display", "body": "Test Body"})
+    assert not out.is_error and "layout only" in out.text and ctx.budget.left == 0

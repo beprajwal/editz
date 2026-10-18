@@ -89,6 +89,7 @@ class RunContext:
     sources: list[str] = field(default_factory=list)  # after --use
     platforms: list[str] = field(default_factory=list)
     _calls: int = 0
+    _tool_sets: int = 0
 
     @classmethod
     def create(cls, project: Project, cfg: Config, opts: RunOptions, runner: AgentRunner,
@@ -118,7 +119,9 @@ class RunContext:
         return getattr(self.cfg.agents, name)
 
     def tools(self, budget: ImageBudget) -> ToolContext:
-        return ToolContext(self.project, self.cfg, self.run_dir / "tools", budget, list(self.platforms))
+        self._tool_sets += 1  # one folder per tool set: file counters restart per set, so nothing is overwritten
+        return ToolContext(self.project, self.cfg, self.run_dir / "tools" / f"{self._tool_sets:03d}", budget,
+                           list(self.platforms))
 
     def request(self, agent: str, prompt: str, stage: str, reel: int | None, content: list[Block], output,
                 submit_help: str, tools: list[ToolSpec] | None = None, check=None,

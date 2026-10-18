@@ -93,3 +93,12 @@ def test_use_runs_neither_rescout_nor_clobber(tmp_path: Path, built: Path):
     assert scout.is_current(ctx, cands)
     assert {i.candidate for i in scout.load_scout(ctx).items} == {base.id, "S2-0000001"}
     assert not scout.is_current(ctx, cands.model_copy(update={"fingerprint": "other"}))
+
+
+def test_tool_sets_get_their_own_folders(tmp_path: Path, built: Path):
+    from editz.agents.runner import ImageBudget
+
+    project, cfg = copy_template(built, tmp_path)
+    ctx = context(project, cfg, FakeRunner({}))
+    a, b = ctx.tools(ImageBudget(1)), ctx.tools(ImageBudget(1))
+    assert a.out("x") != b.out("x") and a.out_dir != b.out_dir and a.out_dir.parent == b.out_dir.parent

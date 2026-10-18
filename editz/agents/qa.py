@@ -22,7 +22,7 @@ SUBJECT_OVERLAP = 0.1  # share of a caption box covering a tracked subject that 
 def static_issues(report: dict) -> list[QAIssue]:
     out = []
     if not report["beats"]["ok"]:
-        off = [c for c in report["beats"]["cuts"] if abs(c["off_frames"]) > 1]
+        off = [c for c in report["beats"]["cuts"] if c.get("off_frames") is None or abs(c["off_frames"]) > 1]
         out.append(QAIssue(stage="director", issue=f"cuts off the beat grid: {off}"))
     for name, fits in report.get("fits", {}).items():
         if not fits:

@@ -8,6 +8,7 @@ them in the same session. The spec's rule holds: one retry with the validation e
   submitted) gets one more session whose prompt carries the last errors.
 """
 import json
+import re
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -119,6 +120,21 @@ class AgentRunner(Protocol):
     def run(self, call: AgentCall, workdir: Path) -> RunOutcome: ...
 
 
+_ABS_PATH = re.compile(r"(?<![\w.:/>-])/(?:[\w.+@~=-]+/)*[\w.+@~=-]+")
+_KNOWN = re.compile(r"\((known|allowed|available): ([^)]*)\)")
+
+
+def scrub(text: str, roots: dict[str, str] | None = None, limit: int = 600) -> str:
+    """Error text meant for an agent: project-relative paths only (absolute ones are cut to their last part),
+    catalog listings reduced to a count, and a length cap. `roots` maps absolute folders to short names."""
+    for root, name in sorted((roots or {}).items(), key=lambda kv: -len(kv[0])):
+        text = text.replace(root, name)
+    text = _ABS_PATH.sub(lambda m: m.group(0).rsplit("/", 1)[-1], text)
+    text = _KNOWN.sub(lambda m: f"({len([x for x in m.group(2).split(',') if x.strip()])} {m.group(1)}; "
+                                "use one listed in your task)", text)
+    return text if len(text) <= limit else text[:limit - 3] + "..."
+
+
 def errors_of(e: ValidationError, limit: int = 12) -> list[str]:
     out = []
     for err in e.errors()[:limit]:
@@ -180,6 +196,7 @@ class Submission(Generic[T]):
             self.accepted = value
             self.errors = []
             return ToolResult("accepted. End your turn now; do not call any more tools.")
+        errors = [scrub(e) for e in errors]
         self.errors = errors
         if self.attempts >= MAX_SUBMISSIONS:
             return ToolResult("rejected again; no submissions left. End your turn now.\n- " + "\n- ".join(errors),

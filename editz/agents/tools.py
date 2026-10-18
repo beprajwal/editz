@@ -12,7 +12,7 @@ from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from editz.agents.runner import ImageBlock, ImageBudget, ToolResult, ToolSpec, errors_of, tool_schema
+from editz.agents.runner import ImageBlock, ImageBudget, ToolResult, ToolSpec, errors_of, scrub, tool_schema
 from editz.agents.stills import StitchedClip, stitched_view
 from editz.beats import BeatsError, beats_for
 from editz.config import Config, fonts_root, luts_root, music_root
@@ -46,13 +46,19 @@ class ToolContext:
     platforms: list[str] = field(default_factory=list)
     _n: int = 0
 
+    def roots(self) -> dict[str, str]:
+        """Folders whose absolute paths must not reach an agent, and the short names they get instead."""
+        return {str(self.project.root): "<project>", str(music_root(self.cfg)): "<music>",
+                str(fonts_root(self.cfg)): "<fonts>", str(luts_root(self.cfg)): "<luts>"}
+
     def out(self, stem: str, ext: str = ".png") -> Path:
         self._n += 1
         self.out_dir.mkdir(parents=True, exist_ok=True)
         return self.out_dir / f"{self._n:03d}-{stem}{ext}"
 
 
-def _tool(name: str, description: str, args: type[BaseModel], fn: Callable[[BaseModel], ToolResult]) -> ToolSpec:
+def _tool(name: str, description: str, args: type[BaseModel], fn: Callable[[BaseModel], ToolResult],
+          ctx: ToolContext | None = None) -> ToolSpec:
     def handler(raw: dict) -> ToolResult:
         try:
             parsed = args.model_validate_json(json.dumps(raw))
@@ -61,7 +67,7 @@ def _tool(name: str, description: str, args: type[BaseModel], fn: Callable[[Base
         try:
             return fn(parsed)
         except TOOL_ERRORS as e:
-            return ToolResult(f"{name} failed: {e}", is_error=True)
+            return ToolResult(f"{name} failed: {scrub(str(e), ctx.roots() if ctx else None)}", is_error=True)
 
     return ToolSpec(name, description, tool_schema(args), handler)
 
@@ -76,7 +82,7 @@ def _no_budget() -> ToolResult:
 
 def _lookup(table: dict, key: str, what: str):
     if key not in table:
-        raise KeyError(f"unknown {what} {key!r}; use one of: {', '.join(sorted(table)) or 'none'}")
+        raise KeyError(f"unknown {what} {scrub(repr(key[:80]))} ({len(table)} known; use one given in your task)")
     return table[key]
 
 
@@ -110,7 +116,7 @@ def beats_tool(ctx: ToolContext, tracks: dict[str, Path]) -> ToolSpec:
                                       "drops": pick(info.drops), "energy_2hz": energy}))
 
     return _tool("beats", "Beat grid of a catalog track in a window of track seconds: beats, downbeats (bar "
-                 "starts), phrase boundaries, drops and a 2 Hz energy curve (0..1).", BeatsArgs, run)
+                 "starts), phrase boundaries, drops and a 2 Hz energy curve (0..1).", BeatsArgs, run, ctx)
 
 
 # ---- text -------------------------------------------------------------------------------------------------
@@ -136,22 +142,25 @@ def text_preview_tool(ctx: ToolContext, stills: dict[str, Path]) -> ToolSpec:
             specs.append(TextSpec("caption", a.caption, body, position="bottom"))
         zone = safe_zone_for(ctx.cfg, ctx.platforms)
         out = ctx.out("text")
+        taken = False
         try:
             if not ctx.budget.take():
                 report = text_preview(still, out, specs, ctx.cfg, fonts_root(ctx.cfg), zone, ctx.platforms,
                                       size=(540, 960), render=False)
                 return ToolResult(json.dumps({"note": "image budget used up: layout only", "items": report["items"]}))
+            taken = True
             report = text_preview(still, out, specs, ctx.cfg, fonts_root(ctx.cfg), zone, ctx.platforms,
                                   size=(540, 960))
         except TextError as e:  # no libass: layout and contrast only
-            ctx.budget.left += 1
+            if taken:  # refund only an image that was actually taken
+                ctx.budget.left += 1
             report = text_preview(still, out, specs, ctx.cfg, fonts_root(ctx.cfg), zone, ctx.platforms,
                                   size=(540, 960), render=False)
             return ToolResult(json.dumps({"note": f"not rendered ({e})", "items": report["items"]}))
         return _image(ctx, out, f"text preview on {a.still}", {"items": report["items"]})
 
     return _tool("text_preview", "Render a hook (display font) and optional caption (body font) on a still, as the "
-                 "final video will draw them; fonts by family name from the catalog.", TextArgs, run)
+                 "final video will draw them; fonts by family name from the catalog.", TextArgs, run, ctx)
 
 
 # ---- colour -----------------------------------------------------------------------------------------------
@@ -174,7 +183,7 @@ def grade_preview_tool(ctx: ToolContext, stills: dict[str, Path]) -> ToolSpec:
         return _image(ctx, out, f"{a.still} with base {a.color.model_dump()}")
 
     return _tool("grade_preview", "Show a still with MediaSDK base colour params applied (an ffmpeg "
-                 "approximation of the stitch-time result).", GradeArgs, run)
+                 "approximation of the stitch-time result).", GradeArgs, run, ctx)
 
 
 class LookArgs(BaseModel):
@@ -210,7 +219,7 @@ def look_preview_tool(ctx: ToolContext, stills: dict[str, Path]) -> ToolSpec:
         return _image(ctx, out, f"{a.still} in look {a.library or a.look.name}")
 
     return _tool("look_preview", "Show a still in a library look (by name) or in a new look (LUT colour part + "
-                 "grain + vignette), as compose will render it.", LookArgs, run)
+                 "grain + vignette), as compose will render it.", LookArgs, run, ctx)
 
 
 # ---- camera -----------------------------------------------------------------------------------------------
@@ -238,7 +247,7 @@ def stitched_view_tool(ctx: ToolContext, clips: dict[str, StitchedClip]) -> Tool
                       {"t_used": round(t, 3)})
 
     return _tool("stitched_view", "Render the 9:16 view a keyframe would show: clip id, source time t, yaw, pitch "
-                 "and horizontal fov (stitched space).", ViewArgs, run)
+                 "and horizontal fov (stitched space).", ViewArgs, run, ctx)
 
 
 class TrackArgs(BaseModel):
@@ -272,15 +281,16 @@ def track_query_tool(ctx: ToolContext, tracks: dict[str, TrackFile]) -> ToolSpec
         return ToolResult(json.dumps(summarise_track(tf, a.from_s, a.to_s, a.track_id)))
 
     return _tool("track_query", "Tracked subjects of a clip in stitched space: per track id, samples of "
-                 "[t, yaw, pitch, width_deg, height_deg] (source seconds, degrees).", TrackArgs, run)
+                 "[t, yaw, pitch, width_deg, height_deg] (source seconds, degrees).", TrackArgs, run, ctx)
 
 
 # ---- checking ---------------------------------------------------------------------------------------------
 
 
-def check_tool(name: str, description: str, model: type[BaseModel], check: Callable[[BaseModel], dict]) -> ToolSpec:
+def check_tool(name: str, description: str, model: type[BaseModel], check: Callable[[BaseModel], dict],
+               ctx: ToolContext | None = None) -> ToolSpec:
     """A dry run of a stage's checks: validates like submit_result but only reports."""
     def run(value: BaseModel) -> ToolResult:
         return ToolResult(json.dumps(check(value)))
 
-    return _tool(name, description, model, run)
+    return _tool(name, description, model, run, ctx)
