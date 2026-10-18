@@ -127,7 +127,7 @@ The Colorist runs in two passes. Pass one picks the MediaSDK base parameters fro
 | `editz grade` | Mac | ffmpeg look chain: optional `.cube` LUT, `eq`, grain, vignette |
 | `editz compose` | Mac | Concatenate clips, speed ramps (`setpts` + frame blending), ASS text via libass, music mix (fades, −14 LUFS) → `draft.mp4` |
 | `editz export` | Mac | 1080×1920, H.264 High, 30 fps, ~12 Mbps, AAC 48 kHz, `+faststart` → `final/reel.mp4` |
-| `editz run [--from <stage>] [--auto] [--length 30] [--reels 1]` | Mac | Run the orchestrator end to end; target reel length in seconds (default 30) and number of reels (default 1) |
+| `editz run [--from <stage>] [--auto] [--length 30] [--reels 1] [--use <glob>] [--must <file>[@in-out]]` | Mac | Run the orchestrator end to end; target reel length in seconds (default 30) and number of reels (default 1) |
 
 ### Candidate scoring
 
