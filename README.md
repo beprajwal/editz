@@ -111,6 +111,17 @@ uv run editz compose trip --reel 1                  # speed ramps, look, caption
 uv run editz export trip --reel 1 --platforms reels,shorts,tiktok
 ```
 
+Let the agents make the reels (needs `ANTHROPIC_API_KEY` in the environment):
+
+```bash
+uv sync --extra agents                  # Claude Agent SDK 0.2.163 (bundles its own Claude Code CLI)
+uv run editz agents check               # SDK, API key, models and budgets (no API calls)
+uv run editz run trip                   # stops at two checkpoints: review/plan.html, review/reel-<n>.html
+uv run editz run trip --auto --reels 3 --length 25 --platforms reels,shorts --budget-usd 8
+uv run editz run trip --from cameraman  # redo from a stage (finished stages are skipped otherwise)
+uv run editz agents eval trip --runs 3  # Scout + Director evals (real API calls, capped by --budget-usd)
+```
+
 Measure stitch speed on your machine:
 
 ```bash
@@ -136,6 +147,7 @@ gl = "xvfb"             # or "egl"
 ```bash
 uv run pytest           # unit tests; no container or footage needed
 EDITZ_NETWORK_TESTS=1 uv run pytest -m network   # real `fonts sync` from GitHub (~1 min)
+EDITZ_LIVE_AGENTS=1 uv run pytest -m live_agents   # real Claude calls, one tiny reel, capped at $1 (needs ANTHROPIC_API_KEY)
 ```
 
 - `editz/` is the CLI (typer + pydantic). It contains pure argv builders, injectable runners, and Ctrl-C handling that stops containers cleanly.
@@ -155,7 +167,7 @@ Brand assets live in `docs/assets/`: `logo.svg`, `banner.svg` (README header), `
 | 2b | `proxy`, `candidates`, `beats`, `music`, `track` | ✅ done (real X5 proxy + tracking verified) |
 | 2c | Looks and `.cube` LUT library, font library, text previews | ✅ done |
 | 2d | `reframe`, `compose` (dynamic captions, beat sync), `export` | ✅ done (real X5 reel exported for all three platforms) |
-| 3 | Agent orchestrator, five subagents, checkpoints, `--reels` / `--auto` | 🚧 next |
+| 3 | Agent orchestrator, five subagents, checkpoints, `--reels` / `--auto` | ✅ done (scripted agents end to end; live run opt-in) |
 
 ## Notes
 
