@@ -43,6 +43,7 @@ editz/            # Python package + typer CLI (deterministic media tools)
 agents/           # Agent SDK orchestrator + subagent prompts + schemas
 container/        # Containerfile: ubuntu amd64 + MediaSDK .deb + InsMetaDataSDK + small C++ shims
 music/            # user tracks (gitignored)
+luts/             # reusable look library: <name>.cube + <name>.json (gitignored)
 projects/<name>/  # per-job state (gitignored)
 tests/            # unit, golden, evals
 config.toml       # runtime, resources, models, scoring weights, output spec
@@ -95,6 +96,13 @@ probe → telemetry → proxy → candidates → [Scout] → [Director] → ★1
 
 The Colorist runs in two passes. Pass one picks the MediaSDK base parameters from proxy stills before stitching, because those parameters are baked in during the stitch. Pass two picks the ffmpeg look (LUT, grain, vignette) on reframed frames, so the look can change without re-stitching.
 
+### Looks and the LUT library
+
+- **Options, not one answer:** pass two proposes **3 looks** for the reel (e.g. "warm film", "clean punchy", "moody teal"), each mixing fresh ideas and fitting looks from the `luts/` library. It marks one as recommended, with a one-line reason per look.
+- **Each look is baked to a `.cube`:** a look's colour part (curves, `eq`, `colorbalance`, hue/saturation) is rendered through an identity HALD CLUT with ffmpeg and converted to a 33³ `.cube`. Grain and vignette can't live in a LUT, so they're stored as params next to it. Each look is saved as `luts/<name>.cube` + `luts/<name>.json` (name, tags, params, grain/vignette, source project/reel, date). Names are unique; a near-duplicate of an existing look reuses that entry, not a new file.
+- **Choosing:** checkpoint 2 shows the draft in the recommended look plus side-by-side stills of all 3 options. Picking another look re-runs only `grade → compose` (seconds, no re-stitch). With `--auto`, the recommended look is used.
+- **Reuse:** `editz run --look <name>` skips the proposals and applies a library look. `editz looks` lists the library with thumbnails. Base params (pass one) are still chosen per clip, so a saved look gives the same result on new footage.
+
 ## Container runtime
 
 - Default runtime: **apple/container** (`container run --arch amd64`, x86_64 under Rosetta, one lightweight VM per run). Docker/Colima is the fallback. Selected with `runtime = "container" | "docker"` in `config.toml`.
@@ -124,10 +132,12 @@ The Colorist runs in two passes. Pass one picks the MediaSDK base parameters fro
 | `editz grade-preview` | Mac | Render a still with base and look settings applied (agent tool) |
 | `editz stitch-frames` | container | For each `plan.json` clip: in/out → frame indices → `ins-stitch-frames` with DYNAMICSTITCH + FlowState + cleanup + base colour → JPG (default) or PNG sequence in `stitched/` |
 | `editz reframe` | Mac | ffmpeg `v360=e:flat` driven by a sendcmd script from `camera.json` (eased, smoothed) → 1080×1920 clips |
-| `editz grade` | Mac | ffmpeg look chain: optional `.cube` LUT, `eq`, grain, vignette |
+| `editz grade` | Mac | ffmpeg look chain: the look's `.cube` LUT (`lut3d`), grain, vignette |
+| `editz bake-lut` | Mac | Bake a look's colour params to a 33³ `.cube` via identity HALD CLUT; save it to `luts/` |
+| `editz looks` | Mac | List the LUT library with thumbnails |
 | `editz compose` | Mac | Concatenate clips, speed ramps (`setpts` + frame blending), ASS text via libass, music mix (fades, −14 LUFS) → `draft.mp4` |
 | `editz export` | Mac | 1080×1920, H.264 High, 30 fps, ~12 Mbps, AAC 48 kHz, `+faststart` → `final/reel.mp4` |
-| `editz run [--from <stage>] [--auto] [--length 30] [--reels 1] [--use <glob>] [--must <file>[@in-out]]` | Mac | Run the orchestrator end to end; target reel length in seconds (default 30) and number of reels (default 1) |
+| `editz run [--from <stage>] [--auto] [--length 30] [--reels 1] [--use <glob>] [--must <file>[@in-out]] [--look <name>]` | Mac | Run the orchestrator end to end; target reel length in seconds (default 30) and number of reels (default 1) |
 
 ### Candidate scoring
 
@@ -147,7 +157,7 @@ All agents are defined in `agents/` with a prompt, a tool allowlist, and a Pydan
 |---|---|---|---|---|
 | Scout | claude-sonnet-5-5 | `candidates.json` + keyframes | image viewing | `scout.json`: score 0–10, tags (reveal, jump, speed, golden-hour, …), best yaw/pitch, one-line description |
 | Director | claude-opus-5-5 | `scout.json`, track beat grids, target length (default 30 s), reel count N | `editz beats` | one `plan.json` per reel: ordered clips (source, in/out, speed ramp), beat-aligned cuts, hook text, captions, CTA, track, intent per clip |
-| Colorist | claude-sonnet-5-5 | 3 stills per clip | `editz grade-preview` | `grade.json`: pass 1 MediaSDK base params per clip; pass 2 one consistent look (LUT, eq, grain, vignette) |
+| Colorist | claude-sonnet-5-5 | 3 stills per clip | `editz grade-preview` | `grade.json`: pass 1 MediaSDK base params per clip; pass 2 three look options (one recommended), each baked to `luts/<name>.cube` |
 | Cameraman | claude-sonnet-5-5 | proxy per clip, Scout yaw/pitch hints, Director intent | `editz track`, `editz preview-view` | `camera.json`: yaw/pitch/fov keyframes per clip |
 | Editor/QA | claude-sonnet-5-5 | `draft.mp4` sampled at 2 fps, `plan.json` | image viewing | pass/fail + issues `{stage, clip, time, issue}` |
 
