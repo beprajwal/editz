@@ -35,6 +35,7 @@ editz/                         # repo root: ~/projects/mine/editz
   container/
     Containerfile              # 2-stage amd64 image: unpack .deb, then runtime
     entrypoint.sh              # GL mode setup (xvfb | egl), then exec
+    .dockerignore              # keeps vendor/.tmp.* and vendor/mediasdk-dev out of the build context
     vendor/                    # (gitignored) mediasdk.deb, metadatasdk/, mediasdk-dev/
   scripts/
     vendor-sdks.sh             # pulls SDK artifacts out of ~/Downloads zip into container/vendor/
@@ -863,7 +864,7 @@ git commit -m "build: script to vendor Insta360 SDK artifacts"
 ### Task 8: SDK image (Containerfile + entrypoint)
 
 **Files:**
-- Create: `container/Containerfile`, `container/entrypoint.sh`
+- Create: `container/Containerfile`, `container/entrypoint.sh`, `container/.dockerignore`
 
 - [ ] **Step 1: Write `container/entrypoint.sh`**
 
@@ -895,6 +896,13 @@ case "${EDITZ_GL:-xvfb}" in
 esac
 
 exec "$@"
+```
+
+- [ ] **Step 1b: Write `container/.dockerignore`**
+
+```
+vendor/.tmp.*
+vendor/mediasdk-dev
 ```
 
 - [ ] **Step 2: Write `container/Containerfile`**
