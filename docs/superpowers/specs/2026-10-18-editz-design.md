@@ -60,14 +60,20 @@ projects/<name>/
   proxy/            # 1920x960 equirect proxies
   candidates.json   # telemetry/scene-ranked windows + keyframe paths
   scout.json        # vision scores, tags, best yaw/pitch, description
-  plan.json         # ★ CHECKPOINT 1
-  stitched/         # full-quality frame sequences, selected ranges only
-  camera.json       # yaw/pitch/fov keyframes per clip
-  grade.json        # MediaSDK colour params + ffmpeg look chain
-  draft.mp4         # ★ CHECKPOINT 2
-  final/reel.mp4
-  status/<stage>.status.json
+  stitched/         # shared cache of full-quality frame sequences, keyed by
+                    #   hash(source, in, out, stitch + base colour params)
+  reels/<n>/        # one folder per reel (n = 1 by default)
+    plan.json       # ★ CHECKPOINT 1
+    camera.json     # yaw/pitch/fov keyframes per clip
+    grade.json      # MediaSDK colour params + ffmpeg look chain
+    draft.mp4       # ★ CHECKPOINT 2
+    final/reel.mp4
+  status/<stage>.status.json   # per-reel stages: status/<n>/<stage>.status.json
 ```
+
+### Multiple reels
+
+One reel per project by default; `editz run --reels N` makes N reels from the same footage. Analysis (probe → telemetry → proxy → candidates → Scout) runs once and is shared. The Director is called once with N and returns N plans that keep clip overlap between reels low (each reel gets a distinct hook and clip set; the same moment is reused only when the shortlist is too small). Checkpoint 1 reviews all N plans on one page. A clip range reused across reels hits the `stitched/` cache when its params match, so it is stitched once. Running `editz run --reels N` later on a finished project adds reels `k+1…N` without redoing earlier ones.
 
 ### Flow
 
@@ -111,7 +117,7 @@ The Colorist runs in two passes. Pass one picks the MediaSDK base parameters fro
 | `editz grade` | Mac | ffmpeg look chain: optional `.cube` LUT, `eq`, grain, vignette |
 | `editz compose` | Mac | Concatenate clips, speed ramps (`setpts` + frame blending), ASS text via libass, music mix (fades, −14 LUFS) → `draft.mp4` |
 | `editz export` | Mac | 1080×1920, H.264 High, 30 fps, ~12 Mbps, AAC 48 kHz, `+faststart` → `final/reel.mp4` |
-| `editz run [--from <stage>] [--auto] [--length 30]` | Mac | Run the orchestrator end to end; target reel length in seconds, default 30 |
+| `editz run [--from <stage>] [--auto] [--length 30] [--reels 1]` | Mac | Run the orchestrator end to end; target reel length in seconds (default 30) and number of reels (default 1) |
 
 ### Candidate scoring
 
@@ -130,7 +136,7 @@ All agents are defined in `agents/` with a prompt, a tool allowlist, and a Pydan
 | Agent | Default model | Input | Tools | Output |
 |---|---|---|---|---|
 | Scout | claude-sonnet-5-5 | `candidates.json` + keyframes | image viewing | `scout.json`: score 0–10, tags (reveal, jump, speed, golden-hour, …), best yaw/pitch, one-line description |
-| Director | claude-opus-5-5 | `scout.json`, track beat grids, target length (default 30 s) | `editz beats` | `plan.json`: ordered clips (source, in/out, speed ramp), beat-aligned cuts, hook text, captions, CTA, track, intent per clip |
+| Director | claude-opus-5-5 | `scout.json`, track beat grids, target length (default 30 s), reel count N | `editz beats` | one `plan.json` per reel: ordered clips (source, in/out, speed ramp), beat-aligned cuts, hook text, captions, CTA, track, intent per clip |
 | Colorist | claude-sonnet-5-5 | 3 stills per clip | `editz grade-preview` | `grade.json`: pass 1 MediaSDK base params per clip; pass 2 one consistent look (LUT, eq, grain, vignette) |
 | Cameraman | claude-sonnet-5-5 | proxy per clip, Scout yaw/pitch hints, Director intent | `editz track`, `editz preview-view` | `camera.json`: yaw/pitch/fov keyframes per clip |
 | Editor/QA | claude-sonnet-5-5 | `draft.mp4` sampled at 2 fps, `plan.json` | image viewing | pass/fail + issues `{stage, clip, time, issue}` |
