@@ -1,0 +1,61 @@
+editz/agents/cameraman.py
+  s_e84bd860941f2b::t_8743242dffd6fb 12,51
+editz/agents/colorist.py
+  s_e84bd860941f2b::t_a448b13a0cc54d 9,44-55,57,63-64,67,80-84,86,90,153
+editz/agents/director.py
+  s_e84bd860941f2b::t_1cc90e71a60246 12,256
+editz/agents/orchestrator.py
+  s_e84bd860941f2b::t_509d981bfce6d0 24,26,192,470-471,484,486
+editz/agents/prompting.py
+  s_e84bd860941f2b::t_9c1dbe64c16f45 38-53
+editz/agents/prompts/_common.md
+  s_e84bd860941f2b::t_1d7d4baedb954e 14-15
+editz/agents/qa.py
+  s_e84bd860941f2b::t_ac02b480c3daaf 19,57-58,65,85-86
+editz/agents/scout.py
+  s_e84bd860941f2b::t_e34d3cd087c498 81-83,87
+editz/agents/usage.py
+  s_e84bd860941f2b::t_1ec281cf4816f0 79-80,83-84
+editz/compose.py
+  s_e84bd860941f2b::t_3dfc7cbc141ed3 258-260
+tests/snapshots/agents/cameraman.txt
+  s_e84bd860941f2b::t_5b2056006ce406 15-16
+tests/snapshots/agents/colorist_base.txt
+  s_e84bd860941f2b::t_30c381e121e22a 15-16
+tests/snapshots/agents/colorist_look.txt
+  s_e84bd860941f2b::t_3fdcda00622171 15-16
+tests/snapshots/agents/director.txt
+  s_e84bd860941f2b::t_bc22f9fd4e2ea4 15-16
+tests/snapshots/agents/qa.txt
+  s_e84bd860941f2b::t_b649eed4e1e519 15-16
+tests/snapshots/agents/scout.txt
+  s_e84bd860941f2b::t_21d129f173679b 15-16
+tests/test_agents_colorist.py
+  s_e84bd860941f2b::t_684cc245371c07 50-69
+tests/test_agents_e2e.py
+  s_e84bd860941f2b::t_8b1e0a98736306 134,224-243
+tests/test_agents_qa.py
+  s_e84bd860941f2b::t_c13a5c860fb19a 34-35,38-40
+tests/test_agents_runner.py
+  s_e84bd860941f2b::t_051dd817194d6a 114-121
+tests/test_agents_scout.py
+  s_e84bd860941f2b::t_1df96fc50da65d 105-121
+tests/test_compose.py
+  s_e84bd860941f2b::t_7b589113f8c65f 290-308
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "221f4d3ff66b62828f6e55942ed4b6e33d22bee8",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
