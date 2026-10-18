@@ -10,8 +10,10 @@ from editz import __version__
 from editz import config as config_mod
 from editz.beats import BeatsError, beats_for
 from editz.candidates import CandidatesError, candidates_path, current_candidates, run_candidates
-from editz.config import Config, SdkConfig, find_config_path, load_config, music_root, projects_root
-from editz.doctor import run_checks
+from editz.config import (
+    Config, SdkConfig, find_config_path, load_config, models_root, music_root, projects_root,
+)
+from editz.doctor import analysis_checks, run_checks
 from editz.ff import FFmpegError
 from editz.import_stitched import import_stitched
 from editz.jamendo import fetch as jamendo_fetch
@@ -155,10 +157,10 @@ def sdk(
 
 @app.command()
 def doctor() -> None:
-    """Check the runtime, Rosetta, SDK image, ffmpeg and software GL."""
+    """Check the runtime, Rosetta, SDK image, ffmpeg, software GL, librosa and the vision extra."""
     cfg, path = _load_config()
     typer.echo(f"config: {path}" if path else "config: defaults (no config.toml found)")
-    checks = run_checks(cfg.sdk)
+    checks = run_checks(cfg.sdk) + analysis_checks(models_root(cfg) / cfg.track.model)
     for c in checks:
         mark = "ok  " if c.ok else "FAIL"
         typer.echo(f"[{mark}] {c.name}" + (f"  {c.detail}" if c.detail else ""))

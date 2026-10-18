@@ -1,5 +1,5 @@
 from editz.config import SdkConfig
-from editz.doctor import SHIM_VERSION_SCRIPT, run_checks
+from editz.doctor import SHIM_VERSION_SCRIPT, analysis_checks, run_checks
 
 SHIMS_OK = (0, '{"name":"ins-probe","version":"0.1.0","sdk":"3.1.5"}\n'
                '{"name":"ins-telemetry","version":"0.1.0"}\n'
@@ -125,3 +125,15 @@ def test_runtime_version_reported_and_known_bug_noted():
     v = next(c for c in run_checks(SdkConfig(runtime="docker"), which=which_all, run=run)
              if c.name == "runtime version")
     assert v.detail == "27.1.1"
+
+
+def test_analysis_checks_without_vision(tmp_path):
+    checks = analysis_checks(tmp_path / "yolo26n.pt", find_spec=lambda name: object() if name == "librosa" else None)
+    assert [(c.name, c.ok) for c in checks] == [("librosa", True), ("vision extra", True)]
+    assert "uv sync --extra vision" in checks[1].detail
+
+
+def test_analysis_checks_with_vision_and_missing_librosa(tmp_path):
+    checks = analysis_checks(tmp_path / "yolo26n.pt", find_spec=lambda name: None if name == "librosa" else object())
+    assert [(c.name, c.ok) for c in checks] == [("librosa", False), ("vision extra", True), ("YOLO weights", True)]
+    assert "not downloaded yet" in checks[2].detail
