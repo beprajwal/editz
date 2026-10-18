@@ -43,3 +43,24 @@ def test_cameraman_builds_stitched_paths(tmp_path: Path, built: Path):
     assert len(overview) == 3 and overview[0].path.is_file()
     assert any("scout_hint_PROXY_space" in b for b in runner.calls[0].content if isinstance(b, str))
     assert runner.calls[0].tool_names() == ["stitched_view", "track_query", "submit_result"]
+
+
+def test_non_increasing_keyframes_are_rejected_in_session(tmp_path: Path, built: Path):
+    project, cfg = copy_template(built, tmp_path)
+    plan = ReelPlan.model_validate_json(json.dumps(director_plan(project, cfg)))
+    results = fake_stitch(tmp_path)(project, cfg, [StitchJob(source=SID, in_s=c.in_s, out_s=c.out_s,
+                                                             params=StitchParams()) for c in plan.clips])
+    stitched, tracks = {}, {}
+    for c, r in zip(plan.clips, results):
+        stitched[c.id] = StitchedClip(r["key"], 10.0, round(c.in_s * 10), round(c.out_s * 10))
+        tf, path = fake_track()(project, stitched_input(project, r["key"]), cfg, c.in_s, c.out_s)
+        tracks[c.id] = ClipTrack(tf, str(path.relative_to(project.root)))
+    c0 = plan.clips[0]
+    bad = {"clips": [{"clip": c.id, "keyframes": [{"t": c.in_s, "yaw": 0, "pitch": 0}] if c is not c0 else
+                      [{"t": c0.in_s + 0.5, "yaw": 0, "pitch": 0}, {"t": c0.in_s + 0.2, "yaw": 5, "pitch": 0}]}
+                     for c in plan.clips]}
+    good = {"clips": [{"clip": c.id, "keyframes": [{"t": c.in_s, "yaw": 10, "pitch": 0}]} for c in plan.clips]}
+    runner = FakeRunner({"cameraman": [lambda call: [FakeStep("submit_result", bad), FakeStep("submit_result", good)]]})
+    camera = run_cameraman(context(project, cfg, runner), 1, plan, stitched, tracks, {}, [])  # no ValidationError
+    assert runner.results[0][0].is_error and "increasing" in runner.results[0][0].text
+    assert not runner.results[0][1].is_error and set(camera.clips) == {"a", "b", "c"}

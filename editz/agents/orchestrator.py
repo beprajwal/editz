@@ -15,6 +15,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from pydantic import ValidationError
+
 from editz.agents import cameraman, colorist, director, qa, scout
 from editz.agents.checkpoints import CheckpointUnavailable, Console, Decision, checkpoint1, checkpoint2
 from editz.agents.context import RunContext
@@ -60,7 +62,8 @@ STAGES = PROJECT_STAGES + REEL_STAGES
 STAGE_ERRORS = (AgentFailed, BudgetExceeded, director.DirectorError, BeatsError, CandidatesError, ComposeError, EditError, ExportError,
                 FFmpegError, FontError, GradeError, LibraryError, MusicError, PlatformError, PreviewError,
                 ProbeError, ProjectError, ProxyError, RasterError, ReelError, ReframeError, StitchError,
-                TelemetryError, TimelineError, TrackError, CheckpointUnavailable)
+                TelemetryError, TimelineError, TrackError, CheckpointUnavailable,
+                ValidationError)  # a model rebuilt by stage code after the agent's answer was accepted
 
 
 class StageFailed(Exception):
