@@ -1,0 +1,21 @@
+editz/beats.py
+  s_e84bd860941f2b::t_6b2cf0081c215e 1-149
+tests/test_beats.py
+  s_e84bd860941f2b::t_a74b2510634cc9 1-68
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2ecdbf4530d52e4eb78e38dc6c39d40e87aee580",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
