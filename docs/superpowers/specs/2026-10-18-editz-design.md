@@ -90,7 +90,7 @@ A project holds any number of `.insv` files (different clips, days, or shoots), 
     - Handwritten / playful: Caveat, Permanent Marker, Pacifico, Lobster, Righteous
 - **Catalog:** `fonts/fonts.json` tags each font with mood (bold, energetic, elegant, calm, playful, adventurous, minimal), role (hook/display or caption/body), and weights. Your own `.ttf`/`.otf` files dropped into `fonts/` are added with `editz fonts add <file> --tags ...`.
 - **Choosing from the video:** the Director picks a **font pair** (display for the hook, body for captions) and a text style from the reel's content and mood: Scout's tags, footage type (travel vs action), the pacing, and the Colorist's base palette. Examples: fast action leans on condensed bold (Anton + Inter); golden-hour travel leans on serif or script (Playfair Display + Montserrat). `plan.json` records the pair with a one-line reason.
-- **Style presets:** text colour picked to contrast with the frame behind it, with outline/shadow or a soft box for legibility; entry animations (pop, slide, typewriter, fade) timed to beats; sizes fixed for 1080×1920 (hook ≥ 72 px, captions ≥ 48 px).
+- **Style presets:** text colour picked to contrast with the frame behind it, with outline/shadow or a soft box for legibility; entry animations (pop, slide, typewriter, fade); timing them to beats is the Director's job (it sets the cue times; compose only checks the cuts); sizes fixed for 1080×1920 (hook ≥ 72 px, captions ≥ 48 px).
 - **Safe zones:** each target platform has its own UI overlay (captions, buttons, progress bar), defined per platform in `config.toml` (`[platforms.<name>.safe_zone]`, defaults for `reels`, `shorts`, `tiktok`). By default text stays inside the **intersection** of the selected platforms' safe areas (roughly: avoid the top ~14%, bottom ~22% and right ~15%), so one master works everywhere; `--platform <name>` uses just that platform's zone. Zones are tunable when an app's UI changes.
 - **Dynamic caption placement (default `auto`):** for each caption, `compose` scores candidate positions inside the safe zone and picks the best one:
     - keeps clear of the subject (from the Cameraman's tracked box, mapped into the 9:16 frame) and of the horizon/key detail
@@ -112,7 +112,7 @@ A project holds any number of `.insv` files (different clips, days, or shoots), 
 
 ### Target platforms
 
-- `[platforms.<name>]` presets in `config.toml` for `reels`, `shorts` and `tiktok`: safe zone, max duration, video bitrate, audio loudness target, and file naming. Defaults: 1080×1920, 30 fps, H.264 High + AAC 48 kHz, `+faststart`, −14 LUFS.
+- `[platforms.<name>]` presets in `config.toml` for `reels`, `shorts` and `tiktok`: safe zone, max duration, video bitrate, audio loudness target, and file naming. Defaults: 1080×1920, the footage's own frame rate (`fps = "source"`: 25 fps for the X5, all three platforms accept it; an integer such as 30 converts instead), H.264 High + AAC 48 kHz, `+faststart`, −14 LUFS.
 - `--platforms reels,shorts,tiktok` (default: all three) picks which exports to write; the edit itself is shared. `--platform <name>` optimises the edit for one platform (its safe zone, its duration cap).
 - The Director keeps the reel within the shortest duration cap among the selected platforms (the 30 s default is under all of them).
 
@@ -181,7 +181,7 @@ If the spike passes but is too slow, the pipeline still works: the stitch runs o
 | `editz text-preview` | Mac | Render hook/caption text on a still with a font pair and style (agent tool) |
 | `editz import-stitched` | Mac | Fallback: import equirectangular MP4s exported from Insta360 Studio into `stitched/` |
 | `editz compose` | Mac | Concatenate clips, speed ramps (`setpts` + frame blending), ASS text via libass, music mix (fades, −14 LUFS) → `draft.mp4` |
-| `editz export` | Mac | One file per selected platform from its `[platforms.<name>]` preset (default 1080×1920, H.264 High, 30 fps, ~12 Mbps, AAC 48 kHz, `+faststart`) → `final/<platform>.mp4` + `final/<platform>_silent.mp4` + `final/audio_cue.txt` |
+| `editz export` | Mac | One file per selected platform from its `[platforms.<name>]` preset (default 1080×1920, H.264 High, source frame rate (25 fps for the X5; 30 optional), ~12 Mbps, AAC 48 kHz, `+faststart`) → `final/<platform>.mp4` + `final/<platform>_silent.mp4` + `final/audio_cue.txt` |
 | `editz run [--from <stage>] [--auto] [--length 30] [--reels 1] [--use <glob>] [--must <file>[@in-out]] [--look <name>] [--font <display>[,<body>]] [--captions <mode>] [--music <name>] [--platforms <list>] [--platform <name>]` | Mac | Run the orchestrator end to end; target reel length in seconds (default 30) and number of reels (default 1) |
 
 ### Candidate scoring
