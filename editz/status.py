@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+import typer
 from pydantic import BaseModel, ConfigDict
 
 from editz.fsutil import read_json, write_json
@@ -77,15 +78,25 @@ def stage(
             reel,
         )
 
+    def record_success() -> None:
+        if run.skipped_reason is not None:
+            record("skipped", run.skipped_reason)
+        else:
+            record("ok", None)
+
     try:
         yield run
+    except (SystemExit, typer.Exit) as e:
+        code = getattr(e, "exit_code", getattr(e, "code", None))
+        if code in (0, None):  # a clean early exit is not a failure
+            record_success()
+        else:
+            record("failed", f"exit {code}")
+        raise
     except KeyboardInterrupt:
         record("failed", "interrupted")
         raise
     except BaseException as e:
         record("failed", str(e) or type(e).__name__)
         raise
-    if run.skipped_reason is not None:
-        record("skipped", run.skipped_reason)
-    else:
-        record("ok", None)
+    record_success()

@@ -63,3 +63,26 @@ def test_outputs_exist(tmp_path: Path):
     assert outputs_exist([a]) is True
     assert outputs_exist([a, b]) is False
     assert outputs_exist([]) is False
+
+
+def test_stage_clean_exit_is_ok_and_reraised(tmp_path: Path):
+    import typer
+
+    with pytest.raises(typer.Exit):
+        with stage(tmp_path, "probe", clock=fake_clock(0.0, 1.0), now=lambda: T0):
+            raise typer.Exit(0)
+    assert read_status(tmp_path, "probe").status == "ok"
+    with pytest.raises(SystemExit):
+        with stage(tmp_path, "telemetry", clock=fake_clock(0.0, 1.0), now=lambda: T0):
+            raise SystemExit(0)
+    assert read_status(tmp_path, "telemetry").status == "ok"
+
+
+def test_stage_nonzero_exit_is_failed(tmp_path: Path):
+    import typer
+
+    with pytest.raises(typer.Exit):
+        with stage(tmp_path, "probe", clock=fake_clock(0.0, 1.0), now=lambda: T0):
+            raise typer.Exit(2)
+    s = read_status(tmp_path, "probe")
+    assert (s.status, s.error) == ("failed", "exit 2")

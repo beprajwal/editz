@@ -86,3 +86,24 @@ def test_check_mountable_rejects_equals():
 def test_validate_name_rejects(bad: str):
     with pytest.raises(ProjectError):
         validate_name(bad)
+
+
+def test_repeated_lens_raises_naming_both_paths(tmp_path: Path):
+    a = touch(tmp_path / "a", "VID_20261012_101500_00_007.insv")
+    b = touch(tmp_path / "b", "VID_20261012_101500_00_007.insv")
+    with pytest.raises(ProjectError) as e:
+        group_sources(a + b)
+    assert str(a[0]) in str(e.value) and str(b[0]) in str(e.value)
+
+
+def test_group_without_lens_00_warns(tmp_path: Path):
+    files = touch(tmp_path, "VID_20261012_101500_10_007.insv")
+    groups, warnings = group_sources(files)
+    assert len(groups) == 1
+    assert warnings == ["VID_20261012_101500_007: no lens 00 stream (have VID_20261012_101500_10_007.insv)"]
+
+
+def test_pro_prefix_pairs_with_lrv(tmp_path: Path):
+    files = touch(tmp_path, "PRO_VID_20261012_101500_00_007.insv", "PRO_LRV_20261012_101500_01_007.lrv")
+    groups, warnings = group_sources(files)
+    assert warnings == [] and groups[0].id == "VID_20261012_101500_007" and groups[0].lrv is not None
