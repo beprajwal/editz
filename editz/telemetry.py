@@ -11,7 +11,7 @@ import pyarrow.csv as pacsv
 import pyarrow.parquet as pq
 
 from editz.config import SdkConfig
-from editz.fsutil import write_json
+from editz.fsutil import read_json, write_json
 from editz.proc import run_capture
 from editz.project import Project, Source
 from editz.runtime import build_run_cmd
@@ -28,8 +28,15 @@ SCHEMAS: dict[str, pa.Schema] = {
 }
 
 
+PARQUET_METADATA = {"unit": "raw-sdk"}  # timestamps are exactly as the SDK reports them (units differ per stream)
+
+
 class TelemetryError(Exception):
-    pass
+    """Raised with every per-source failure; `done` holds the summaries of sources that did succeed."""
+
+    def __init__(self, message: str, done: list[dict] | None = None) -> None:
+        super().__init__(message)
+        self.done = done or []
 
 
 def csv_to_parquet(csv_path: Path, parquet_path: Path, schema: pa.Schema) -> int:
@@ -42,7 +49,7 @@ def csv_to_parquet(csv_path: Path, parquet_path: Path, schema: pa.Schema) -> int
             quoted_strings_can_be_null=False,
         ),
     ).select(schema.names)
-    pq.write_table(table.cast(schema), parquet_path)
+    pq.write_table(table.cast(schema).replace_schema_metadata(PARQUET_METADATA), parquet_path)
     return table.num_rows
 
 
@@ -68,8 +75,15 @@ def extract_one(project: Project, source: Source, cfg: SdkConfig, capture: Captu
     for stream, schema in SCHEMAS.items():
         rows[stream] = csv_to_parquet(raw / result["files"][stream], out_dir / f"{stream}.parquet", schema)
     shutil.rmtree(raw)
+    warnings = [
+        f"{stream}: shim reported {result['counts'][stream]} rows, parquet has {n}"
+        for stream, n in rows.items()
+        if stream in result.get("counts", {}) and result["counts"][stream] != n
+    ]
     summary = {
         "source": source.id,
+        "inputs": sorted(source.files),
+        "warnings": warnings,
         "camera_type": result["camera_type"],
         "firmware": result["firmware"],
         "serial": result["serial"],
@@ -81,13 +95,27 @@ def extract_one(project: Project, source: Source, cfg: SdkConfig, capture: Captu
     return summary
 
 
+def _up_to_date(project: Project, source: Source) -> bool:
+    path = summary_path(project, source.id)
+    return path.exists() and read_json(path).get("inputs") == sorted(source.files)
+
+
 def run_telemetry(
     project: Project, cfg: SdkConfig, force: bool = False, capture: CaptureRunner = run_capture
 ) -> list[dict]:
-    """Extract telemetry for every source without a summary.json (all with force)."""
-    done = []
+    """Extract telemetry for every source without an up-to-date summary.json (all with force).
+
+    A failing source does not stop the others; all failures are reported together in one TelemetryError.
+    """
+    done: list[dict] = []
+    failures: list[str] = []
     for source in project.manifest.sources:
-        if not force and summary_path(project, source.id).exists():
+        if not force and _up_to_date(project, source):
             continue
-        done.append(extract_one(project, source, cfg, capture))
+        try:
+            done.append(extract_one(project, source, cfg, capture))
+        except TelemetryError as e:
+            failures.append(str(e))
+    if failures:
+        raise TelemetryError("; ".join(failures), done)
     return done

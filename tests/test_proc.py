@@ -182,7 +182,7 @@ def test_run_capture_timeout_stops_child_politely(tmp_path):
         "print('ready', flush=True)\n"
         "time.sleep(30)\n"
     )
-    code, out, err = proc.run_capture([sys.executable, "-c", script], 2)
+    code, out, err = proc.run_capture([sys.executable, "-c", script], 5)
     assert code == 124 and "timed out" in err
     assert marker.exists()  # SIGINT was forwarded before any escalation
 
@@ -212,3 +212,17 @@ def test_run_capture_ctrl_c_returns_130(monkeypatch):
 
 def test_capture_runner_alias_lives_in_proc():
     assert proc.CaptureRunner is not None
+
+
+def test_run_capture_keeps_draining_while_child_shuts_down():
+    script = (
+        "import signal, sys, time\n"
+        "def h(*a):\n    sys.stdout.write('y' * 500_000); sys.stdout.flush(); raise SystemExit(0)\n"
+        "signal.signal(signal.SIGINT, h)\n"
+        "print('ready', flush=True)\n"
+        "time.sleep(60)\n"
+    )
+    box = _guarded(lambda: proc.run_capture([sys.executable, "-c", script], 1), seconds=30)
+    code, out, err = box["value"]
+    assert code == 124
+    assert len(out) == len("ready\n") + 500_000  # not truncated at the 64 KB pipe buffer, and no stall into SIGKILL

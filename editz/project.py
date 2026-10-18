@@ -146,6 +146,7 @@ class Source(BaseModel):
     files: list[str]  # names inside sources/, stitch inputs in order (lens 00 first)
     lrv: str | None = None  # name inside sources/
     added_at: datetime
+    sizes: dict[str, int] = {}  # file name -> bytes when linked; lets `relink` refuse a different file
 
 
 class Manifest(BaseModel):
@@ -233,14 +234,16 @@ def load_project(root: Path, name_or_path: str) -> Project:
     return Project(pdir, Manifest.model_validate(read_json(manifest_path)))
 
 
-def _link(project: Project, target: Path) -> str:
-    """Create sources/<name> -> target. Re-linking the same target is a no-op."""
+def _link(project: Project, target: Path, sizes: dict[str, int] | None = None) -> str:
+    """Create sources/<name> -> target. Re-linking the same target is a no-op. Records the size in `sizes`."""
     link = project.sources_dir / target.name
     if link.is_symlink() or link.exists():
         if link.resolve() != target:
             raise ProjectError(f"{link} already links to {link.resolve()}, not {target}")
-        return target.name
-    link.symlink_to(target)
+    else:
+        link.symlink_to(target)
+    if sizes is not None:
+        sizes.setdefault(target.name, target.stat().st_size)
     return target.name
 
 
@@ -249,9 +252,10 @@ def _apply(project: Project, groups: Sequence[SourceGroup], now: datetime, repor
     for g in groups:
         existing = by_id.get(g.id)
         if existing is None:
+            sizes: dict[str, int] = {}
             src = Source(
-                id=g.id, kind=g.kind, files=[_link(project, f) for f in g.files],
-                lrv=_link(project, g.lrv) if g.lrv else None, added_at=now,
+                id=g.id, kind=g.kind, files=[_link(project, f, sizes) for f in g.files],
+                lrv=_link(project, g.lrv, sizes) if g.lrv else None, added_at=now, sizes=sizes,
             )
             project.manifest.sources.append(src)
             by_id[g.id] = src
@@ -264,16 +268,16 @@ def _apply(project: Project, groups: Sequence[SourceGroup], now: datetime, repor
             continue
         if current != g.files:
             if set(current) < set(g.files):  # strict subset: the recording gained streams
-                existing.files = [_link(project, f) for f in g.files]
+                existing.files = [_link(project, f, existing.sizes) for f in g.files]
                 report.extended.append(g.id)
                 if g.lrv and existing.lrv is None:
-                    existing.lrv = _link(project, g.lrv)
+                    existing.lrv = _link(project, g.lrv, existing.sizes)
                     report.lrv_attached.append(g.id)
                 continue
             report.warnings.append(f"{g.id} is already in the project with different files; skipped")
             continue
         if g.lrv and existing.lrv is None:
-            existing.lrv = _link(project, g.lrv)
+            existing.lrv = _link(project, g.lrv, existing.sizes)
             report.lrv_attached.append(g.id)
         else:
             report.unchanged.append(g.id)
@@ -314,7 +318,7 @@ def add_sources(
         if existing is None:
             report.warnings.append(f"skipping {lrv.name}: no matching .insv")
         elif existing.lrv is None:
-            existing.lrv = _link(project, lrv)
+            existing.lrv = _link(project, lrv, existing.sizes)
             report.lrv_attached.append(sid)
         else:
             report.unchanged.append(sid)
@@ -323,11 +327,15 @@ def add_sources(
     return report
 
 
-def relink(project: Project, dirs: Sequence[Path]) -> tuple[list[str], list[str]]:
+def relink(
+    project: Project, dirs: Sequence[Path], warnings: list[str] | None = None
+) -> tuple[list[str], list[str]]:
     """Re-point sources/ symlinks whose target is gone at same-named files in `dirs` (non-recursive).
 
-    Returns (relinked names, names still missing).
+    The first folder holding a name wins (a duplicate elsewhere is reported in `warnings`). A candidate whose size
+    differs from the size recorded when the file was added is not used. Returns (relinked, still missing).
     """
+    warnings = warnings if warnings is not None else []
     found: dict[str, Path] = {}
     for d in dirs:
         d = d.expanduser()
@@ -335,15 +343,21 @@ def relink(project: Project, dirs: Sequence[Path]) -> tuple[list[str], list[str]
             raise ProjectError(f"not a folder: {d}")
         for f in sorted(d.iterdir()):
             if f.is_file() and f.suffix.lower() in SOURCE_EXTS:
-                found.setdefault(f.name, f.resolve())
+                if f.name in found:
+                    warnings.append(f"{f.name} also found in {d}; using {found[f.name].parent}")
+                else:
+                    found[f.name] = f.resolve()
     relinked: list[str] = []
     missing: list[str] = []
-    names = [n for s in project.manifest.sources for n in s.files + ([s.lrv] if s.lrv else [])]
-    for name in names:
+    recorded = {n: s.sizes.get(n) for s in project.manifest.sources for n in s.files + ([s.lrv] if s.lrv else [])}
+    for name, want in recorded.items():
         link = project.sources_dir / name
         if link.exists():  # target present
             continue
         target = found.get(name)
+        if target is not None and want is not None and target.stat().st_size != want:
+            warnings.append(f"{name}: {target} has {target.stat().st_size} bytes, expected {want}; not relinked")
+            target = None
         if target is None:
             missing.append(name)
             continue

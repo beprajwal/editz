@@ -35,6 +35,7 @@ class SourceProbe(BaseModel):
     duration_ms: int = 0
     frame_count: int = 0
     via: Literal["sdk", "sdk+ffprobe"] = "sdk"
+    inputs: list[str] = []  # sorted file names probed; a recording that gained streams is probed again
 
 
 class ProbeFile(BaseModel):
@@ -60,14 +61,20 @@ def frame_count(fps: float, duration_ms: int) -> int:
 
 def from_shim(source: Source, r: dict, ffprobe: Callable[[], VideoInfo]) -> SourceProbe:
     """Turn one ins-probe result into a SourceProbe, using ffprobe when the SDK reports nothing."""
+    inputs = sorted(source.files)
     if not r.get("ok"):
-        return SourceProbe(id=source.id, kind=source.kind, ok=False, error=f"{r.get('error')}: {r.get('message')}")
+        return SourceProbe(id=source.id, kind=source.kind, ok=False, error=f"{r.get('error')}: {r.get('message')}",
+                           inputs=inputs)
     p = SourceProbe(
         id=source.id, kind=source.kind, ok=True, media_type=MediaType(**r["media_type"]),
         width=r["width"], height=r["height"], fps=r["fps"], bitrate=r["bitrate"], duration_ms=r["duration_ms"],
+        inputs=inputs,
     )
     if r.get("empty"):
-        info = ffprobe()
+        try:
+            info = ffprobe()
+        except ValueError as e:  # one unreadable file must not lose the other sources' results
+            return SourceProbe(id=source.id, kind=source.kind, ok=False, error=str(e), inputs=inputs)
         p.media_type = None  # the SDK's value is meaningless when everything else is zero
         p.width, p.height, p.via = info.width, info.height, "sdk+ffprobe"
         if source.kind == "video":
@@ -88,7 +95,11 @@ def run_probe(
 ) -> tuple[ProbeFile, list[str]]:
     """Probe sources missing from probe.json (all with force). Returns (probe file, ids probed now)."""
     current = ProbeFile() if force else load_probe(project)
-    todo = [s for s in project.manifest.sources if force or s.id not in current.sources or not current.sources[s.id].ok]
+    todo = [
+        s for s in project.manifest.sources
+        if force or s.id not in current.sources or not current.sources[s.id].ok
+        or current.sources[s.id].inputs != sorted(s.files)
+    ]
     if not todo:
         return current, []
     layout = layout_for(project, todo)
