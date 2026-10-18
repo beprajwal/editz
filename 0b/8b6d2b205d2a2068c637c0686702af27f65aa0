@@ -1,0 +1,21 @@
+editz/compose.py
+  s_e84bd860941f2b::t_2c627d50116627 1-275
+tests/test_compose.py
+  s_e84bd860941f2b::t_40f75e71d78b3e 1-242
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0b8b6d2b205d2a2068c637c0686702af27f65aa0",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
