@@ -1,5 +1,16 @@
 <p align="center">
-  <img src="docs/assets/cover.svg" alt="editz: 360° footage → Instagram-ready Reels" width="100%">
+  <img src="docs/assets/banner.svg" alt="editz: 360° footage → Instagram-ready Reels" width="100%">
+</p>
+
+<p align="center">
+  <img alt="status: early development" src="https://img.shields.io/badge/status-early%20development-FF5F6D">
+  <img alt="Python 3.12" src="https://img.shields.io/badge/python-3.12-3776AB?logo=python&logoColor=white">
+  <img alt="macOS Apple silicon" src="https://img.shields.io/badge/macOS%2026-Apple%20silicon-000000?logo=apple&logoColor=white">
+  <img alt="apple/container 1.5.0" src="https://img.shields.io/badge/apple%2Fcontainer-1.5.0-8B5CF6">
+  <img alt="Insta360 MediaSDK 3.1.5" src="https://img.shields.io/badge/Insta360%20MediaSDK-3.1.5-FFC15E">
+  <img alt="ffmpeg" src="https://img.shields.io/badge/ffmpeg-9-007808?logo=ffmpeg&logoColor=white">
+  <img alt="Claude Agent SDK" src="https://img.shields.io/badge/Claude-Agent%20SDK-D97757">
+  <img alt="uv" src="https://img.shields.io/badge/uv-managed-DE5FE9?logo=uv&logoColor=white">
 </p>
 
 # <img src="docs/assets/logo.svg" alt="" width="40" align="top"> editz
@@ -89,7 +100,7 @@ uv run pytest           # unit tests; no container or footage needed
 
 PRs merge with rebase or squash.
 
-Brand assets live in `docs/assets/`: `logo.svg`, `cover.svg`, and `social-preview.png` (1280×640, for GitHub's social preview).
+Brand assets live in `docs/assets/`: `logo.svg`, `banner.svg` (README header), `cover.svg`, and `social-preview.png` (1280×640, for GitHub's social preview).
 
 ## Roadmap
 
