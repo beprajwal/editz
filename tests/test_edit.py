@@ -227,3 +227,20 @@ def test_speed_segments_on_frames_clips_are_checked():
         clip([100, 200], {"from_s": 0.25, "to_s": 0.5, "speed": 0.5})  # would need > 240 fps
     with pytest.raises(ValueError, match="not inside the clip's frames"):
         clip([10, 20], {"from_s": 100.0, "to_s": 200.0, "speed": 0.5})  # would need < 1 fps
+
+
+def test_duplicate_json_keys_are_refused(tmp_path: Path):
+    good = json.dumps(plan_json())
+    p = tmp_path / "plan.json"
+    p.write_text(good.replace('"look": "warm-film"', '"look": "warm-film", "look": "other"'))
+    with pytest.raises(EditError, match=r"invalid plan .*plan.json: duplicate key 'look'"):
+        load_plan(p)
+    p.write_text(good.replace('{"track": "click",', '{"track": "click", "track": "x",'))  # a nested repeat
+    with pytest.raises(EditError, match="duplicate key 'track'"):
+        load_plan(p)
+    c = tmp_path / "camera.json"
+    c.write_text(json.dumps(camera_json()).replace('"reel": 1', '"reel": 1, "reel": 2'))
+    with pytest.raises(EditError, match="duplicate key 'reel'"):
+        load_camera(c)
+    p.write_text(good)
+    assert load_plan(p).look == "warm-film"

@@ -187,7 +187,7 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
                                f"--reel {reel}`")
     size = (rmeta["width"], rmeta["height"])
     fps = reel_fps(plan, inputs)
-    timings = reel_timeline([(i.clip, i.fps, i.f0, i.f1) for i in inputs], fps, cfg.compose.base_blend,
+    timings = reel_timeline([(i.clip, i.rate, i.f0, i.f1) for i in inputs], fps, cfg.compose.base_blend,
                             cfg.compose.slow_blend)
     frames = sum(t.out_frames for t in timings)
     duration = float(Fraction(frames) / fps)

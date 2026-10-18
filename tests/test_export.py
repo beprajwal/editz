@@ -124,37 +124,46 @@ def test_export_needs_a_draft(tmp_path: Path):
 
 
 @needs_ffmpeg
-def test_ntsc_footage_keeps_every_frame_end_to_end(tmp_path: Path):
-    """30000/1001 footage at the default ("source") rate: no frame dropped or repeated, rate exact everywhere."""
+@pytest.mark.parametrize(("rate", "frames"), [("30000/1001", 105), ("24000/1001", 105), ("25", 88), ("30000/1001", 60)])
+def test_odd_frame_rates_and_lengths_export_cleanly(tmp_path: Path, rate: str, frames: int):
+    """Exact rates, lengths that aren't a multiple of 0.1 s (loudnorm pads audio to 100 ms: it must be trimmed),
+    all three platforms, every frame kept."""
     from fractions import Fraction
 
     from reelfix import _ffmpeg
-    clip = tmp_path / "ntsc.mp4"
-    _ffmpeg("-f", "lavfi", "-i", "testsrc2=s=480x240:r=30000/1001:d=3", "-pix_fmt", "yuv420p", "-c:v", "libx264",
-            "-preset", "ultrafast", str(clip))
+    exact = Fraction(rate)
+    clip = tmp_path / "src.mp4"
+    _ffmpeg("-f", "lavfi", "-i", f"testsrc2=s=480x240:r={rate}:d={float((frames + 30) / exact):.4f}", "-pix_fmt",
+            "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", str(clip))
     cfg = Config(paths=PathsConfig(music_dir=tmp_path / "music", luts_dir=tmp_path / "luts",
                                    fonts_dir=tmp_path / "fonts"),
                  reframe=ReframeConfig(width=216, height=384, interp="line", preset="ultrafast"))
-    project = project_with_probe(tmp_path, fps=30000 / 1001, duration_s=3.0)
-    frames_entry(project, KEY_A, clip, [(0, 90)])
+    project = project_with_probe(tmp_path, fps=float(exact), duration_s=float((frames + 30) / exact))
+    frames_entry(project, KEY_A, clip, [(0, frames + 20)])
     (tmp_path / "music").mkdir()
     click_track(tmp_path / "music" / "click.mp3", bpm=120, seconds=16)
-    plan = plan_dict([{"id": "a", "source": SID, "frames": [0, 60]}])
+    plan = plan_dict([{"id": "a", "source": SID, "frames": [0, frames]}])
     plan["music"]["track"] = "click.mp3"
     write_reel(project, plan, camera_dict({"a": KF}))
     (rc,) = run_reframe(project, 1, cfg)
-    rate = lambda p, key="avg_frame_rate": next(  # noqa: E731
+    video = lambda p, key="avg_frame_rate": next(  # noqa: E731
         s for s in ffprobe_json(p)["streams"] if s["codec_type"] == "video")[key]
-    assert rate(rc.file) == "30000/1001" and count_frames(rc.file) == 60
+    assert Fraction(video(rc.file)) == exact and count_frames(rc.file) == frames
     report = run_compose(project, 1, cfg)
     draft = Path(report["draft"])
-    assert (report["fps_exact"], report["frames"]) == ("30000/1001", 60) and count_frames(draft) == 60
-    assert rate(draft) == "30000/1001" and report["duration_s"] == pytest.approx(60 * 1001 / 30000, abs=1e-4)
-    result = run_export(project, 1, cfg, platform="reels")
-    out = Path(result["dir"]) / "reels.mp4"
-    assert count_frames(out) == 60 and rate(out) == "30000/1001" and rate(out, "r_frame_rate") == "30000/1001"
-    assert result["platforms"]["reels"]["checks"]["file"]["fps"]["ok"]
-    assert Fraction(result["platforms"]["reels"]["checks"]["file"]["fps"]["got"]) == Fraction(30000, 1001)
+    seconds = float(frames / exact)
+    assert report["fps_exact"] == (f"{exact.numerator}/{exact.denominator}" if exact.denominator != 1 else str(exact))
+    assert count_frames(draft) == frames and Fraction(video(draft)) == exact
+    info = ffprobe_json(draft)
+    audio = next(s for s in info["streams"] if s["codec_type"] == "audio")
+    assert float(audio["duration"]) == pytest.approx(seconds, abs=0.03)  # not padded up to the next 0.1 s
+    result = run_export(project, 1, cfg)  # reels, shorts, tiktok
+    assert sorted(result["platforms"]) == ["reels", "shorts", "tiktok"]
+    for name, entry in result["platforms"].items():
+        out = Path(result["dir"]) / entry["file"]
+        assert count_frames(out) == frames and Fraction(video(out)) == exact == Fraction(video(out, "r_frame_rate"))
+        assert all(c["ok"] for which in ("file", "silent") for c in entry["checks"][which].values()), name
+        assert entry["checks"]["file"]["duration"]["got"] == pytest.approx(seconds, abs=1 / float(exact) + 0.03)
 
 
 @needs_ffmpeg

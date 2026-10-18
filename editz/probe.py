@@ -31,6 +31,7 @@ class SourceProbe(BaseModel):
     width: int = 0
     height: int = 0
     fps: float = 0.0
+    fps_exact: str | None = None  # "30000/1001", when ffprobe measured it (the SDK reports a float only)
     bitrate: int = 0
     duration_ms: int = 0
     frame_count: int = 0
@@ -79,6 +80,7 @@ def from_shim(source: Source, r: dict, ffprobe: Callable[[], VideoInfo]) -> Sour
         p.width, p.height, p.via = info.width, info.height, "sdk+ffprobe"
         if source.kind == "video":
             p.fps = info.fps or 0.0
+            p.fps_exact = info.fps_exact
             p.duration_ms = round((info.duration_s or 0.0) * 1000)
     p.frame_count = 1 if source.kind == "photo" else frame_count(p.fps, p.duration_ms)
     if source.kind == "video" and p.frame_count == 0:

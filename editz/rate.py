@@ -6,8 +6,8 @@ from fractions import Fraction
 
 def exact_fps(fps: float | Fraction | int | str) -> Fraction:
     """The rational rate behind a reported one: 25 -> 25, 29.97003 -> 30000/1001, 23.976 -> 24000/1001."""
-    if isinstance(fps, str):
-        return Fraction(fps)  # ffprobe's "30000/1001"
+    if isinstance(fps, (str, Fraction)):
+        return Fraction(fps)  # ffprobe's "30000/1001", or a rational already known: trusted as is
     f = Fraction(fps)
     x = float(f)
     if abs(x - round(x)) <= 1e-3 * max(1.0, x) / 100:  # 25.0, 24.9999
