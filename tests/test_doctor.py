@@ -1,5 +1,9 @@
 from editz.config import SdkConfig
-from editz.doctor import run_checks
+from editz.doctor import SHIM_VERSION_SCRIPT, run_checks
+
+SHIMS_OK = (0, '{"name":"ins-probe","version":"0.1.0","sdk":"3.1.5"}\n'
+               '{"name":"ins-telemetry","version":"0.1.0"}\n'
+               '{"name":"ins-stitch-frames","version":"0.1.0","sdk":"3.1.5"}\n')
 
 
 def which_all(name: str) -> str | None:
@@ -30,11 +34,24 @@ def test_missing_runtime_cli_stops_early():
 
 
 def test_all_green():
-    run = make_runner({"MediaSDKTest": (0, "usage ... -inputs ..."), "glxinfo": (0, "OpenGL renderer string: llvmpipe")})
+    run = make_runner({"MediaSDKTest": (0, "usage ... -inputs ..."), "glxinfo": (0, "OpenGL renderer string: llvmpipe"),
+                       SHIM_VERSION_SCRIPT: SHIMS_OK})
     checks = run_checks(SdkConfig(), which=which_all, run=run)
     names = [c.name for c in checks]
-    assert names == ["container CLI", "Rosetta", "container system", "SDK image", "ffmpeg", "MediaSDK runs", "software GL (xvfb)"]
+    assert names == ["container CLI", "Rosetta", "container system", "SDK image", "ffmpeg", "MediaSDK runs",
+                     "software GL (xvfb)", "shim ins-probe", "shim ins-telemetry", "shim ins-stitch-frames"]
     assert all(c.ok for c in checks), checks
+    assert next(c for c in checks if c.name == "shim ins-probe").detail == "v0.1.0"
+
+
+def test_missing_shim_reported():
+    run = make_runner({"MediaSDKTest": (0, "-inputs"), SHIM_VERSION_SCRIPT: (
+        127, '{"name":"ins-probe","version":"0.1.0"}\nsh: 1: ins-telemetry: not found\n')})
+    checks = run_checks(SdkConfig(gl="egl"), which=which_all, run=run)
+    by_name = {c.name: c for c in checks}
+    assert by_name["shim ins-probe"].ok is True
+    assert by_name["shim ins-telemetry"].ok is False
+    assert "editz build-image" in by_name["shim ins-stitch-frames"].detail
 
 
 def test_missing_image_skips_sdk_checks_with_hint():
@@ -74,7 +91,7 @@ def test_timeouts_short_for_probes_long_for_container_runs():
     by_cmd = {tuple(c): t for c, t in zip(run.seen, run.timeouts)}
     assert by_cmd[("container", "system", "status")] == 15
     assert max(run.timeouts) == 600
-    assert run.timeouts.count(600) == 2
+    assert run.timeouts.count(600) == 3
 
 
 def test_failure_detail_includes_exit_code():
