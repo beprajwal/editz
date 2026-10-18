@@ -150,8 +150,8 @@ def fake_engines(root: Path, calls: list | None = None):
     calls = calls if calls is not None else []
 
     def noop(name):
-        def run(project, cfg):
-            calls.append(name)
+        def run(project, cfg, force=False):
+            calls.append(f"{name}!" if force else name)
             return False
         return run
 

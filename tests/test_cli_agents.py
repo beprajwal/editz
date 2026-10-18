@@ -3,7 +3,7 @@ from pathlib import Path
 
 import pytest
 from agentfix import agents, context, copy_template, director_plan, fake_engines, template, write_config
-from media import needs_ffmpeg
+from media import SID, needs_ffmpeg
 from typer.testing import CliRunner
 
 import editz.cli_agents as cli_agents
@@ -85,3 +85,17 @@ def test_agents_check_reports_without_calling(monkeypatch):
     assert r.exit_code == 0 and "claude-agent-sdk 0.2.163" in r.output
     monkeypatch.delenv("ANTHROPIC_API_KEY")
     assert runner.invoke(app, ["agents", "check"]).exit_code == 1
+
+
+def test_options_are_validated_before_any_agent_runs(tmp_path: Path, built: Path, monkeypatch):
+    project, cfg = copy_template(built, tmp_path)
+    monkeypatch.setenv("EDITZ_CONFIG", str(write_config(tmp_path)))
+    boom = lambda: (_ for _ in ()).throw(AssertionError("no agent may start"))  # noqa: E731
+    monkeypatch.setattr(cli_agents, "SdkRunner", boom)
+    r = runner.invoke(app, ["run", "trip", "--look", "no-such-look"])
+    assert r.exit_code == 1 and "no look 'no-such-look'" in r.output
+    r = runner.invoke(app, ["run", "trip", "--music", "no-such-track"])
+    assert r.exit_code == 1 and "no-such-track" in r.output
+    monkeypatch.setattr(cli_agents, "select_sources", lambda p, u: ["OTHER"])
+    r = runner.invoke(app, ["run", "trip", "--must", f"{SID}@1-2", "--use", "X*"])
+    assert r.exit_code == 1 and "not among the sources --use selects" in r.output

@@ -162,3 +162,62 @@ def test_plain_rerun_resumes_after_a_failure(tmp_path: Path, built: Path):
     second = agents(project, cfg)
     assert Pipeline(context(project, cfg, second), ScriptedConsole([]), fake_engines(tmp_path)).run() == [1]
     assert {c.agent for c in second.calls}.isdisjoint({"scout", "director"})
+
+
+def _break_plan_once(monkeypatch):
+    from editz.agents.orchestrator import Pipeline as P
+    from editz.edit import save_model
+
+    real, done = P.render_plans, []
+
+    def render(self, reels):
+        if not done:  # a hand edit made while the checkpoint page is open
+            done.append(1)
+            plan = self.plan(1)
+            save_model(self.project.root / "reels/1/plan.json",
+                       plan.model_copy(update={"music": plan.music.model_copy(update={"track": "other/song.mp3"})}))
+        return real(self, reels)
+
+    monkeypatch.setattr(P, "render_plans", render)
+
+
+def test_approving_checkpoint_1_revalidates_hand_edited_plans(tmp_path: Path, built: Path, monkeypatch):
+    from editz.agents.orchestrator import Stopped
+
+    project, cfg = copy_template(built, tmp_path)
+    _break_plan_once(monkeypatch)
+    console = ScriptedConsole(["a", "q"])
+    with pytest.raises(Stopped):
+        Pipeline(context(project, cfg, agents(project, cfg), auto=False), console, fake_engines(tmp_path)).run()
+    assert any("not a catalog id" in s for s in console.said) and "before approving" in " ".join(console.said)
+    assert read_status(project.root, "checkpoint-1", 1) is None  # approval was refused
+
+
+def test_auto_approval_fails_on_an_invalid_plan(tmp_path: Path, built: Path, monkeypatch):
+    from editz.agents.orchestrator import StageFailed
+
+    project, cfg = copy_template(built, tmp_path)
+    _break_plan_once(monkeypatch)
+    with pytest.raises(StageFailed, match="not a catalog id"):
+        Pipeline(context(project, cfg, agents(project, cfg)), ScriptedConsole([]), fake_engines(tmp_path)).run()
+
+
+def test_unreadable_plans_are_stage_failures_with_a_status(tmp_path: Path, built: Path):
+    from editz.agents.orchestrator import StageFailed
+
+    project, cfg = copy_template(built, tmp_path)
+    (project.root / "reels" / "2").mkdir(parents=True)
+    (project.root / "reels/2/plan.json").write_text("{not json")
+    pipe = Pipeline(context(project, cfg, agents(project, cfg)), ScriptedConsole([]), fake_engines(tmp_path))
+    pipe._scout = None
+    with pytest.raises(StageFailed, match="director"):
+        pipe.direct([1], "again")
+    assert read_status(project.root, "director", 1).status == "failed"
+
+
+def test_from_an_analysis_stage_forces_it(tmp_path: Path, built: Path):
+    project, cfg = copy_template(built, tmp_path)
+    calls: list[str] = []
+    Pipeline(context(project, cfg, agents(project, cfg), from_stage="proxy"), ScriptedConsole([]),
+             fake_engines(tmp_path, calls)).run()
+    assert calls[:4] == ["probe", "telemetry", "proxy!", "candidates!"]
