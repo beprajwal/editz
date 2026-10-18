@@ -7,6 +7,7 @@ from pydantic import ValidationError
 
 from editz import __version__
 from editz.config import SdkConfig, load_config
+from editz.doctor import run_checks
 from editz.runtime import build_build_cmd, build_run_cmd, parse_mount
 
 app = typer.Typer(no_args_is_help=True, add_completion=False)
@@ -60,3 +61,13 @@ def sdk(
     except ValueError as e:
         raise typer.BadParameter(str(e)) from e
     raise typer.Exit(subprocess.call(build_run_cmd(_sdk_config(gl), cmd, mounts)))
+
+
+@app.command()
+def doctor() -> None:
+    """Check the runtime, Rosetta, SDK image, ffmpeg and software GL."""
+    checks = run_checks(load_config().sdk)
+    for c in checks:
+        mark = "ok  " if c.ok else "FAIL"
+        typer.echo(f"[{mark}] {c.name}" + (f"  {c.detail}" if c.detail else ""))
+    raise typer.Exit(0 if all(c.ok for c in checks) else 1)
