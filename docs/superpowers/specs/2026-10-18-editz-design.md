@@ -1,0 +1,169 @@
+# editz — Agentic 360° → Instagram Reel Pipeline
+
+**Date:** 2026-10-18
+**Status:** Approved design, pending implementation plan
+
+## Goal
+
+Turn a folder of Insta360 X5 360° footage into finished Instagram Reels with minimal manual work. A loop of specialised AI subagents finds interesting moments, plans the edit, frames the shots, grades, and QA-checks the result. Deterministic tools do the media work: Insta360 MediaSDK for stitching and cleanup, and ffmpeg for reframing, grading, composing, and export.
+
+## Scope
+
+**In scope**
+- Insta360 X5 `.insv` input (with or without `.LRV` proxies)
+- Travel/landscape and action/sports content
+- Output: an edit plan, on-screen text (hook, captions, CTA), and cuts synced to user-supplied music
+- Two human checkpoints, skippable with `--auto`
+- Runs locally on an Apple silicon Mac (macOS 26+), with MediaSDK inside a Linux amd64 container
+
+**Out of scope (for now)**
+- Voiceover / TTS
+- Picking music automatically from the internet, and trending Instagram audio (added by hand when posting)
+- Posting to Instagram
+- GPU or cloud stitching (designed for as a swappable backend, not built)
+- Other camera models
+
+## Constraints and key facts
+
+- **MediaSDK 3.1.5** (Linux x86_64 only) stitches whole files only. There is no trim API. `VideoStitcher::SetExportFrameSequence()` with `SetImageSequenceInfo()` exports only chosen frame indices as a JPG/PNG sequence, and this is how we stitch only the selected ranges.
+- MediaSDK outputs **equirectangular** frames only. It does not reframe to 9:16, so reframing is our job (ffmpeg `v360`).
+- MediaSDK has built-in stitch types (TEMPLATE, OPTFLOW, DYNAMICSTITCH, AI), FlowState stabilisation, direction lock, denoise, deflicker, defringe, ColorPlus, cooling-shell removal, and base colour controls (exposure, highlights, shadows, contrast, brightness, blackpoint, saturation, vibrance, warmth, tint, definition).
+- **InsMetaDataSDK 2.0.2** (Linux x86_64) reads GPS, gyro, exposure, and timelapse PTS data from `.insv` files, plus the camera type, firmware, and serial number.
+- Compute: no NVIDIA GPU. MediaSDK runs on the CPU under Rosetta. Full-resolution X5 stitches will be slow, so the expensive work runs only on the selected footage.
+- Instagram audio: only user-supplied licensed or royalty-free tracks from `music/`.
+
+## Architecture
+
+Approach: **a deterministic Python CLI (`editz`) plus a Claude Agent SDK orchestrator.** The orchestrator never touches media directly. It calls `editz <cmd>` and reads the JSON results. Agents output only JSON checked against Pydantic schemas.
+
+### Repository layout (`~/projects/mine/editz/`)
+
+```
+editz/            # Python package + typer CLI (deterministic media tools)
+agents/           # Agent SDK orchestrator + subagent prompts + schemas
+container/        # Containerfile: ubuntu amd64 + MediaSDK .deb + InsMetaDataSDK + small C++ shims
+music/            # user tracks (gitignored)
+projects/<name>/  # per-job state (gitignored)
+tests/            # unit, golden, evals
+config.toml       # runtime, resources, models, scoring weights, output spec
+```
+
+### Project folder = state
+
+Each stage writes its outputs to the project folder and checks whether they already exist, so re-running resumes where it stopped.
+
+```
+projects/<name>/
+  sources/          # symlinks to .insv / .LRV
+  probe.json        # duration, fps, resolution, media type per clip
+  telemetry/        # gyro/gps/exposure per clip (.parquet)
+  proxy/            # 1920x960 equirect proxies
+  candidates.json   # telemetry/scene-ranked windows + keyframe paths
+  scout.json        # vision scores, tags, best yaw/pitch, description
+  plan.json         # ★ CHECKPOINT 1
+  stitched/         # full-quality frame sequences, selected ranges only
+  camera.json       # yaw/pitch/fov keyframes per clip
+  grade.json        # MediaSDK colour params + ffmpeg look chain
+  draft.mp4         # ★ CHECKPOINT 2
+  final/reel.mp4
+  status/<stage>.status.json
+```
+
+### Flow
+
+```
+probe → telemetry → proxy → candidates → [Scout] → [Director] → ★1
+→ [Colorist: base grade on proxy stills] → stitch-frames (container, slow)
+→ [Cameraman] → reframe → [Colorist: look] → grade
+→ compose → [Editor/QA] ─(send back to a stage, ≤2×)─► ★2 → export
+```
+
+The Colorist runs in two passes. Pass one picks the MediaSDK base parameters from proxy stills before stitching, because those parameters are baked in during the stitch. Pass two picks the ffmpeg look (LUT, grain, vignette) on reframed frames, so the look can change without re-stitching.
+
+## Container runtime
+
+- Default runtime: **apple/container** (`container run --arch amd64`, x86_64 under Rosetta, one lightweight VM per run). Docker/Colima is the fallback. Selected with `runtime = "container" | "docker"` in `config.toml`.
+- One `Containerfile` works for both runtimes. `editz` builds the same run command for either: arch, bind mounts (sources read-only, project folder read-write), `--cpus` and `--memory` (default 8 CPUs / 16 GB; the apple/container default of 1 GB is too low).
+- Pin the apple/container version used, since its CLI is still under active development.
+- The image contains MediaSDK (installed from its `.deb` to `/opt/MediaSDK-3.1.5-linux/`, including models), InsMetaDataSDK, Mesa software OpenGL/EGL (llvmpipe), and small C++ shim binaries that:
+  - `ins-probe`: wraps `GetMediaFileInfo` and outputs JSON
+  - `ins-telemetry`: wraps InsMetaDataSDK and outputs JSON/CSV for gyro/gps/exposure
+  - `ins-stitch-frames`: a `VideoStitcher` with `SetExportFrameSequence`, all cleanup and colour parameters, progress callback to stdout, error callback mapped to `SDKErrorCode`, a `GetFeatureStatusMap()` report, and `CancelStitch()` on SIGTERM
+
+**Biggest risk:** MediaSDK needs an offscreen GL context (`E_CREATE_OFFSCREEN`), and inside the VM it only has software GL. The first implementation task is a spike that tests this before anything else is built. If software GL can't work, the fallback is a cloud-GPU stitch backend that uses the same shim interface.
+
+## CLI commands
+
+| Command | Runs on | Purpose |
+|---|---|---|
+| `editz new <name> <src_dir>` | Mac | Create the project folder and link the sources |
+| `editz doctor` | Mac | Check runtime, Rosetta, image, offscreen GL, ffmpeg, librosa, models |
+| `editz probe` | container | Read media info per clip → `probe.json` |
+| `editz telemetry` | container | Extract gyro/GPS/exposure → `telemetry/*.parquet` |
+| `editz proxy` | Mac / container | LRV present: ffmpeg `v360=dfisheye:equirect` → 1920×960. No LRV: MediaSDK TEMPLATE stitch at 1920×960 |
+| `editz candidates` | Mac | Score over time, find peaks, output 2–8s windows plus 4–6 flat keyframes each → `candidates.json` |
+| `editz beats` | Mac | librosa beat grid + energy curve per track in `music/` (cached) |
+| `editz preview-view` | Mac | Render a flat view (yaw/pitch/fov) of a proxy at time t (agent tool) |
+| `editz track` | Mac | YOLO + ByteTrack on proxy frames → subject yaw/pitch over time (agent tool) |
+| `editz grade-preview` | Mac | Render a still with base and look settings applied (agent tool) |
+| `editz stitch-frames` | container | For each `plan.json` clip: in/out → frame indices → `ins-stitch-frames` with DYNAMICSTITCH + FlowState + cleanup + base colour → JPG (default) or PNG sequence in `stitched/` |
+| `editz reframe` | Mac | ffmpeg `v360=e:flat` driven by a sendcmd script from `camera.json` (eased, smoothed) → 1080×1920 clips |
+| `editz grade` | Mac | ffmpeg look chain: optional `.cube` LUT, `eq`, grain, vignette |
+| `editz compose` | Mac | Concatenate clips, speed ramps (`setpts` + frame blending), ASS text via libass, music mix (fades, −14 LUFS) → `draft.mp4` |
+| `editz export` | Mac | 1080×1920, H.264 High, 30 fps, ~12 Mbps, AAC 48 kHz, `+faststart` → `final/reel.mp4` |
+| `editz run [--from <stage>] [--auto]` | Mac | Run the orchestrator end to end |
+
+### Candidate scoring
+
+Per-second score, smoothed, then peak-picked:
+
+```
+score = w_gyro·gyro_energy + w_speed·gps_speed_peak + w_scene·scene_change + w_look·exposure_colour_appeal
+```
+
+Defaults: travel `{0.15, 0.15, 0.30, 0.40}`, action `{0.35, 0.25, 0.20, 0.20}`, set in `config.toml`. The content type per clip comes from telemetry (sustained speed or gyro variance above a threshold means action). Golden hour is detected from exposure and white-balance data plus the GPS timestamp. Only the top 40 candidates go to Scout.
+
+## Agents
+
+All agents are defined in `agents/` with a prompt, a tool allowlist, and a Pydantic output schema. The orchestrator (`agents/orchestrator.py`) is a plain Python loop. Agents never call each other.
+
+| Agent | Default model | Input | Tools | Output |
+|---|---|---|---|---|
+| Scout | claude-sonnet-5-5 | `candidates.json` + keyframes | image viewing | `scout.json`: score 0–10, tags (reveal, jump, speed, golden-hour, …), best yaw/pitch, one-line description |
+| Director | claude-opus-5-5 | `scout.json`, track beat grids, target length (default 30 s) | `editz beats` | `plan.json`: ordered clips (source, in/out, speed ramp), beat-aligned cuts, hook text, captions, CTA, track, intent per clip |
+| Colorist | claude-sonnet-5-5 | 3 stills per clip | `editz grade-preview` | `grade.json`: pass 1 MediaSDK base params per clip; pass 2 one consistent look (LUT, eq, grain, vignette) |
+| Cameraman | claude-sonnet-5-5 | proxy per clip, Scout yaw/pitch hints, Director intent | `editz track`, `editz preview-view` | `camera.json`: yaw/pitch/fov keyframes per clip |
+| Editor/QA | claude-sonnet-5-5 | `draft.mp4` sampled at 2 fps, `plan.json` | image viewing | pass/fail + issues `{stage, clip, time, issue}` |
+
+Models are set per agent in `config.toml`.
+
+### Loop rules
+
+- QA issues send work back to the named stage. Each stage can be redone **at most 2 times** per run. Issues still open after that go to checkpoint 2.
+- If the schema check fails, retry once with the validation error in the prompt. If it fails again, the stage fails.
+
+### Checkpoints
+
+- **★1 (after Director, before stitching):** generates `review/plan.html` (contact sheet of the chosen clips with keyframes, timings, text, track). The user approves, edits `plan.json` by hand, or gives plain-language feedback, and the Director then redoes the plan.
+- **★2 (after QA):** shows `draft.mp4` plus any open QA issues. The user approves, or gives feedback that names a stage to redo.
+- `--auto` skips both checkpoints and approves automatically.
+
+## Error handling
+
+- Every stage writes `status/<stage>.status.json` (`ok | failed | skipped`, error, duration). The orchestrator stops at the first failure and prints the re-run command (`editz run --from <stage>`).
+- The shim maps MediaSDK `SDKErrorCode` to clear messages. `GetFeatureStatusMap()` is logged, so a feature that is quietly skipped or fails (e.g. a missing model) is visible.
+- Stitch progress streams from the SDK callback. Ctrl-C sends SIGTERM to the container → `CancelStitch()`.
+- Container resource exhaustion (OOM) is detected from the exit code and reported with a hint to raise `--memory`.
+
+## Testing
+
+- **Unit:** scoring maths, frame-index maths, beat snapping, `v360`/sendcmd script generation, schema checks. No media or models.
+- **Golden:** one 10 s X5 sample clip (Git LFS). Proxy, reframe, grade, compose, and export run against it, with checks on frame count, duration, resolution, codec, and loudness.
+- **Container smoke:** `editz doctor`, plus a TEMPLATE stitch of the sample at small size.
+- **Agent evals (on demand, not CI):** fixed `candidates.json` and keyframes → Scout and Director outputs must pass the schema, the reel must be 25–35 s long, cuts must land within ±1 frame of beats, and the hook must be ≤ 2.5 s.
+
+## Build order
+
+1. **Spike:** build the container image, run `MediaSDKTest` on a short X5 clip (TEMPLATE, small output) under apple/container with software GL, and time it. Go/no-go for the local-stitch approach.
+2. Phase 1, the `editz` CLI: `new`, `doctor`, `probe`, `telemetry`, `proxy`, `candidates`, `beats`, `stitch-frames`, `reframe`, `grade`, `compose`, `export`. Validate end to end on one clip with a hand-written `plan.json` and `camera.json`.
+3. Phase 2, agents: schemas → Scout → Director + checkpoint 1 → Colorist → Cameraman (+ `track`) → QA loop + checkpoint 2 → `--auto`.
