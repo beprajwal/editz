@@ -1,0 +1,21 @@
+docs/spike/2026-10-18-results.md
+  s_e84bd860941f2b::t_a696490a428671 120-121,124-136
+tests/test_reel_sample.py
+  s_e84bd860941f2b::t_752b5609d5c7ce 125-205
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "17ea8f49cf8b2bdef8a0b265b874b1303796a228",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "unknown"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
