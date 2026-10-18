@@ -402,3 +402,16 @@ def test_old_manifest_without_keys_still_matches(tmp_path):
     lrv = tmp_path / "card" / "LRV_20261012_101500_01_007.lrv"
     lrv.write_bytes(b"x")
     assert add_sources(reloaded, [lrv]).lrv_attached == ["VID_20261012_101500_007"]
+
+
+def test_legacy_manifest_derives_identity_from_original_filename(tmp_path):
+    project = _make_project(tmp_path, ["a.b.insv"])
+    project.manifest.sources[0].key = None  # a manifest written before keys existed
+    project.save()
+    matching = tmp_path / "card" / "a.b.lrv"
+    matching.write_bytes(b"correct matching proxy")
+    add_sources(project, [matching])
+    assert project.manifest.sources[0].lrv == "a.b.lrv"
+    stray = tmp_path / "card" / "a b.lrv"
+    stray.write_bytes(b"other")
+    assert "no matching .insv" in add_sources(project, [stray]).warnings[0]
