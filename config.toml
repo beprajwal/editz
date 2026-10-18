@@ -12,6 +12,8 @@ gl = "xvfb"                # "xvfb" (GLX on a virtual X server) or "egl" (surfac
 # projects_dir = "projects"  # default: <repo>/projects; relative paths are relative to the repo root
 # music_dir = "music"        # default: <repo>/music (tracks + music.json)
 # models_dir = "models"      # default: <repo>/models (YOLO weights for `editz track`)
+# luts_dir = "luts"          # look library (<name>.cube + <name>.json); default: <repo>/luts
+# fonts_dir = "fonts"        # font library (fonts.json + files); default: <repo>/fonts
 
 [proxy]
 # width = 1920               # proxies are width x width/2 equirect (scouting only: camera-frame, unstabilised)
@@ -53,3 +55,30 @@ gl = "xvfb"                # "xvfb" (GLX on a virtual X server) or "egl" (surfac
 # model = "yolo26n.pt"       # under [paths] models_dir; ultralytics downloads it on first use
 # fps = 5.0
 # conf = 0.35
+
+[looks]
+# dedupe_threshold = 1.0     # mean |LUT difference| (0-255 units) under which bake-lut reuses an existing look
+# reference_still = "docs/assets/reference.jpg"   # thumbnail background; default: a synthetic reference card
+
+[text]
+# ffmpeg = "/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg"  # an ffmpeg with libass; default: ffmpeg-full if installed, else PATH
+# min_contrast = 4.5         # WCAG-style ratio under which `--style auto` puts text on a box
+
+# Safe zones: margins (fractions of the 1080x1920 frame) covered by each app's UI. Text stays inside the
+# intersection of the selected platforms (default all three: top 0.14, bottom 0.22, left 0.06, right 0.15).
+# Change a single key to follow an app update; other keys and platforms keep their defaults.
+# [platforms.reels.safe_zone]
+# top = 0.12
+# bottom = 0.20
+# left = 0.05
+# right = 0.12
+# [platforms.shorts.safe_zone]
+# top = 0.12
+# bottom = 0.20
+# left = 0.05
+# right = 0.15
+# [platforms.tiktok.safe_zone]
+# top = 0.14
+# bottom = 0.22
+# left = 0.06
+# right = 0.15
