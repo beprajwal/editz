@@ -1,0 +1,33 @@
+.gitignore
+  s_e84bd860941f2b::t_816b69c520999c 11
+container/.dockerignore
+  s_e84bd860941f2b::t_bdb0c1082936fa 2-3
+container/Containerfile
+  s_e84bd860941f2b::t_81ce294c7234ff 2-3,11,27-39
+container/shims/Makefile
+  s_e84bd860941f2b::t_68aecdae2bb698 1-28
+container/shims/ins_probe.cc
+  s_e84bd860941f2b::t_e9718baea34010 1-64
+container/shims/mediasdk_names.h
+  s_e84bd860941f2b::t_9dd8d513f1b07b 1-107
+container/shims/shim_common.h
+  s_e84bd860941f2b::t_251067c319f93f 1-70
+scripts/shim-dev.sh
+  s_e84bd860941f2b::t_4eff220f56eb5f 1-20
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "143aef3a8682b96faa078c0c9e386554d2a25c1c",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+editz/stitch.py
+  s_e84bd860941f2b::t_962368427e22ea 1-166
+tests/test_stitch_model.py
+  s_e84bd860941f2b::t_c648d983cee701 1-83
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "6ac24e201000b535957960decc3b120c9b68642f",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}

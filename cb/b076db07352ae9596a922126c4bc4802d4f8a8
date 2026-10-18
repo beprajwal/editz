@@ -1,0 +1,25 @@
+config.toml
+  s_e84bd860941f2b::t_07a17ed0fd5f9d 10-12
+editz/cli.py
+  s_e84bd860941f2b::t_8d02aaef03535e 10,34,39,54,66,90
+editz/config.py
+  s_e84bd860941f2b::t_c97562b0cb67c1 22-27,32-41
+tests/test_config.py
+  s_e84bd860941f2b::t_43b9d1b0048054 102-125
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cbb076db07352ae9596a922126c4bc4802d4f8a8",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "unknown"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
