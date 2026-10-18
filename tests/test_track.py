@@ -338,8 +338,11 @@ def test_one_short_frame_is_trimmed_with_a_note_two_short_is_an_error(tmp_path: 
     assert len(got) == 19 and "last sample" in notes[0]
     with pytest.raises(TrackError, match="produced 18 frames"):
         list(iter_view_frames(inp, 0.0, 4.0, 5.0, views, reader=lambda c, k: iter([b"\0" * k] * 18)))
+    notes.clear()
+    got = list(iter_view_frames(inp, 0.0, 4.0, 5.0, views, reader=lambda c, k: iter([b"\0" * k] * 21), notes=notes))
+    assert len(got) == 20 and "one frame more" in notes[0]  # one extra: dropped with a note
     with pytest.raises(TrackError, match="more frames"):
-        list(iter_view_frames(inp, 0.0, 4.0, 5.0, views, reader=lambda c, k: iter([b"\0" * k] * 21)))
+        list(iter_view_frames(inp, 0.0, 4.0, 5.0, views, reader=lambda c, k: iter([b"\0" * k] * 22)))
 
 
 def TrackInput_for_tests():
