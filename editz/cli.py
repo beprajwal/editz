@@ -1,5 +1,9 @@
+import json
+import re
+import tempfile
 import tomllib
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -11,13 +15,17 @@ from editz import config as config_mod
 from editz.beats import BeatsError, beats_for
 from editz.candidates import CandidatesError, candidates_path, current_candidates, run_candidates
 from editz.config import (
-    Config, SdkConfig, find_config_path, load_config, models_root, music_root, projects_root,
+    Config, SdkConfig, find_config_path, load_config, luts_root, models_root, music_root, projects_root,
 )
 from editz.doctor import analysis_checks, default_runner, run_checks
 from editz.ff import FFmpegError
+from editz.grade import AppliedLook, GradeError, grade, grade_preview, stitched_still, thumbnail
 from editz.import_stitched import import_stitched
 from editz.jamendo import fetch as jamendo_fetch
 from editz.jamendo import parse_bpm_range
+from editz.library import LibraryError, bake_look, cube_path, entry_paths, list_entries, load_entry
+from editz.looks import Look, colour_filter, look_seed
+from editz.lut import bake_table, cube_text
 from editz.music import (
     MusicError, Track, add_track, cache_dir, catalog_path, license_name, load_catalog, resolve_track, scan,
 )
@@ -26,9 +34,10 @@ from editz.probe import ProbeError, run_probe
 from editz.proc import run_passthrough
 from editz.project import AddReport, Project, ProjectError, add_sources, create_project, load_project, relink as relink_sources
 from editz.proxy import ProxyError, proxy_is_stale, run_proxy
+from editz.raster import RasterError
 from editz.runtime import build_build_cmd, build_builder_start_cmd, build_cleanup_cmds, build_run_cmd, parse_mount
 from editz.status import stage
-from editz.stitch import StitchError, StitchJob, parse_jobs, run_stitch_jobs
+from editz.stitch import ColorParams, StitchError, StitchJob, parse_jobs, run_stitch_jobs
 from editz.telemetry import TelemetryError, run_telemetry
 from editz.track import TrackError, proxy_input, run_track, stitched_input, yaw_range
 from editz.views import View, parse_size, wrap_yaw
@@ -539,3 +548,231 @@ def track(
         lo, hi = yaw_range([s.yaw for s in main.samples])
         typer.echo(f"primary #{main.id} {main.label}: {len(main.samples)} samples, yaw {lo:g}..{hi:g}"
                    f"{' (across +-180)' if lo > hi else ''} ({result.space})")
+
+
+# ---- Looks and the LUT library (Plan 2c) -------------------------------------------------------------------
+
+def _read_model(path: Path, model, what: str, overrides: dict | None = None):
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError) as e:
+        raise _fail(f"cannot read {what} {path}: {e}") from e
+    if isinstance(data, dict) and overrides:
+        data = {**data, **{k: v for k, v in overrides.items() if v is not None}}
+    try:
+        return model.model_validate(data)
+    except ValidationError as e:
+        err = e.errors()[0]
+        raise _fail(f"invalid {what} {path}: {'.'.join(str(x) for x in err['loc'])}: {err['msg']}") from e
+
+
+def _has_name(path: Path) -> bool:
+    try:
+        return isinstance(data := json.loads(path.read_text()), dict) and "name" in data
+    except (OSError, ValueError):
+        return True  # let _read_model report the problem
+
+
+@contextmanager
+def _applied_look(
+    cfg: Config, name: str | None, look_file: Path | None, seed: int | None
+) -> Iterator[AppliedLook | None]:
+    """A library look by name, or an unsaved look file baked to a temporary .cube (deleted afterwards)."""
+    if name and look_file:
+        raise _fail("give --look or --look-file, not both")
+    if name:
+        try:
+            entry = load_entry(luts_root(cfg), name)
+            cube = cube_path(luts_root(cfg), name)
+        except LibraryError as e:
+            raise _fail(str(e)) from e
+        yield AppliedLook(name, cube, entry.look.finish, look_seed(name) if seed is None else seed)
+        return
+    if look_file:
+        look = _read_model(look_file, Look, "look file", None if _has_name(look_file) else {"name": "preview"})
+        with tempfile.TemporaryDirectory(prefix="editz-look-") as tmp:
+            cube = Path(tmp) / "look.cube"
+            try:
+                cube.write_text(cube_text(bake_table(colour_filter(look.colour)), look.name))
+            except RasterError as e:
+                raise _fail(str(e)) from e
+            yield AppliedLook(look.name, cube, look.finish, look_seed(look.name) if seed is None else seed)
+        return
+    yield None
+
+
+@app.command("bake-lut")
+def bake_lut(
+    look_file: Annotated[Path, typer.Argument(help="Look JSON (colour, finish, tags...).")],
+    name: Annotated[str | None, typer.Option("--name", help="Library name (slug); overrides the file's name.")] = None,
+    tag: Annotated[list[str] | None, typer.Option("--tag", help="Tag (repeatable); replaces the file's tags.")] = None,
+    project_name: Annotated[str | None, typer.Option("--project", help="Source project (recorded).")] = None,
+    reel: Annotated[int | None, typer.Option("--reel", help="Source reel, recorded in the entry.")] = None,
+    replace: Annotated[bool, typer.Option("--replace", help="Overwrite an existing look of the same name.")] = False,
+    no_dedupe: Annotated[bool, typer.Option("--no-dedupe", help="Save even if a near-identical look exists.")] = False,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the result as JSON.")] = False,
+) -> None:
+    """Bake a look's colour params to a 33^3 .cube and save it to the LUT library (luts/)."""
+    cfg, _ = _load_config()
+    overrides: dict = {"name": name, "tags": tag or None}
+    if project_name or reel is not None:
+        overrides["source"] = {"project": project_name, "reel": reel}
+    look = _read_model(look_file, Look, "look file", overrides)
+    root = luts_root(cfg)
+    try:
+        result = bake_look(root, look, cfg.looks.dedupe_threshold, dedupe=not no_dedupe, replace=replace)
+    except (LibraryError, RasterError) as e:
+        raise _fail(str(e)) from e
+    entry = result.entry
+    cube, _, thumb = entry_paths(root, entry.look.name)
+    if not result.reused:
+        try:
+            thumbnail(AppliedLook(entry.look.name, cube, entry.look.finish, look_seed(entry.look.name)), thumb,
+                      cfg.looks.reference_still)
+        except RasterError as e:  # a missing thumbnail must not fail a good bake
+            typer.echo(f"  ! thumbnail failed: {e}", err=True)
+    if as_json:
+        typer.echo(json.dumps({"name": entry.look.name, "reused": result.reused, "distance": result.distance,
+                               "cube": str(cube), "thumbnail": str(thumb) if thumb.exists() else None}))
+    elif result.reused:
+        typer.echo(f"reused {entry.look.name} (near-duplicate of {look.name}, "
+                   f"distance {result.distance:.2f}): {cube}")
+    else:
+        typer.echo(f"baked {entry.look.name}: {cube}")
+
+
+looks_app = typer.Typer(invoke_without_command=True, no_args_is_help=False, add_completion=False)
+app.add_typer(looks_app, name="looks", help="List the LUT library; `looks thumb <name>` renders a thumbnail.")
+
+
+@looks_app.callback()
+def looks_list(
+    ctx: typer.Context,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the library as JSON.")] = False,
+) -> None:
+    """List the LUT library: name, tags, created, thumbnail."""
+    if ctx.invoked_subcommand is not None:
+        return
+    cfg, _ = _load_config()
+    root = luts_root(cfg)
+    listing = list_entries(root)
+    rows = []
+    for e in listing.entries:
+        _, _, thumb = entry_paths(root, e.look.name)
+        rows.append({"name": e.look.name, "tags": e.look.tags,
+                     "created_at": e.look.created_at.isoformat() if e.look.created_at else None,
+                     "thumbnail": str(thumb) if thumb.exists() else None,
+                     "grain": e.look.finish.grain, "vignette": e.look.finish.vignette})
+    if as_json:
+        typer.echo(json.dumps({"library": str(root), "looks": rows, "broken": listing.broken}))
+    else:
+        if not rows:
+            typer.echo(f"no looks in {root}")
+        for r in rows:
+            created = (r["created_at"] or "-")[:10]
+            typer.echo(f"{r['name']:<24} {created}  [{', '.join(r['tags'])}]  {r['thumbnail'] or '(no thumbnail)'}")
+    for b in listing.broken:
+        typer.echo(f"  ! {b}", err=True)
+
+
+@looks_app.command("thumb")
+def looks_thumb(
+    name: Annotated[str, typer.Argument(help="Library look name.")],
+    reference: Annotated[Path | None, typer.Option("--reference", help="Still to render on.")] = None,
+) -> None:
+    """(Re)render a look's thumbnail on a reference still -> luts/<name>.thumb.png."""
+    cfg, _ = _load_config()
+    root = luts_root(cfg)
+    with _applied_look(cfg, name, None, None) as look:
+        _, _, thumb = entry_paths(root, name)
+        try:
+            thumbnail(look, thumb, reference or cfg.looks.reference_still)
+        except RasterError as e:
+            raise _fail(str(e)) from e
+    typer.echo(str(thumb))
+
+
+def _parse_view(text: str | None) -> tuple[float, float, float] | None:
+    if text is None:
+        return None
+    try:
+        yaw, pitch, fov = (float(v) for v in text.split(","))
+    except ValueError as e:
+        raise typer.BadParameter("--view is yaw,pitch,fov in degrees, e.g. 30,-10,90") from e
+    if not 10 <= fov <= 170:
+        raise typer.BadParameter("--view fov must be within 10..170 degrees")
+    return yaw, pitch, fov
+
+
+def _parse_size(text: str | None) -> tuple[int, int] | None:
+    if text is None:
+        return None
+    m = re.fullmatch(r"(\d+)x(\d+)", text)
+    if not m or not (16 <= int(m[1]) <= 8192 and 16 <= int(m[2]) <= 8192):
+        raise typer.BadParameter("--size looks like 1080x1920")
+    return int(m[1]), int(m[2])
+
+
+LookOpt = Annotated[str | None, typer.Option("--look", help="Library look name.")]
+LookFileOpt = Annotated[Path | None, typer.Option("--look-file", help="Unsaved look JSON (baked on the fly).")]
+SeedOpt = Annotated[int | None, typer.Option("--seed", help="Grain seed (default: derived from the look name).")]
+
+
+@app.command("grade-preview")
+def grade_preview_cmd(
+    image: Annotated[Path | None, typer.Argument(help="Any still (or video: first frame).")] = None,
+    out: Annotated[Path, typer.Option("--out", help="PNG to write.")] = Path("grade-preview.png"),
+    project_name: Annotated[str | None, typer.Option("--project", help="Project for --stitched.")] = None,
+    stitched: Annotated[str | None, typer.Option("--stitched", help="stitched/<key> entry to use.")] = None,
+    frame: Annotated[int | None, typer.Option("--frame", help="Source frame index in that entry.")] = None,
+    at: Annotated[float | None, typer.Option("--at", help="Seconds into an imported clip / video.")] = None,
+    base: Annotated[Path | None, typer.Option("--base", help="MediaSDK ColorParams JSON (approximated).")] = None,
+    look: LookOpt = None,
+    look_file: LookFileOpt = None,
+    view: Annotated[str | None, typer.Option("--view", help="yaw,pitch,fov flat view of an equirect still.")] = None,
+    size: Annotated[str | None, typer.Option("--size", help="Output WxH (default: the still's size; 1080x1920 "
+                                                            "with --view).")] = None,
+    seed: SeedOpt = None,
+) -> None:
+    """Render a still with base colour (approximated) and/or a look -> PNG; prints a JSON report (agent tool)."""
+    cfg, _ = _load_config()
+    seek = at
+    if stitched:
+        if image is not None or not project_name:
+            raise _fail("--stitched needs --project and no IMAGE argument")
+        _, project = _project(project_name)
+        try:
+            image, seek = stitched_still(project, stitched, frame, at)
+        except (GradeError, ProjectError) as e:
+            raise _fail(str(e)) from e
+    elif image is None:
+        raise _fail("give an IMAGE or --project P --stitched KEY")
+    base_params = _read_model(base, ColorParams, "base colour file") if base else None
+    with _applied_look(cfg, look, look_file, seed) as applied:
+        try:
+            report = grade_preview(image, out, base=base_params, look=applied, view=_parse_view(view),
+                                   size=_parse_size(size), seek=seek)
+        except RasterError as e:
+            raise _fail(str(e)) from e
+    typer.echo(json.dumps(report))
+
+
+@app.command("grade")
+def grade_cmd(
+    src: Annotated[Path, typer.Argument(help="Video, image, or folder of frames (e.g. stitched/<key>).")],
+    out: Annotated[Path, typer.Option("--out", help=".mp4/.mov (or an image for an image input).")],
+    look: LookOpt = None,
+    look_file: LookFileOpt = None,
+    seed: SeedOpt = None,
+    fps: Annotated[float, typer.Option("--fps", help="Frame rate for a folder of frames.")] = 30.0,
+) -> None:
+    """Apply a look (LUT + grain + vignette) to a video, image or frame sequence."""
+    cfg, _ = _load_config()
+    if not look and not look_file:
+        raise _fail("give --look NAME or --look-file FILE")
+    with _applied_look(cfg, look, look_file, seed) as applied:
+        try:
+            report = grade(src, out, applied, fps=fps)
+        except (GradeError, RasterError) as e:
+            raise _fail(str(e)) from e
+    typer.echo(json.dumps(report))
