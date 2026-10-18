@@ -1,3 +1,4 @@
+import uuid
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -50,14 +51,29 @@ def _base(cfg: SdkConfig, verb: str) -> list[str]:
     return cmd
 
 
+def new_container_name() -> str:
+    return f"editz-{uuid.uuid4().hex[:8]}"
+
+
+def container_name(argv: Sequence[str]) -> str | None:
+    """The `--name` of a `run` argv (None for anything else). Signals must go to the container by name: apple/container
+    1.5.0 does not forward SIGINT/SIGTERM sent to the `container run` client (upstream bug #1941)."""
+    if len(argv) > 2 and argv[1] == "run" and "--name" in argv:
+        i = argv.index("--name")
+        return argv[i + 1] if i + 1 < len(argv) else None
+    return None
+
+
 def build_run_cmd(
     cfg: SdkConfig,
     args: Sequence[str],
     mounts: Sequence[Mount] = (),
     env: Mapping[str, str] | None = None,
+    name: str | None = None,
 ) -> list[str]:
-    """Build a `run` argv. The config's `gl` always wins over any caller-supplied EDITZ_GL."""
-    cmd = _base(cfg, "run") + ["--cpus", str(cfg.cpus), "--memory", cfg.memory]
+    """Build a `run` argv, always with a unique `--name` (see container_name). The config's `gl` always wins over
+    any caller-supplied EDITZ_GL."""
+    cmd = _base(cfg, "run") + ["--name", name or new_container_name(), "--cpus", str(cfg.cpus), "--memory", cfg.memory]
     for m in mounts:
         cmd += ["--mount", m.arg()]
     for key, value in sorted({**(env or {}), "EDITZ_GL": cfg.gl}.items()):

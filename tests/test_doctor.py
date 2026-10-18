@@ -38,7 +38,7 @@ def test_all_green():
                        SHIM_VERSION_SCRIPT: SHIMS_OK})
     checks = run_checks(SdkConfig(), which=which_all, run=run)
     names = [c.name for c in checks]
-    assert names == ["container CLI", "Rosetta", "container system", "SDK image", "ffmpeg", "MediaSDK runs",
+    assert names == ["container CLI", "runtime version", "Rosetta", "container system", "SDK image", "ffmpeg", "MediaSDK runs",
                      "software GL (xvfb)", "shim ins-probe", "shim ins-telemetry", "shim ins-stitch-frames"]
     assert all(c.ok for c in checks), checks
     assert next(c for c in checks if c.name == "shim ins-probe").detail == "v0.1.0"
@@ -111,3 +111,17 @@ def test_ffmpeg_looked_up_once():
 
     run_checks(SdkConfig(gl="egl"), which=which, run=make_runner({"MediaSDKTest": (0, "-inputs")}))
     assert names.count("ffmpeg") == 1
+
+
+def test_runtime_version_reported_and_known_bug_noted():
+    run = make_runner({"--version": (0, "container CLI version 1.5.0 (build: release, commit: d265d66)")})
+    checks = run_checks(SdkConfig(), which=which_all, run=run)
+    v = next(c for c in checks if c.name == "runtime version")
+    assert v.ok is True and v.detail.startswith("1.5.0") and "#1941" in v.detail
+    run = make_runner({"--version": (0, "container CLI version 1.6.0")})
+    v = next(c for c in run_checks(SdkConfig(), which=which_all, run=run) if c.name == "runtime version")
+    assert v.detail == "1.6.0"
+    run = make_runner({"--version": (0, "Docker version 27.1.1, build abc")})
+    v = next(c for c in run_checks(SdkConfig(runtime="docker"), which=which_all, run=run)
+             if c.name == "runtime version")
+    assert v.detail == "27.1.1"
