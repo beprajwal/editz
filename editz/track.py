@@ -12,12 +12,15 @@ seconds.
 Each sampled frame is rendered as 4 square flat views (yaw 0/90/180/-90, 100 deg wide, so neighbours
 overlap by 10 deg) in one ffmpeg pass. Detections are mapped back to yaw/pitch with the exact v360
 projection (views.flat_to_angles); the same object seen in two overlapping views is kept once. The
-tracker runs in an equirect "canvas" (0.1 deg per pixel), so one track can cross view borders. Its
-seam is at yaw +-180, behind the camera's forward direction: a subject crossing it gets a new id.
+tracker runs in an equirect "canvas" (0.1 deg per pixel), so one track can cross view borders. The
+canvas has a seam where x wraps; a subject crossing it would get a new id, so the seam is put at the
+least-populated yaw sector of the first frames' detections (`seam_yaw` in the output; 180 by default).
 """
 import bisect
 import math
+import itertools
 import shutil
+import tempfile
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Literal, Protocol
@@ -37,6 +40,9 @@ from editz.views import View, flat_to_angles, wrap_yaw
 VIEW_YAWS = (0.0, 90.0, 180.0, -90.0)
 CANVAS_W, CANVAS_H = 3600, 1800  # tracker coordinates: 0.1 degree per pixel
 MIN_SAMPLES = 3
+SEAM_PROBE_FRAMES = 15  # frames whose detections pick the canvas seam
+SEAM_SECTORS = 36  # 10 degrees each
+MIN_COS = 0.2  # clamp for the pitch correction of a box width on the canvas
 
 Reader = Callable[[list[str], int], Iterator[bytes]]
 
@@ -108,6 +114,7 @@ class TrackFile(BaseModel):
     fps: float
     model: str
     views: list[dict]
+    seam_yaw: float = 180.0  # the canvas seam: yaw where the tracker's x wraps (no subject lives there)
     tracks: list[SubjectTrack]
     primary: int | None  # id of the most prominent subject (longest x most confident x biggest)
 
@@ -150,6 +157,8 @@ def stitched_input(project: Project, key: str) -> TrackInput:
         {"file": f, "frame": start + i}
         for i, f in enumerate(result.get("files") or frame_files(entry / "frames", params.get("image_type", "jpg")))]
     frames = sorted((m["frame"] / fps, str(entry / "frames" / m["file"])) for m in fmap)
+    if not frames:
+        raise TrackError(f"stitched entry {key} has no frames (empty frame_map); re-run `editz stitch-frames`")
     return TrackInput(**common, frames=frames, t0=frames[0][0], duration_s=frames[-1][0] - frames[0][0] + 1 / fps,
                       links_dir=str(source_dir(project.root, "tracks", sid) / "inputs" / key),
                       stabilization={"by": "mediasdk", "stitch_type": params.get("stitch_type"),
@@ -177,33 +186,47 @@ def _graph(n: int, fps: float, views: list[View]) -> str:
     return graph + "".join(f"[o{i}]" for i in range(n)) + f"hstack=inputs={n},format=bgr24[out]"
 
 
-def frames_cmd(inp: TrackInput, from_s: float, to_s: float, fps: float, views: list[View]) -> tuple[list[str], list[float]]:
-    """(ffmpeg argv giving the 4 views side by side as raw BGR, the source time of each output frame)."""
+def frames_cmd(
+    inp: TrackInput, from_s: float, to_s: float, fps: float, views: list[View]
+) -> tuple[list[str], list[float], Path | None]:
+    """(ffmpeg argv giving the 4 views side by side as raw BGR, the source time of each output frame,
+    the per-run folder of numbered symlinks to delete afterwards, if any)."""
     out = ["-filter_complex", _graph(len(views), fps, views), "-map", "[out]", "-f", "rawvideo", "-"]
     if not inp.frames:
         n = max(0, math.ceil((to_s - from_s) * fps - 1e-9))
         times = [round(from_s + k / fps, 3) for k in range(n)]
-        return ffmpeg("-ss", f"{from_s - inp.t0:.3f}", "-t", f"{to_s - from_s:.3f}", *inp.args, *out), times
+        return ffmpeg("-ss", f"{from_s - inp.t0:.3f}", "-t", f"{to_s - from_s:.3f}", *inp.args, *out), times, None
     picked = sample_frames(inp.frames, from_s, to_s, fps)
-    links = Path(inp.links_dir)
-    shutil.rmtree(links, ignore_errors=True)
-    links.mkdir(parents=True)
+    base = Path(inp.links_dir)
+    base.mkdir(parents=True, exist_ok=True)
+    links = Path(tempfile.mkdtemp(dir=base, prefix="run-"))  # unique per run: concurrent runs can't collide
     ext = Path(picked[0][1]).suffix if picked else ".jpg"
     for i, (_, path) in enumerate(picked):  # numbered symlinks: image2 reads them at exactly `fps`
         (links / f"{i:06d}{ext}").symlink_to(path)
-    return ffmpeg("-framerate", f"{fps:g}", "-i", str(links / f"%06d{ext}"), *out), [round(p[0], 3) for p in picked]
+    return ffmpeg("-framerate", f"{fps:g}", "-i", str(links / f"%06d{ext}"), *out), [round(p[0], 3) for p in picked], links
 
 
 def iter_view_frames(
     inp: TrackInput, from_s: float, to_s: float, fps: float, views: list[View], reader: Reader = iter_raw_frames
 ) -> Iterator[tuple[float, list[np.ndarray]]]:
     s = views[0].width
-    cmd, times = frames_cmd(inp, from_s, to_s, fps, views)
-    if not times:
-        return
-    for t, chunk in zip(times, reader(cmd, len(views) * s * s * 3)):
-        strip = np.frombuffer(chunk, dtype=np.uint8).reshape(s, len(views) * s, 3)
-        yield t, [strip[:, i * s:(i + 1) * s] for i in range(len(views))]
+    cmd, times, links = frames_cmd(inp, from_s, to_s, fps, views)
+    try:
+        if not times:
+            return
+        count = 0
+        for chunk in reader(cmd, len(views) * s * s * 3):
+            if count >= len(times):
+                raise TrackError(f"ffmpeg produced more frames than the {len(times)} expected for {inp.source}")
+            strip = np.frombuffer(chunk, dtype=np.uint8).reshape(s, len(views) * s, 3)
+            yield times[count], [strip[:, i * s:(i + 1) * s] for i in range(len(views))]
+            count += 1
+        if count != len(times):
+            raise TrackError(f"ffmpeg produced {count} frames but {len(times)} were expected for {inp.source} "
+                             f"({from_s:g}-{to_s:g} s); the input may be truncated")
+    finally:
+        if links is not None:
+            shutil.rmtree(links, ignore_errors=True)
 
 
 def to_angles(view: View, det: np.ndarray) -> tuple[float, float, float, float]:
@@ -243,34 +266,73 @@ def merge_views(per_view: list[np.ndarray], views: list[View]) -> list[dict]:
     return kept
 
 
-def to_canvas(dets: list[dict]) -> np.ndarray:
-    rows = [[(d["yaw"] + 180) / 360 * CANVAS_W, (90 - d["pitch"]) / 180 * CANVAS_H,
-             d["w_deg"] * CANVAS_W / 360, d["h_deg"] * CANVAS_H / 180, d["conf"], d["cls"]] for d in dets]
+def pick_seam(yaws: list[float]) -> float:
+    """The centre of the least-populated 10-degree yaw sector; among equally empty sectors, the one farthest
+    from every detection (no detections at all: the old seam at 180)."""
+    width = 360.0 / SEAM_SECTORS
+    counts = np.zeros(SEAM_SECTORS, dtype=int)
+    for y in yaws:
+        counts[int(((wrap_yaw(y) + 180.0) % 360.0) // width) % SEAM_SECTORS] += 1
+    centres = [-180.0 + (i + 0.5) * width for i in range(SEAM_SECTORS)]
+
+    def clearance(c: float) -> float:
+        return min((abs(wrap_yaw(c - y)) for y in yaws), default=abs(c))  # no detections: prefer +-180
+
+    best = min(range(SEAM_SECTORS), key=lambda i: (counts[i], -clearance(centres[i])))
+    return centres[best]
+
+
+def to_canvas(dets: list[dict], seam_yaw: float = 180.0) -> np.ndarray:
+    """Tracker coordinates: x wraps at `seam_yaw`; a box's width is its angular width / cos(pitch), as drawn
+    on an equirect (clamped near the poles)."""
+    rows = [[((d["yaw"] - seam_yaw) % 360.0) / 360 * CANVAS_W, (90 - d["pitch"]) / 180 * CANVAS_H,
+             d["w_deg"] / max(math.cos(math.radians(d["pitch"])), MIN_COS) * CANVAS_W / 360,
+             d["h_deg"] * CANVAS_H / 180, d["conf"], d["cls"]] for d in dets]
     return np.array(rows, dtype=np.float32).reshape(-1, 6)
+
+
+def yaw_range(yaws: list[float]) -> tuple[float, float]:
+    """(from, to) of the arc covered, circular: 170, -170 means 170 -> 190 across the +-180 seam."""
+    rel = [wrap_yaw(y - yaws[0]) for y in yaws]
+    return wrap_yaw(yaws[0] + min(rel)), wrap_yaw(yaws[0] + max(rel))
 
 
 def track_subjects(
     frames: Iterator[tuple[float, list[np.ndarray]]], views: list[View], detector: Detector, tracker: Tracker,
     classes: list[str],
-) -> list[SubjectTrack]:
-    wanted = {i for i, name in detector.names.items() if name in classes}
+) -> tuple[list[SubjectTrack], float]:
+    """(tracks, seam_yaw). The first SEAM_PROBE_FRAMES frames are detected before tracking starts, so the
+    canvas seam can be put where no subject is."""
+    wanted = list({i for i, name in detector.names.items() if name in classes})
+
+    def detect(images: list[np.ndarray]) -> list[dict]:
+        per_view = [d[np.isin(d[:, 5].astype(int), wanted)] if len(d) else d for d in detector(images)]
+        return merge_views(per_view, views)
+
+    it = iter(frames)
+    head = [(t, detect(images)) for t, images in itertools.islice(it, SEAM_PROBE_FRAMES)]
+    seam = pick_seam([d["yaw"] for _, dets in head for d in dets])
     samples: dict[int, list[TrackSample]] = {}
     labels: dict[int, str] = {}
-    for t, images in frames:
-        per_view = [d[np.isin(d[:, 5].astype(int), list(wanted))] if len(d) else d for d in detector(images)]
-        dets = merge_views(per_view, views)
-        for track_id, idx in tracker.update(to_canvas(dets)):
+
+    def follow(t: float, dets: list[dict]) -> None:
+        for track_id, idx in tracker.update(to_canvas(dets, seam)):
             d = dets[idx]
             samples.setdefault(track_id, []).append(TrackSample(
                 t=t, yaw=round(d["yaw"], 2), pitch=round(d["pitch"], 2), w_deg=round(d["w_deg"], 2),
                 h_deg=round(d["h_deg"], 2), conf=round(d["conf"], 3)))
             labels[track_id] = detector.names[d["cls"]]
+
+    for t, dets in head:
+        follow(t, dets)
+    for t, images in it:
+        follow(t, detect(images))
     tracks = []
     for tid, ss in samples.items():
         size = float(np.mean([s.w_deg * s.h_deg for s in ss]))
         score = len(ss) * float(np.mean([s.conf for s in ss])) * math.sqrt(size)
         tracks.append(SubjectTrack(id=tid, label=labels[tid], score=round(score, 3), samples=ss))
-    return sorted(tracks, key=lambda tr: -tr.score)
+    return sorted(tracks, key=lambda tr: -tr.score), seam
 
 
 def primary_track(tracks: list[SubjectTrack]) -> int | None:
@@ -299,12 +361,12 @@ def run_track(
         detector = detector or YoloDetector(models_root(cfg) / tc.model, tc.conf, tc.view_size)
         tracker = tracker or ByteTracker(tc.fps)
     views = views_for(tc)
-    tracks = track_subjects(iter_view_frames(inp, a, b, tc.fps, views, reader), views, detector, tracker, tc.classes)
+    tracks, seam = track_subjects(iter_view_frames(inp, a, b, tc.fps, views, reader), views, detector, tracker, tc.classes)
     result = TrackFile(
         space=inp.space, input=inp.ref, input_fingerprint=inp.fingerprint, stabilization=inp.stabilization,
         source=inp.source, from_s=a, to_s=b, fps=tc.fps, model=tc.model,
         views=[{"yaw": v.yaw, "pitch": v.pitch, "fov": v.fov, "size": v.width} for v in views],
-        tracks=tracks, primary=primary_track(tracks),
+        seam_yaw=seam, tracks=tracks, primary=primary_track(tracks),
     )
     path = track_path(project, inp, a, b)
     write_json(path, result.model_dump(mode="json"))
