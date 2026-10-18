@@ -1,0 +1,25 @@
+editz/config.py
+  s_e84bd860941f2b::t_8947fae65a6337 6,29-30,111-158,168-188,214-223
+pyproject.toml
+  s_e84bd860941f2b::t_50167f1f28b721 12,36-37
+tests/test_config_2c.py
+  s_e84bd860941f2b::t_8c4e27eb5d519f 1-55
+uv.lock
+  s_e84bd860941f2b::t_f1e93626211033 466,487
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3d09b775a087be4dc4df273c4919e5a6637771d3",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "unknown"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
