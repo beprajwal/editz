@@ -29,9 +29,12 @@ def load_scout(ctx: RunContext) -> ScoutFile | None:
 
 
 def is_current(ctx: RunContext, cands: CandidatesFile) -> bool:
+    """scout.json was made from these candidates and covers every candidate of the selected sources (--use),
+    so a run on a subset neither re-scouts what is scored nor discards what another run scored."""
     scout = load_scout(ctx)
-    return scout is not None and scout.candidates_fingerprint == cands.fingerprint and \
-        {i.candidate for i in scout.items} == {c.id for c in cands.candidates}
+    if scout is None or scout.candidates_fingerprint != cands.fingerprint:
+        return False
+    return {c.id for c in cands.candidates if c.source in ctx.sources} <= {i.candidate for i in scout.items}
 
 
 def keyframes(c: Candidate, n: int):
@@ -78,9 +81,16 @@ def scout_batch(ctx: RunContext, batch: list[Candidate], index: int, total: int)
 def run_scout(ctx: RunContext, out: Path | None = None) -> ScoutFile:
     cands = load_candidates(ctx.project)
     pool = [c for c in cands.candidates if c.source in ctx.sources]
+    kept: list[ScoutItem] = []
+    if out is None:  # reuse what scout.json already has for these candidates; score only what is missing
+        old = load_scout(ctx)
+        if old is not None and old.candidates_fingerprint == cands.fingerprint:
+            kept = list(old.items)
+            have = {i.candidate for i in kept}
+            pool = [c for c in pool if c.id not in have]
     per = max(1, ctx.agent("scout").max_images // ctx.cfg.agents.scout_keyframes)
     groups = batches(pool, per)
-    items: list[ScoutItem] = []
+    items: list[ScoutItem] = list(kept)
     for i, group in enumerate(groups, 1):
         items.extend(scout_batch(ctx, group, i, len(groups)))
     result = ScoutFile(candidates_fingerprint=cands.fingerprint, model=ctx.agent("scout").model, items=items)

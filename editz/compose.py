@@ -54,6 +54,11 @@ class ComposeError(Exception):
     pass
 
 
+class PlanProblem(ComposeError):
+    """The plan itself can't be composed (reel too short, cuts off the beat grid, music that can't be mixed to the
+    target loudness, text that doesn't fit): the fix is a different plan, not a re-run."""
+
+
 def reel_fps(plan: ReelPlan, inputs) -> Fraction:
     """The draft's frame rate: the plan's, else the footage's own, exactly (30000/1001 stays 30000/1001);
     every clip must share it."""
@@ -192,7 +197,7 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
     frames = sum(t.out_frames for t in timings)
     duration = float(Fraction(frames) / fps)
     if duration < MIN_REEL_S:
-        raise ComposeError(f"reel too short: {duration:.2f} s ({frames} frames); the minimum is {MIN_REEL_S:g} s")
+        raise PlanProblem(f"reel too short: {duration:.2f} s ({frames} frames); the minimum is {MIN_REEL_S:g} s")
     try:
         track = resolve_plan_track(music_root(cfg), plan.music.track)
         info = beats_for(track, cache_dir(music_root(cfg)))
@@ -204,7 +209,7 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
     if not beats_ok and not allow_off_beat:
         off = ", ".join(f"{c.t:g}s ({'no beats' if c.off_frames is None else f'{c.off_frames:+g} frames'})"
                         for c in cuts if c.off_frames is None or abs(c.off_frames) > cfg.compose.beat_tolerance_frames)
-        raise ComposeError(f"cuts off the beat grid of {track.name} (start {plan.music.start_s:g}s, "
+        raise PlanProblem(f"cuts off the beat grid of {track.name} (start {plan.music.start_s:g}s, "
                            f"{info.bpm:g} BPM): {off}; fix the clip in/out points or pass --allow-off-beat")
     rect = safe_rect(safe_zone_for(cfg, names), *size)
     applied, cube_sha = _look(project, plan, cfg)
@@ -250,7 +255,7 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
             audio = render_bed(track, plan.music, duration, bed, cfg.compose.loudness_lufs, cfg.compose.true_peak_db,
                                cfg.compose.audio_kbps, run)
         except AudioError as e:
-            raise ComposeError(str(e)) from e
+            raise PlanProblem(str(e)) from e
         captions = None
         if text == "rendered":
             subjects = subject_lookup(project, camera, inputs, timings, size, cfg.reframe.angle_step)
@@ -258,7 +263,7 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
                 captions = build_captions(plan, cfg, fonts_root(cfg), video, video_fp, duration, rect, size,
                                           subjects, mode, replace_text, run, track_shas=track_shas)
             except CaptionError as e:
-                raise ComposeError(str(e)) from e
+                raise PlanProblem(str(e)) from e
             (gen / "text.ass").write_text(captions.ass)
         draft = gen / "draft.mp4"
         with tempfile.TemporaryDirectory(prefix="editz-compose-") as tmp:
@@ -280,7 +285,7 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
         if got != frames:
             raise ComposeError(f"draft has {got} frames, the timeline {frames}")
         if abs(measured["lufs"] - cfg.compose.loudness_lufs) > LOUDNESS_TOLERANCE:
-            raise ComposeError(f"the draft's music measures {measured['lufs']:g} LUFS, more than {LOUDNESS_TOLERANCE:g} LU "
+            raise PlanProblem(f"the draft's music measures {measured['lufs']:g} LUFS, more than {LOUDNESS_TOLERANCE:g} LU "
                                f"from the target {cfg.compose.loudness_lufs:g}; the track is too peaky or too short "
                                "for that loudness here (pick another passage or track)")
         report = {

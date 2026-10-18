@@ -12,6 +12,9 @@ from pydantic import BaseModel, ConfigDict
 from editz.fsutil import write_json
 
 
+RESERVE = 0.05  # share of [agents] max_usd_per_run never handed to a single call
+
+
 class BudgetExceeded(Exception):
     pass
 
@@ -35,6 +38,8 @@ class CallRecord(BaseModel):
     turns: int
     images: int
     tool_calls: list[str]
+    is_error: bool = False  # the SDK reported an error result (or the session died before one)
+    note: str | None = None  # e.g. "cost not reported: charged the call's cap"
     duration_s: float
     started_at: datetime
 
@@ -64,7 +69,10 @@ class Ledger:
         return max(0.0, self.data.max_usd - self.data.total_usd)
 
     def cap(self, per_call: float) -> float:
-        return round(min(per_call, self.remaining()), 4)
+        """The SDK's max_budget_usd for one call. A call ends in the turn that crosses its budget, so one turn
+        may overshoot; keeping RESERVE of the run's budget out of the cap makes the run total overshoot less."""
+        reserve = self.data.max_usd * RESERVE
+        return round(min(per_call, max(0.01, self.remaining() - reserve)), 4)
 
     def check(self, agent: str) -> None:
         """Refuse to start a call once the run's budget is spent."""

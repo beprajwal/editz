@@ -34,3 +34,16 @@ def test_base_pass_writes_grade_json(tmp_path: Path, built: Path):
 def test_unique_look_names():
     assert colorist.unique_name({"a", "a-2"}, "a") == "a-3"
     assert colorist.unique_name(set(), "warm") == "warm"
+
+
+def test_many_clips_lower_the_stills_per_clip(tmp_path: Path, built: Path):
+    project, cfg = copy_template(built, tmp_path)
+    ctx = context(project, cfg, FakeRunner({}))
+    assert ctx.cfg.agents.colorist.max_images == 40 and colorist.stills_per_clip(ctx, 3) == 3
+    n = colorist.stills_per_clip(ctx, 20)  # 20 x 3 = 60 would not fit 40 images with room for previews
+    assert n == 1 and 20 * n + colorist.PREVIEW_RESERVE <= 40
+    assert colorist.stills_per_clip(ctx, 8) == 3 and colorist.stills_per_clip(ctx, 100) == 1
+    plan = ReelPlan.model_validate_json(json.dumps(director_plan(project, cfg)))
+    twenty = plan.model_copy(update={"clips": [plan.clips[0].model_copy(update={"id": f"k{i}"}) for i in range(20)]})
+    stills = colorist.base_stills(ctx, 1, twenty, [])
+    assert len(stills) == 20 and len(stills) + colorist.PREVIEW_RESERVE <= 40

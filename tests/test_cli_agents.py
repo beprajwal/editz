@@ -61,7 +61,7 @@ def test_budget_stops_the_run(tmp_path: Path, built: Path, monkeypatch):
                             "--platforms", "reels"])
     assert r.exit_code == 1 and "agent budget spent" in r.output
     assert [c.agent for c in fake.calls] == ["scout", "director"]
-    assert "agents: $0.800 of $0.50" in r.output and "resume with: editz run trip --from colorist-base" in r.output
+    assert "agents: $0.800 of $0.50" in r.output and "resume with: editz run trip\n" in r.output and "--from" not in r.output.split("resume with")[1]
 
 
 def test_run_end_to_end_through_the_cli(tmp_path: Path, built: Path, monkeypatch):

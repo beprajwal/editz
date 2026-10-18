@@ -38,8 +38,17 @@ def save_grade(ctx: RunContext, reel: int, grade: GradeFile) -> None:
     write_json(grade_path(ctx, reel), grade.model_dump(mode="json"))
 
 
+PREVIEW_RESERVE = 6  # images of the call's budget kept for grade_preview results
+
+
+def stills_per_clip(ctx: RunContext, clips: int) -> int:
+    """[agents] stills_per_clip, lowered so every clip's stills (plus a reserve for previews) fit max_images."""
+    room = max(1, (ctx.agent("colorist").max_images - PREVIEW_RESERVE) // max(1, clips))
+    return min(ctx.cfg.agents.stills_per_clip, room)
+
+
 def base_stills(ctx: RunContext, reel: int, plan: ReelPlan, pairs) -> dict[str, Path]:
-    n = ctx.cfg.agents.stills_per_clip
+    n = stills_per_clip(ctx, len(plan.clips))
     out_dir = reel_dir(ctx.project, reel) / "stills" / "base"
     stills = {}
     for clip in plan.clips:

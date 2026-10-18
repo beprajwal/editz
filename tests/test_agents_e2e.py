@@ -104,3 +104,61 @@ def test_interactive_checkpoints(tmp_path: Path, built: Path):
     assert any("<user_feedback>" in b and "shorter captions" in b for b in directors[1].content if isinstance(b, str))
     assert load_plan(project.root / "reels/1/plan.json").look == "flat-test"  # picked look 2 at checkpoint 2
     assert [c.agent for c in runner.calls].count("qa") == 1  # a look change re-runs compose only
+
+
+def _flaky_compose(engines, fail_times: int):
+    from editz.compose import PlanProblem
+
+    real, state = engines.compose, {"n": 0}
+
+    def compose(p, n, c, mode, replace):
+        state["n"] += 1
+        if state["n"] <= fail_times:
+            raise PlanProblem("the draft's music measures -20 LUFS, more than 1 LU from the target -14")
+        return real(p, n, c, mode, replace)
+
+    engines.compose = compose
+    return state
+
+
+def test_a_plan_problem_in_compose_goes_back_to_the_director(tmp_path: Path, built: Path):
+    project, cfg = copy_template(built, tmp_path)
+    runner = agents(project, cfg)
+    runner.scripts["director"] = [runner.scripts["director"][0]] * 2
+    engines = fake_engines(tmp_path)
+    state = _flaky_compose(engines, 1)
+    console = ScriptedConsole([])
+    assert Pipeline(context(project, cfg, runner), console, engines).run() == [1]
+    directors = [c for c in runner.calls if c.agent == "director"]
+    assert len(directors) == 2 and state["n"] == 2
+    assert any("LUFS" in b and "<user_feedback>" in b for b in directors[1].content if isinstance(b, str))
+    assert any("back to the Director (1/2)" in s for s in console.said)
+
+
+def test_compose_sendbacks_stop_at_the_redo_limit(tmp_path: Path, built: Path):
+    from editz.agents.orchestrator import StageFailed
+
+    project, cfg = copy_template(built, tmp_path)
+    runner = agents(project, cfg)
+    runner.scripts["director"] = [runner.scripts["director"][0]] * 3
+    engines = fake_engines(tmp_path)
+    _flaky_compose(engines, 99)
+    with pytest.raises(StageFailed, match="already redid this reel 2 time"):
+        Pipeline(context(project, cfg, runner), ScriptedConsole([]), engines).run()
+    assert len([c for c in runner.calls if c.agent == "director"]) == 3
+
+
+def test_plain_rerun_resumes_after_a_failure(tmp_path: Path, built: Path):
+    """The resume hint is the plain command: finished stages are skipped from their status files."""
+    from editz.agents.orchestrator import StageFailed
+
+    project, cfg = copy_template(built, tmp_path)
+    cfg.agents.max_usd_per_run = 0.025  # scout, director, then the budget is gone before colorist-base
+    first = agents(project, cfg)
+    with pytest.raises(StageFailed, match="agent budget spent"):
+        Pipeline(context(project, cfg, first), ScriptedConsole([]), fake_engines(tmp_path)).run()
+    assert [c.agent for c in first.calls] == ["scout", "director", "colorist"][:len(first.calls)]
+    cfg.agents.max_usd_per_run = 5.0
+    second = agents(project, cfg)
+    assert Pipeline(context(project, cfg, second), ScriptedConsole([]), fake_engines(tmp_path)).run() == [1]
+    assert {c.agent for c in second.calls}.isdisjoint({"scout", "director"})
