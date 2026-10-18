@@ -1,0 +1,23 @@
+docs/assets/logo.svg
+  s_e84bd860941f2b::t_9c6c32248ddaec 1-39
+docs/assets/cover.svg
+  s_e84bd860941f2b::t_37f4994476efdf 1-146
+README.md
+  s_e84bd860941f2b::t_d65d8e6a7935ef 1-5,92-93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "15fb8ed30d103f714e16b354c36427d16a01b936",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "unknown"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
