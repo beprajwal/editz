@@ -104,3 +104,21 @@ def test_import_stitched_cli(tmp_path: Path, monkeypatch):
     assert result.exit_code == 0, result.output
     assert (root / "stitched" / "imported" / "s.mp4").is_file()
     assert "3840x1920, h264" in result.output
+
+
+def test_telemetry_failure_prints_done_and_exits_1(tmp_path: Path, monkeypatch):
+    from editz.telemetry import TelemetryError
+
+    root = _new(tmp_path)
+    ok = {"source": SID, "camera_type": "Insta360 X5", "firmware": "v1", "warnings": ["gyro: shim reported 5 rows, "
+          "parquet has 2"], "counts": {"gyro": 2, "gps": 0, "exposure": 0, "timelapse": 0}}
+
+    def fake(project, cfg, force):
+        raise TelemetryError("other: E_PARSE_METADATA: bad", [ok])
+
+    monkeypatch.setattr(cli, "run_telemetry", fake)
+    result = runner.invoke(app, ["telemetry", "trip"])
+    assert result.exit_code == 1
+    assert f"{SID}: Insta360 X5 fw v1: gyro 2" in result.output and "E_PARSE_METADATA: bad" in result.output
+    assert "shim reported 5 rows" in result.output
+    assert read_status(root, "telemetry").status == "failed"

@@ -86,3 +86,51 @@ def test_run_telemetry_error(tmp_path: Path):
     with pytest.raises(TelemetryError, match="E_PARSE_METADATA: bad"):
         run_telemetry(project, SdkConfig(), capture=FakeTelemetry(project, ok=False))
     assert not summary_path(project, "VID_20261012_101500_007").exists()
+
+
+def test_parquet_carries_unit_metadata(tmp_path: Path):
+    (tmp_path / "gyro.csv").write_text(GYRO_CSV)
+    csv_to_parquet(tmp_path / "gyro.csv", tmp_path / "gyro.parquet", SCHEMAS["gyro"])
+    assert pq.read_schema(tmp_path / "gyro.parquet").metadata[b"unit"] == b"raw-sdk"
+
+
+def test_count_mismatch_is_a_warning(tmp_path: Path):
+    project = _project(tmp_path)
+
+    class Lying(FakeTelemetry):
+        def __call__(self, cmd, timeout):
+            code, out, err = super().__call__(cmd, timeout)
+            return code, out.replace('"gyro": 2', '"gyro": 5'), err
+
+    (summary,) = run_telemetry(project, SdkConfig(), capture=Lying(project))
+    assert summary["warnings"] == ["gyro: shim reported 5 rows, parquet has 2"]
+
+
+def test_failures_are_collected_and_others_continue(tmp_path: Path):
+    (tmp_path / "card").mkdir()
+    for n in (VIDEO, "VID_20261013_080000_00_001.insv", "VID_20261014_080000_00_002.insv"):
+        (tmp_path / "card" / n).write_bytes(b"x")
+    project, _ = create_project(tmp_path / "projects", "trip", [tmp_path / "card"])
+
+    class Flaky(FakeTelemetry):
+        def __call__(self, cmd, timeout):
+            if "VID_20261013_080000_001" in cmd[-1]:
+                return 1, json.dumps({"ok": False, "error": "E_PARSE_METADATA", "message": "bad"}) + "\n", ""
+            return super().__call__(cmd, timeout)
+
+    with pytest.raises(TelemetryError, match="E_PARSE_METADATA: bad") as e:
+        run_telemetry(project, SdkConfig(), capture=Flaky(project))
+    assert [s["source"] for s in e.value.done] == ["VID_20261012_101500_007", "VID_20261014_080000_002"]
+
+
+def test_telemetry_reruns_when_recording_gained_streams(tmp_path: Path):
+    from editz.project import add_sources
+
+    project = _project(tmp_path)
+    run_telemetry(project, SdkConfig(), capture=FakeTelemetry(project))
+    (tmp_path / "card" / "VID_20261012_101500_10_007.insv").write_bytes(b"x")
+    assert add_sources(project, [tmp_path / "card"]).extended
+    fake = FakeTelemetry(project)
+    (summary,) = run_telemetry(project, SdkConfig(), capture=fake)
+    assert summary["inputs"] == [VIDEO, "VID_20261012_101500_10_007.insv"]
+    assert run_telemetry(project, SdkConfig(), capture=fake) == []

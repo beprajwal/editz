@@ -113,3 +113,35 @@ def test_probe_without_result_raises(tmp_path: Path):
     with pytest.raises(ProbeError, match="exit 137"):
         run_probe(project, SdkConfig(), capture=lambda c, t: (137, "", "Killed"), ffprobe=no_ffprobe)
     assert not project.probe_path.exists()
+
+
+def test_probe_ffprobe_failure_is_per_source(tmp_path: Path):
+    project = _project(tmp_path, PHOTO, VIDEO)
+
+    def ffprobe(path):
+        raise ValueError("ffprobe failed on x: Invalid data")
+
+    def results(inputs):
+        return _photo_result(inputs) if inputs[0].endswith(".insp") else _video_result(inputs)
+
+    probe, _ = run_probe(project, SdkConfig(), capture=FakeCapture(results), ffprobe=ffprobe)
+    bad = probe.sources["IMG_20250709_164528_005"]
+    assert bad.ok is False and "Invalid data" in bad.error
+    assert probe.sources["VID_20261012_101500_007"].ok is True
+    assert load_probe(project).sources["VID_20261012_101500_007"].frame_count == 300  # probe.json was written
+
+
+def test_probe_reruns_a_source_that_gained_streams(tmp_path: Path):
+    from editz.project import add_sources
+
+    project = _project(tmp_path, VIDEO)
+    run_probe(project, SdkConfig(), capture=FakeCapture(_video_result), ffprobe=no_ffprobe)
+    (tmp_path / "card" / "VID_20261012_101500_10_007.insv").write_bytes(b"x")
+    assert add_sources(project, [tmp_path / "card"]).extended == ["VID_20261012_101500_007"]
+    fake = FakeCapture(_video_result)
+    _, probed = run_probe(project, SdkConfig(), capture=fake, ffprobe=no_ffprobe)
+    assert probed == ["VID_20261012_101500_007"]
+    assert fake.cmds[0][-1].count(",") == 1
+    assert load_probe(project).sources["VID_20261012_101500_007"].inputs == [
+        "VID_20261012_101500_00_007.insv", "VID_20261012_101500_10_007.insv"]
+    assert run_probe(project, SdkConfig(), capture=fake, ffprobe=no_ffprobe)[1] == []

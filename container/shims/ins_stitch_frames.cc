@@ -9,8 +9,10 @@
 #include <condition_variable>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <set>
 #include <stdexcept>
+#include <unistd.h>
 
 #include <ins_stitcher.h>
 
@@ -33,7 +35,7 @@ struct Color {
 struct Job {
     std::vector<std::string> inputs;
     std::string output_dir;
-    std::vector<uint64_t> frames;
+    std::vector<uint64_t> frames;  // sorted, unique (built from a std::set)
     ins::IMAGE_TYPE image_type = ins::IMAGE_TYPE::JPEG;
     std::string image_ext = "jpg";
     int width = 0, height = 0;
@@ -55,8 +57,15 @@ static void require_keys(const json& j, const std::set<std::string>& allowed, co
     }
 }
 
+// Integer fields must be JSON integers: 1.5 or "3" is a bad job, not silently truncated/zeroed.
+static int64_t as_int(const json& v, const std::string& what) {
+    if (!v.is_number_integer()) throw std::runtime_error(what + " must be an integer");
+    return v.get<int64_t>();
+}
+
 static int color_value(const json& c, const char* key, int lo, int hi) {
-    int v = c.value(key, 0);
+    int v = 0;
+    if (c.contains(key)) v = static_cast<int>(as_int(c.at(key), std::string("color.") + key));
     if (v < lo || v > hi) {
         throw std::runtime_error(std::string("color.") + key + " out of range [" + std::to_string(lo) + "," +
                                  std::to_string(hi) + "]");
@@ -74,12 +83,19 @@ static Job parse_job(const json& j) {
     job.inputs = j.at("inputs").get<std::vector<std::string>>();
     if (job.inputs.empty()) throw std::runtime_error("inputs is empty");
     job.output_dir = j.at("output_dir").get<std::string>();
+    constexpr int64_t kMaxFrames = 1000000;
+    std::set<uint64_t> frame_set;
     for (const auto& r : j.at("frame_ranges")) {
-        auto start = r.at(0).get<int64_t>();
-        auto end = r.at(1).get<int64_t>();  // exclusive
-        if (start < 0 || end <= start) throw std::runtime_error("bad frame range [" + r.dump() + "]");
-        for (int64_t f = start; f < end; ++f) job.frames.push_back(static_cast<uint64_t>(f));
+        auto start = as_int(r.at(0), "frame range start");
+        auto end = as_int(r.at(1), "frame range end");  // exclusive
+        if (start < 0 || end < start) throw std::runtime_error("bad frame range [" + r.dump() + "]");
+        if (end - start > kMaxFrames) throw std::runtime_error("frame range too large [" + r.dump() + "]");
+        for (int64_t f = start; f < end; ++f) frame_set.insert(static_cast<uint64_t>(f));
+        if (static_cast<int64_t>(frame_set.size()) > kMaxFrames) {
+            throw std::runtime_error("more than 1000000 frames selected");
+        }
     }
+    job.frames.assign(frame_set.begin(), frame_set.end());
     if (job.frames.empty()) throw std::runtime_error("frame_ranges selects no frames");
     std::string it = j.value("image_type", "jpg");
     if (it == "jpg") {
@@ -91,8 +107,8 @@ static Job parse_job(const json& j) {
     }
     job.image_ext = it;
     auto size = j.at("output_size");
-    job.width = size.at(0).get<int>();
-    job.height = size.at(1).get<int>();
+    job.width = static_cast<int>(as_int(size.at(0), "output_size width"));
+    job.height = static_cast<int>(as_int(size.at(1), "output_size height"));
     if (job.width <= 0 || job.height <= 0) throw std::runtime_error("output_size must be positive");
     auto st = shim::stitch_type_from_name(j.value("stitch_type", "dynamicstitch"));
     if (!st) throw std::runtime_error("unknown stitch_type " + j.value("stitch_type", ""));
@@ -103,7 +119,14 @@ static Job parse_job(const json& j) {
     job.deflicker = j.value("deflicker", false);
     job.defringe = j.value("defringe", false);
     job.colorplus = j.value("colorplus", false);
-    job.colorplus_strength = j.value("colorplus_strength", 1.0f);
+    if (j.contains("colorplus_strength")) {
+        if (!j.at("colorplus_strength").is_number()) throw std::runtime_error("colorplus_strength must be a number");
+        job.colorplus_strength = j.at("colorplus_strength").get<float>();
+    }
+    // The SDK headers document no range for the strength (defaults 1.0 for images, 0.3 for video); 0..1 is assumed.
+    if (job.colorplus_strength < 0.0f || job.colorplus_strength > 1.0f) {
+        throw std::runtime_error("colorplus_strength out of range [0,1]");
+    }
     job.cooling_shell = j.value("cooling_shell", false);
     job.stitch_fusion = j.value("stitch_fusion", false);
     auto acc = shim::accessory_from_name(j.value("accessory", "normal"));
@@ -193,15 +216,37 @@ static json feature_map(const ins::VideoStitcher& s) {
     return out;
 }
 
-static int run_video(const Job& job) {
-    auto t0 = std::chrono::steady_clock::now();
-    // Declared before the stitcher so they outlive it: SDK threads may call back while it is destroyed.
+// State shared with SDK callbacks. Callbacks hold a shared_ptr BY VALUE, so it outlives the stitcher and
+// any late callback; `alive` tells them to stop touching anything once we are done.
+struct State {
     std::mutex m;
     std::condition_variable cv;
+    bool alive = true;
     bool done = false;
     int error = 0;
     std::string error_info;
     int last = -1;
+};
+
+// Flush every stdio stream, then leave without running static destructors: SDK threads may still be running
+// and would race them. The final JSON must already have been emitted.
+[[noreturn]] static void leave(int code) {
+    std::fflush(nullptr);
+    _exit(code);
+}
+
+static void install_signal_handlers() {
+    struct sigaction sa {};
+    sa.sa_handler = on_signal;
+    sigemptyset(&sa.sa_mask);
+    sigaction(SIGTERM, &sa, nullptr);
+    sigaction(SIGINT, &sa, nullptr);
+}
+
+static int run_video(const Job& job) {
+    auto t0 = std::chrono::steady_clock::now();
+    install_signal_handlers();  // only here: the photo path is synchronous and keeps default handling
+    auto st = std::make_shared<State>();
     ins::VideoStitcher s;
     s.SetInputPath(job.inputs);
     s.SetExportFrameSequence(job.frames);
@@ -222,34 +267,36 @@ static int run_video(const Job& job) {
     s.SetCameraAccessoryType(job.accessory);
     apply_color(s, job.color);
 
-    s.SetStitchProgressCallback([&](int progress, int /*error*/) {
-        std::lock_guard<std::mutex> lock(m);
-        if (progress != last) {
-            last = progress;
+    s.SetStitchProgressCallback([st](int progress, int /*error*/) {
+        std::lock_guard<std::mutex> lock(st->m);
+        if (!st->alive) return;
+        if (progress != st->last) {
+            st->last = progress;
             shim::emit({{"progress", progress}});
         }
         if (progress >= 100) {
-            done = true;
-            cv.notify_one();
+            st->done = true;
+            st->cv.notify_all();
         }
     });
-    s.SetStitchStateCallback([&](int code, const char* info) {
-        std::lock_guard<std::mutex> lock(m);
+    s.SetStitchStateCallback([st](int code, const char* info) {
+        std::lock_guard<std::mutex> lock(st->m);
+        if (!st->alive) return;
         if (code == 0) {
             shim::log(TOOL, std::string("state: ") + (info ? info : ""));
             return;
         }
-        error = code;
-        error_info = info ? info : "";
-        cv.notify_one();
+        st->error = code;
+        st->error_info = info ? info : "";
+        st->cv.notify_all();
     });
 
     s.StartStitch();
     bool cancelled = false;
     {
-        std::unique_lock<std::mutex> lock(m);
-        while (!done && error == 0) {
-            cv.wait_for(lock, std::chrono::milliseconds(200));
+        std::unique_lock<std::mutex> lock(st->m);
+        while (!st->done && st->error == 0) {
+            st->cv.wait_for(lock, std::chrono::milliseconds(200));
             if (g_signal != 0) {
                 cancelled = true;
                 break;
@@ -257,25 +304,37 @@ static int run_video(const Job& job) {
         }
     }
     if (cancelled) {
-        shim::log(TOOL, "signal " + std::to_string(g_signal.load()) + ": cancelling");
-        s.CancelStitch();
-        json r = shim::error_result("E_CANCELLED", "cancelled by signal " + std::to_string(g_signal.load()));
+        int sig = g_signal.load();
+        shim::log(TOOL, "signal " + std::to_string(sig) + ": cancelling");
+        bool cancel_ok = s.CancelStitch();
+        {  // give the SDK up to 5 s for a final callback before we report
+            std::unique_lock<std::mutex> lock(st->m);
+            st->cv.wait_for(lock, std::chrono::seconds(5), [&] { return st->error != 0 || st->done; });
+            st->alive = false;
+        }
+        json r = shim::error_result("E_CANCELLED", "cancelled by signal " + std::to_string(sig));
+        r["cancelled"] = cancel_ok;
         r["features"] = feature_map(s);
         shim::emit(r);
-        return 128 + g_signal.load();
+        leave(128 + sig);
     }
-    if (error != 0) {
-        json r = shim::error_result(shim::sdk_error_name(error), error_info);
-        r["code"] = error;
+    {  // progress reached 100 (or an error arrived): let a trailing error callback land before judging
+        std::unique_lock<std::mutex> lock(st->m);
+        if (st->error == 0) st->cv.wait_for(lock, std::chrono::milliseconds(200), [&] { return st->error != 0; });
+        st->alive = false;
+    }
+    if (st->error != 0) {
+        json r = shim::error_result(shim::sdk_error_name(st->error), st->error_info);
+        r["code"] = st->error;
         r["features"] = feature_map(s);
         shim::emit(r);
-        return 1;
+        leave(1);
     }
     shim::emit({{"ok", true},
                 {"frames", job.frames.size()},
                 {"features", feature_map(s)},
                 {"seconds", seconds_since(t0)}});
-    return 0;
+    leave(0);
 }
 
 static std::string lower_ext(const std::string& path) {
@@ -317,12 +376,6 @@ int main(int argc, char** argv) {
         shim::emit(shim::error_result("E_BAD_JOB", e.what()));
         return 2;
     }
-
-    struct sigaction sa {};
-    sa.sa_handler = on_signal;
-    sigemptyset(&sa.sa_mask);
-    sigaction(SIGTERM, &sa, nullptr);
-    sigaction(SIGINT, &sa, nullptr);
 
     ins::InitEnv();
     ins::SetModelFileRootDir(job.model_root_dir);

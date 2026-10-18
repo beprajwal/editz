@@ -38,6 +38,7 @@ def test_create_project_links_sources_and_writes_manifest(tmp_path: Path, card: 
         "files": ["VID_20261012_101500_00_007.insv"],
         "lrv": "LRV_20261012_101500_01_007.lrv",
         "added_at": "2026-10-18T09:00:00Z",
+        "sizes": {"VID_20261012_101500_00_007.insv": 1, "LRV_20261012_101500_01_007.lrv": 1},
     }]
 
 
@@ -161,3 +162,30 @@ def test_no_project_hint_only_for_names(tmp_path: Path):
     assert "editz new" not in str(e.value)
     with pytest.raises(ProjectError, match="editz new nope"):
         load_project(tmp_path, "nope")
+
+
+def test_relink_warns_on_duplicates_and_refuses_size_mismatch(tmp_path: Path):
+    from editz.project import relink
+
+    (a,) = touch(tmp_path / "old", "VID_20261012_101500_00_007.insv")
+    project, _ = create_project(tmp_path / "p", "trip", [tmp_path / "old"])
+    a.unlink()
+    (n1,) = touch(tmp_path / "n1", "VID_20261012_101500_00_007.insv")
+    n1.write_bytes(b"different size")
+    touch(tmp_path / "n2", "VID_20261012_101500_00_007.insv")
+    warns: list[str] = []
+    relinked, missing = relink(project, [tmp_path / "n1", tmp_path / "n2"], warns)
+    assert relinked == [] and missing == ["VID_20261012_101500_00_007.insv"]
+    assert any("also found" in w for w in warns) and any("expected 1" in w for w in warns)
+    warns.clear()
+    relinked, _ = relink(project, [tmp_path / "n2"], warns)
+    assert relinked == ["VID_20261012_101500_00_007.insv"]
+
+
+def test_old_manifest_without_sizes_still_loads(tmp_path: Path, card: Path):
+    project, _ = create_project(tmp_path / "p", "trip", [card])
+    data = json.loads(project.manifest_path.read_text())
+    for s in data["sources"]:
+        del s["sizes"]
+    project.manifest_path.write_text(json.dumps(data))
+    assert load_project(tmp_path / "p", "trip").manifest.sources[0].sizes == {}

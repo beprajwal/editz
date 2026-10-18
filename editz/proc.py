@@ -90,11 +90,31 @@ def run_streaming(cmd: list[str], on_line: Callable[[str], None]) -> int:
     return code
 
 
+def _stop_capture(proc: subprocess.Popen) -> tuple[str, str]:
+    """Like _stop, but keeps draining the pipes with communicate() at every step: a child that writes while
+    shutting down must not block on a full pipe, and nothing it wrote is lost (communicate() resumes where a
+    timed-out call stopped)."""
+    proc.send_signal(signal.SIGINT)
+    for step, wait in (("", 10), ("terminate", 5), ("kill", None)):
+        if step:
+            getattr(proc, step)()
+        while True:
+            try:
+                return proc.communicate(timeout=wait)
+            except subprocess.TimeoutExpired:
+                break  # escalate
+            except KeyboardInterrupt:
+                if wait is None:
+                    continue  # after SIGKILL: keep reaping
+                break  # a further Ctrl-C skips to the next step
+    return "", ""
+
+
 def run_capture(cmd: list[str], timeout: int) -> tuple[int, str, str]:
     """Run to completion, capturing stdout and stderr separately.
 
     Never raises for a missing binary or timeout (124). The child gets its own session; a timeout or
-    Ctrl-C stops it with the same SIGINT -> SIGTERM -> SIGKILL escalation as run_passthrough (Ctrl-C returns 130).
+    Ctrl-C stops it with SIGINT -> SIGTERM -> SIGKILL escalation (Ctrl-C returns 130), draining output throughout.
     """
     proc = _spawn(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, **_TEXT)
     if proc is None:
@@ -102,18 +122,9 @@ def run_capture(cmd: list[str], timeout: int) -> tuple[int, str, str]:
     try:
         out, err = proc.communicate(timeout=timeout)
     except subprocess.TimeoutExpired:
-        _stop(proc)
-        out, err = _drain(proc)
+        out, err = _stop_capture(proc)
         return 124, out, f"timed out after {timeout}s: {' '.join(cmd)}\n{err}"
     except KeyboardInterrupt:
-        _stop(proc)
-        out, err = _drain(proc)
+        out, err = _stop_capture(proc)
         return 130, out, err
     return proc.returncode, out, err
-
-
-def _drain(proc: subprocess.Popen) -> tuple[str, str]:
-    try:
-        return proc.communicate(timeout=5)
-    except (subprocess.TimeoutExpired, KeyboardInterrupt):
-        return "", ""

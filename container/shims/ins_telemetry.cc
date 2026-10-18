@@ -3,6 +3,7 @@
 // Timestamps are written exactly as the SDK reports them (units differ per stream; see metaData.h).
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 
 #include <metaData.h>
 
@@ -11,9 +12,16 @@
 static const char* TOOL = "ins-telemetry";
 namespace fs = std::filesystem;
 
-static FILE* open_csv(const fs::path& p, const char* header) {
-    FILE* f = std::fopen(p.c_str(), "w");
-    if (f) std::fprintf(f, "%s\n", header);
+struct FileCloser {
+    void operator()(FILE* f) const {
+        if (f) std::fclose(f);
+    }
+};
+using File = std::unique_ptr<FILE, FileCloser>;  // closed on every return path
+
+static File open_csv(const fs::path& p, const char* header) {
+    File f(std::fopen(p.c_str(), "w"));
+    if (f) std::fprintf(f.get(), "%s\n", header);
     return f;
 }
 
@@ -65,33 +73,33 @@ int main(int argc, char** argv) {
     parser.GetExposureData(exposure);
     parser.GetTimelapsePtsData(timelapse);
 
-    FILE* f = open_csv(out / "gyro.csv", "timestamp,ax,ay,az,gx,gy,gz");
-    FILE* g = open_csv(out / "gps.csv", "timestamp,latitude,north_south,longitude,east_west,altitude");
-    FILE* e = open_csv(out / "exposure.csv", "timestamp,shutter_speed_s");
-    FILE* t = open_csv(out / "timelapse.csv", "timestamp");
+    File f = open_csv(out / "gyro.csv", "timestamp,ax,ay,az,gx,gy,gz");
+    File g = open_csv(out / "gps.csv", "timestamp,latitude,north_south,longitude,east_west,altitude");
+    File e = open_csv(out / "exposure.csv", "timestamp,shutter_speed_s");
+    File t = open_csv(out / "timelapse.csv", "timestamp");
     if (!f || !g || !e || !t) {
         shim::emit(shim::error_result("E_OUTPUT_DIR", "cannot write CSV files in " + out.string()));
         return 1;
     }
     for (const auto& x : gyro) {
-        std::fprintf(f, "%lld,%.9g,%.9g,%.9g,%.9g,%.9g,%.9g\n", static_cast<long long>(x.timestamp),
+        std::fprintf(f.get(), "%lld,%.17g,%.17g,%.17g,%.17g,%.17g,%.17g\n", static_cast<long long>(x.timestamp),
                      x.acceleration[0], x.acceleration[1], x.acceleration[2],
                      x.rotation[0], x.rotation[1], x.rotation[2]);
     }
     for (const auto& x : gps) {
-        std::fprintf(g, "%lld,%.9f,%s,%.9f,%s,%.3f\n", static_cast<long long>(x.timestampMs), x.latitude,
+        std::fprintf(g.get(), "%lld,%.17g,%s,%.17g,%s,%.17g\n", static_cast<long long>(x.timestampMs), x.latitude,
                      hemisphere(x.north_south), x.longitude, hemisphere(x.east_west), x.altitude);
     }
     for (const auto& x : exposure) {
-        std::fprintf(e, "%lld,%.9g\n", static_cast<long long>(x.timestamp), x.shutter_speed_s);
+        std::fprintf(e.get(), "%lld,%.17g\n", static_cast<long long>(x.timestamp), x.shutter_speed_s);
     }
     for (const auto& x : timelapse) {
-        std::fprintf(t, "%lld\n", static_cast<long long>(x.timestamp));
+        std::fprintf(t.get(), "%lld\n", static_cast<long long>(x.timestamp));
     }
-    std::fclose(f);
-    std::fclose(g);
-    std::fclose(e);
-    std::fclose(t);
+    f.reset();
+    g.reset();
+    e.reset();
+    t.reset();
 
     shim::log(TOOL, file + ": gyro=" + std::to_string(gyro.size()) + " gps=" + std::to_string(gps.size()));
     shim::emit({

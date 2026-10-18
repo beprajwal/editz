@@ -32,17 +32,19 @@ int main(int argc, char** argv) {
         shim::json r = {{"inputs", inputs}};
         std::string missing;
         for (const auto& p : inputs) {
-            if (!std::filesystem::exists(p)) missing = p;
+            if (!std::filesystem::exists(p)) missing += (missing.empty() ? "" : ", ") + p;
         }
         if (inputs.empty() || !missing.empty()) {
-            r.update(shim::error_result(shim::sdk_error_name(1), "file not found: " + missing));
+            r.update(shim::error_result(shim::sdk_error_name(static_cast<int>(ins::SDKErrorCode::E_OPEN_FILE)),
+                                        "file not found: " + missing));
             all_ok = false;
             results.push_back(r);
             continue;
         }
         ins::MediaFileInfo info{};
         if (!ins::GetMediaFileInfo(inputs, info)) {
-            r.update(shim::error_result(shim::sdk_error_name(2), "GetMediaFileInfo returned false"));
+            r.update(shim::error_result(shim::sdk_error_name(static_cast<int>(ins::SDKErrorCode::E_PARSE_METADATA)),
+                                        "GetMediaFileInfo returned false"));
             all_ok = false;
         } else {
             r["ok"] = true;

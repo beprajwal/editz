@@ -194,9 +194,12 @@ def relink(
     """Re-point source links whose files moved (e.g. a card copied to another drive)."""
     _, project = _project(name)
     try:
-        relinked, missing = relink_sources(project, folder)
+        relink_warnings: list[str] = []
+        relinked, missing = relink_sources(project, folder, relink_warnings)
     except ProjectError as e:
         raise _fail(str(e)) from e
+    for w in relink_warnings:
+        typer.echo(f"  ! {w}", err=True)
     for n in relinked:
         typer.echo(f"  relinked {n}")
     for n in missing:
@@ -242,13 +245,21 @@ def telemetry(project_name: ProjectArg, force: ForceOpt = False) -> None:
             if not done:
                 run.skip("telemetry exists for every source")
     except (TelemetryError, ProjectError) as e:
+        if isinstance(e, TelemetryError):
+            _print_telemetry(e.done)
         raise _fail(str(e)) from e
-    for s in done:
-        c = s["counts"]
-        typer.echo(f"{s['source']}: {s['camera_type']} fw {s['firmware']}: gyro {c['gyro']}, gps {c['gps']}, "
-                   f"exposure {c['exposure']}")
+    _print_telemetry(done)
     if not done:
         typer.echo("telemetry up to date")
+
+
+def _print_telemetry(done: list[dict]) -> None:
+    for s in done:
+        c = s["counts"]
+        for w in s.get("warnings", []):
+            typer.echo(f"  ! {s['source']}: {w}", err=True)
+        typer.echo(f"{s['source']}: {s['camera_type']} fw {s['firmware']}: gyro {c['gyro']}, gps {c['gps']}, "
+                   f"exposure {c['exposure']}")
 
 
 def _read_jobs(path: Path) -> list[StitchJob]:
