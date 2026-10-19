@@ -55,19 +55,20 @@ def test_join_graph_keeps_the_cut_timeline():
     assert "[j1][t2]concat=n=2:v=1:a=0,settb=1/30[j2]" in g and g.endswith("trim=end_frame=200,setpts=N/(30*TB),format=yuv420p[v]")
 
 
-def test_whip_sweep_meets_at_the_cut():
-    assert sweep_total(0.0, 90.0, "right") == 450.0  # under MIN_SWEEP: once round as well
-    assert sweep_total(0.0, 150.0, "right") == 150.0
-    assert sweep_total(0.0, 150.0, "left") == -210.0
-    assert sweep_total(10.0, 20.0, "left") == -350.0  # close views: a full extra turn
+def test_whip_sweep_stays_off_the_back_of_the_sphere():
+    assert sweep_total(0.0, 90.0, "left") == 90.0  # one continuous pan, the short way
+    assert sweep_total(0.0, -50.0, "right") == -50.0
+    assert sweep_total(0.0, 10.0, "right") == 70.0  # views too close: a fixed pan out and in
+    assert sweep_total(0.0, 170.0, "left") == -70.0  # too far: never sweep across the rider behind the camera
     poses = [Pose(10.0, 0.0, 62.0)] * 5
-    total = sweep_total(10.0, 30.0, "right")
+    total = sweep_total(10.0, 80.0, "right")
     a = apply_sweep(poses, Sweep(tail=3, tail_deg=total / 2))
-    b = apply_sweep([Pose(30.0, 0.0, 62.0)] * 5, Sweep(head=3, head_deg=-total / 2))
-    assert a[:2] == poses[:2] and b[3:] == [Pose(30.0, 0.0, 62.0)] * 2
-    assert (a[-1].yaw - b[0].yaw) % 360 == pytest.approx(0, abs=1e-3)
+    b = apply_sweep([Pose(80.0, 0.0, 62.0)] * 5, Sweep(head=3, head_deg=-total / 2))
+    assert a[:2] == poses[:2] and b[3:] == [Pose(80.0, 0.0, 62.0)] * 2
+    assert (a[-1].yaw - b[0].yaw) % 360 == pytest.approx(0, abs=1e-3)  # continuous at the cut
     steps = [abs(((a[k + 1].yaw - a[k].yaw) + 180) % 360 - 180) for k in range(1, 4)]
     assert steps == sorted(steps)  # accelerates into the cut
+    assert max(abs(p.yaw - 10.0) for p in a) <= 35.0 + 1e-6
 
 
 CLIPS3 = [{"id": "a", "source": SID, "frames": [0, 20]},

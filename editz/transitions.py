@@ -6,8 +6,9 @@ and its sync with the music. A transition of d frames (even) into clip i:
   frames before its start (tpad clone: the clips are not lengthened in the source), and xfade crosses them over
   d frames from (start of i - d/2). Total length: (S + d/2) + (d/2 + N) - d = S + N, exactly the cut timeline.
 - whip (clips of one source): no overlap at all. Reframe turns the last d/2 output frames of clip i-1 and the first
-  d/2 of clip i into a fast yaw sweep (accelerating out, decelerating in) that meets at the cut, so the camera
-  really pans across the sphere from one clip's view to the next; compose adds horizontal motion blur there.
+  d/2 of clip i into a fast yaw sweep (accelerating out, decelerating in), so the camera really pans across the
+  sphere: from one clip's view to the next when they are 40-120 degrees apart, else a 70 degree pan out of one and
+  into the other (never round the back, where a bike-mounted camera sees the rider); compose adds motion blur.
 The length is `frames`, else `beats` x the track's beat period (DEFAULT_BEATS), made even and at most the
 shorter neighbouring clip (and MAX_FRAMES).
 """
@@ -24,7 +25,8 @@ SLIDES = {"left": "smoothleft", "right": "smoothright", "up": "smoothup", "down"
 DEFAULT_BEATS = {"dissolve": 0.5, "slide": 0.5, "zoom": 0.5, "blur": 0.5, "whip": 0.25}
 FALLBACK_FRAMES = 8  # without a beat grid
 MAX_FRAMES = 30
-MIN_SWEEP = 120.0  # degrees: a whip turns at least this far (a full extra turn when the views are close)
+WHIP_MIN, WHIP_MAX = 40.0, 120.0  # degrees between the two views for one continuous pan
+WHIP_DEG = 70.0  # otherwise: a pan this wide (half out of one clip, half into the next), never round the back
 BLUR_LIGHT, BLUR_HEAVY = 0.025, 0.07  # gblur sigma as a share of the frame width, outer / inner half of a whip
 
 
@@ -133,14 +135,14 @@ class Sweep:
 
 
 def sweep_total(yaw_from: float, yaw_to: float, direction: str) -> float:
-    """Degrees to turn from one view to the next (+ = right), at least MIN_SWEEP, the way `direction` says."""
+    """Degrees the whip turns (+ = right). When the two views are WHIP_MIN..WHIP_MAX apart, the short way: one
+    continuous pan from the first view to the second. Otherwise (views nearly the same, or far apart, which on a
+    bike-mounted camera would sweep across the rider) a fixed WHIP_DEG pan the way `direction` says, out of one
+    view and into the other; the jump at the cut is hidden in the motion blur at full speed."""
     delta = wrap_yaw(yaw_to - yaw_from)
-    sign = 1.0 if direction == "right" else -1.0
-    if delta * sign < 0:
-        delta += 360.0 * sign
-    if abs(delta) < MIN_SWEEP:
-        delta += 360.0 * sign
-    return delta
+    if WHIP_MIN <= abs(delta) <= WHIP_MAX:
+        return delta
+    return WHIP_DEG if direction == "right" else -WHIP_DEG
 
 
 def sweeps(plan: ReelPlan, first_last: dict[str, tuple[Pose, Pose]], src_fps: dict[str, float],
