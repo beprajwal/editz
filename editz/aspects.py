@@ -91,6 +91,13 @@ def _check_size(value: tuple[int, int]) -> tuple[int, int]:
 Size = Annotated[tuple[int, int], BeforeValidator(_parse_size), AfterValidator(_check_size)]
 
 
+def fit_long(size: tuple[int, int], long: int) -> tuple[int, int]:
+    """Scale a frame size so its long side is `long` (even sides): preview and agent-view sizes."""
+    w, h = size
+    k = long / max(w, h)
+    return max(2, round(w * k / 2) * 2), max(2, round(h * k / 2) * 2)
+
+
 def check_size_matches(aspect: str, size: tuple[int, int]) -> None:
     w, h = size
     if abs((w / h) / ratio(aspect) - 1) > SIZE_TOLERANCE:

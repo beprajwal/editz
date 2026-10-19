@@ -14,7 +14,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_valida
 
 from editz.agents.runner import ImageBlock, ImageBudget, ToolResult, ToolSpec, errors_of, scrub, tool_schema
 from editz.agents.stills import StitchedClip, stitched_view
+from editz.aspects import DEFAULT_ASPECT, Aspect, fit_long
 from editz.beats import BeatsError, beats_for
+from editz.camera import lens
 from editz.config import Config, fonts_root, luts_root, music_root
 from editz.edit import ClipId, LookName
 from editz.fonts import FontError, find_family
@@ -43,7 +45,8 @@ class ToolContext:
     cfg: Config
     out_dir: Path
     budget: ImageBudget
-    platforms: list[str] = field(default_factory=list)
+    platforms: list[str] = field(default_factory=list)  # the platforms of `aspect`
+    aspect: str = DEFAULT_ASPECT  # the reel's own output format (Plan 5)
     _n: int = 0
 
     def roots(self) -> dict[str, str]:
@@ -140,22 +143,23 @@ def text_preview_tool(ctx: ToolContext, stills: dict[str, Path]) -> ToolSpec:
         specs = [TextSpec("hook", a.hook, display, position="middle")]
         if a.caption:
             specs.append(TextSpec("caption", a.caption, body, position="bottom"))
-        zone = safe_zone_for(ctx.cfg, ctx.platforms)
+        zone = safe_zone_for(ctx.cfg, ctx.platforms, ctx.aspect)
+        size = fit_long(ctx.cfg.output.size(ctx.aspect), 960)  # 540x960 for 9:16
         out = ctx.out("text")
         taken = False
         try:
             if not ctx.budget.take():
                 report = text_preview(still, out, specs, ctx.cfg, fonts_root(ctx.cfg), zone, ctx.platforms,
-                                      size=(540, 960), render=False)
+                                      size=size, render=False, aspect=ctx.aspect)
                 return ToolResult(json.dumps({"note": "image budget used up: layout only", "items": report["items"]}))
             taken = True
             report = text_preview(still, out, specs, ctx.cfg, fonts_root(ctx.cfg), zone, ctx.platforms,
-                                  size=(540, 960))
+                                  size=size, aspect=ctx.aspect)
         except TextError as e:  # no libass: layout and contrast only
             if taken:  # refund only an image that was actually taken
                 ctx.budget.left += 1
             report = text_preview(still, out, specs, ctx.cfg, fonts_root(ctx.cfg), zone, ctx.platforms,
-                                  size=(540, 960), render=False)
+                                  size=size, render=False, aspect=ctx.aspect)
             return ToolResult(json.dumps({"note": f"not rendered ({e})", "items": report["items"]}))
         return _image(ctx, out, f"text preview on {a.still}", {"items": report["items"]})
 
@@ -230,17 +234,24 @@ class ViewArgs(BaseModel):
     yaw: Annotated[float, Field(ge=-180, le=180)]
     pitch: Annotated[float, Field(ge=-90, le=90)]
     fov: Annotated[float, Field(ge=20, le=120)] = 70.0
+    aspect: Aspect | None = None  # an output format of the reel (default: its own)
 
 
-def stitched_view_tool(ctx: ToolContext, clips: dict[str, StitchedClip]) -> ToolSpec:
+def stitched_view_tool(ctx: ToolContext, clips: dict[str, StitchedClip], formats: list[str] | None = None) -> ToolSpec:
+    formats = formats or [ctx.aspect]
+
     def run(a: ViewArgs) -> ToolResult:
         clip = _lookup(clips, a.clip, "clip")
+        fmt = a.aspect or ctx.aspect
+        if fmt not in formats:
+            raise ValueError(f"aspect {fmt} is not a format of this reel ({', '.join(formats)})")
         if not ctx.budget.take():
             return _no_budget()
+        size = fit_long(ctx.cfg.output.size(fmt), 480)  # 270x480 for 9:16
         out = ctx.out(f"view-{a.clip}")
-        stitched_view(ctx.project, clip, a.t, a.yaw, a.pitch, a.fov, out)
+        stitched_view(ctx.project, clip, a.t, a.yaw, a.pitch, lens(a.fov, *size).h_fov, out, size=size)
         t = clip.frame_at(a.t) / clip.fps
-        return _image(ctx, out, f"clip {a.clip} at {t:.2f}s yaw {a.yaw:g} pitch {a.pitch:g} fov {a.fov:g}",
+        return _image(ctx, out, f"clip {a.clip} at {t:.2f}s yaw {a.yaw:g} pitch {a.pitch:g} fov {a.fov:g} in {fmt}",
                       {"t_used": round(t, 3)})
 
     return _tool("stitched_view", DOCS["stitched_view"], ViewArgs, run, ctx)

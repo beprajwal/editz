@@ -362,6 +362,7 @@ class AgentsConfig(BaseModel):
     look_stills: int = Field(3, ge=1, le=6)  # Colorist pass 2: reframed stills per reel
     qa_fps: float = Field(2.0, gt=0, le=10)  # draft sampling for QA (lowered to fit qa.max_images)
     qa_width: int = Field(360, ge=90, le=1080, multiple_of=2)
+    qa_min_frames_per_format: int = Field(3, ge=1, le=20)  # QA fails before the call if qa.max_images can't cover it
     max_overlap: float = Field(0.25, ge=0, le=1)  # share of a reel's source time another reel may reuse
     max_snap_s: float = Field(0.35, ge=0, le=2)  # how far snapping may move a cut to land on a beat
     hook_max_s: float = Field(2.5, gt=0, le=10)  # the hook must be over by then (spec eval)

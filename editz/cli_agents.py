@@ -17,7 +17,7 @@ from editz.agents.sdk import SdkRunner
 from editz.agents.select import AGENTS, RUNNERS, RoutedRunner, make_runner, resolve
 from editz.agents.usage import BudgetExceeded
 from editz.cli import ProjectArg, _fail, _load_config, _project, app
-from editz.cli_reel import parse_captions
+from editz.cli_reel import parse_captions, parse_formats
 from editz.config import configured_prices, luts_root, music_root
 from editz.library import LibraryError, load_entry
 from editz.music import MusicError, resolve_track
@@ -148,6 +148,8 @@ def run_cmd(
                                          "run (budget and runner included).")] = False,
     override_options: Annotated[bool, typer.Option("--override-options", help="With --resume: let the flags "
                                                    "given now replace the saved ones.")] = False,
+    aspects: Annotated[str | None, typer.Option("--aspects", help="Output formats, e.g. 9:16,16:9,4:5; the first is "
+                                                "the one composed for (default: [output] default_aspect).")] = None,
 ) -> None:
     """Run the whole pipeline with the agents, from footage to per-platform exports."""
     cfg, project = _project(project_name)
@@ -167,6 +169,7 @@ def run_cmd(
     opts = _options(cfg, project, from_stage, auto, length, reels, use, must, look, font, captions, music,
                     platforms, platform)
     resume_cmd = resume_command(project.name)
+    opts.aspects = parse_formats(aspects, None) or []  # Plan 5
     try:
         names = resolve(cfg, runner)
         routed = RoutedRunner(names, _factory(cfg, project, resume_cmd))
