@@ -24,7 +24,7 @@ BASE_NOTE = ("base colour is an ffmpeg approximation of MediaSDK's params; the e
              "stitch-frames")
 # Thumbnail background when [looks] reference_still is unset: four-colour gradient + a grey ramp strip.
 REFERENCE_CARD = (
-    "gradients=s=640x300:c0=0x1b2a49:c1=0xf2c38b:c2=0xd1495b:c3=0x00798c:n=4:x0=0:y0=0:x1=640:y1=300:speed=0"
+    "gradients=s=640x300:c0=0x1b2a49:c1=0xf2c38b:c2=0xd1495b:c3=0x00798c:n=4:x0=0:y0=0:x1=640:y1=300:speed=0.00001"
     ",format=rgb24[g];color=s=640x60,format=gray,geq=lum='X/W*255',format=rgb24[r];[g][r]vstack"
 )
 
