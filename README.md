@@ -117,16 +117,48 @@ uv run editz compose trip --reel 1                  # speed ramps, look, caption
 uv run editz export trip --reel 1 --platforms reels,shorts,tiktok
 ```
 
-Let the agents make the reels (needs `ANTHROPIC_API_KEY` in the environment):
+Let the agents make the reels. They can run four ways (`[agents] runner`, or `editz run --runner`):
+
+| Runner | Pays with | Needs | Isolation of the agent sessions |
+| --- | --- | --- | --- |
+| `claude-code` | your Claude Code login | `claude` logged in | no built-in tools, only editz's MCP tools, no user settings/hooks/plugins/CLAUDE.md (checked from the session's init message); runs under your `~/.claude` login |
+| `codex` | your Codex login | `codex` logged in | `--ignore-user-config`, read-only sandbox, approvals never, shell/web/image tools off, only editz's MCP tools (code-mode host and a blocked apply_patch remain) |
+| `sdk` | `ANTHROPIC_API_KEY` | `uv sync --extra agents` | the strictest: `--bare`, its own config dir, no built-in tools |
+| `interactive` | the Claude Code or Codex session you're in | Claude Code or Codex | subagents get only their editz MCP tools; the session itself keeps its own permission settings |
+
+`auto` (the default) picks `claude-code`, else `codex`, else `sdk`, whichever is installed and logged in.
 
 ```bash
-uv sync --extra agents                  # Claude Agent SDK 0.2.163 (bundles its own Claude Code CLI)
-uv run editz agents check               # SDK, API key, models and budgets (no API calls)
+uv sync --extra agents                  # Claude Agent SDK 0.2.163, for the sdk runner
+uv run editz agents check               # which runner each agent gets; logins, extras, models, budgets (no model calls)
 uv run editz run trip                   # stops at two checkpoints: review/plan.html, review/reel-<n>.html
-uv run editz run trip --auto --reels 3 --length 25 --platforms reels,shorts --budget-usd 8
+uv run editz run trip --runner codex --auto --reels 3 --length 25 --platforms reels,shorts
 uv run editz run trip --from cameraman  # redo from a stage (finished stages are skipped otherwise)
-uv run editz agents eval trip --runs 3  # Scout + Director evals (real API calls, capped by --budget-usd)
+uv run editz agents eval trip --runs 3  # Scout + Director evals (real model calls, capped by --budget-usd)
 ```
+
+Inside a Claude Code session, `/editz-reel trip` runs everything there: `editz run trip --runner interactive`
+exits with code 10 when an agent task waits (the skill dispatches the matching `editz-<agent>` subagent, which
+talks to `editz mcp-serve --interactive` from `.mcp.json`) and 11 at a checkpoint (it shows you the plan or the
+draft and records your answer with `editz checkpoint trip --approve | --edit | --feedback "..." | --look <name>`),
+then carries on with `editz run trip --resume` (same options, budget and runner) until the export is done.
+`editz agents pending trip` shows what is waiting. In Codex, start the session with `uv run editz agents codex`
+and follow `AGENTS.md`. Outside this repo (an installed editz or the standalone binary), run
+`editz agents export-defs` in the folder you open Claude Code in: it writes the subagents and merges the
+`editz_<agent>` servers into that folder's `.mcp.json`.
+
+The runners work the same on macOS and Linux (x86_64 and arm64): `claude` and `codex` are found on PATH or in
+their installers' usual folders, the MCP server is editz itself (`editz mcp-serve`, standard library only, so the
+standalone binary needs nothing extra), and `editz agents check` runs `editz mcp-serve --selftest`.
+
+Budgets are hard stops per run (`[agents] max_usd_per_run`, `max_tokens_per_run`) and per call (`max_usd`,
+`max_tokens`, `max_turns`, `timeout_s`). The dollars are estimates: the SDK's (sdk), Claude Code's list-price
+figure (claude-code; a subscription isn't billed per call), or, for calls that report tokens but no cost
+(codex), tokens × `[agents.prices]`, else the call's whole `max_usd`: unknown cost is never free.
+`usage.json` records each call's `cost_source`. Interactive sessions report nothing to editz; their own
+limits apply. `editz agents check` prints all of this for your config. Using a consumer subscription or login through automated, headless CLI calls may be
+governed by the provider's terms of use and plan limits; check Anthropic's and OpenAI's current terms for your
+plan before relying on it.
 
 Measure stitch speed on your machine:
 
@@ -188,6 +220,8 @@ uv run pytest           # unit tests; no container or footage needed
 EDITZ_NETWORK_TESTS=1 uv run pytest -m network   # real `fonts sync` from GitHub (~1 min)
 EDITZ_LIVE_AGENTS=1 uv run pytest -m live_agents   # real Claude calls, one tiny reel, capped at $1 (needs ANTHROPIC_API_KEY)
 EDITZ_BIN=<path to editz-bin> uv run pytest -m binary tests/test_binary.py   # smoke-test a standalone binary
+EDITZ_LIVE_CLAUDE_CODE=1 uv run pytest -m live_claude_code   # the same reel through your Claude Code login
+EDITZ_LIVE_CODEX=1 uv run pytest -m live_codex                # the same reel through your Codex login
 ```
 
 - `editz/` is the CLI (typer + pydantic). It contains pure argv builders, injectable runners, and Ctrl-C handling that stops containers cleanly. Beat analysis is numpy-only (`editz/beatnp.py`); librosa is an optional comparison backend.
@@ -229,6 +263,7 @@ Brand assets live in `docs/assets/`: `logo.svg`, `banner.svg` (README header), `
 | 2c | Looks and `.cube` LUT library, font library, text previews | ✅ done |
 | 2d | `reframe`, `compose` (dynamic captions, beat sync), `export` | ✅ done (real X5 reel exported for all three platforms) |
 | 3 | Agent orchestrator, five subagents, checkpoints, `--reels` / `--auto` | ✅ done (scripted agents end to end; live run opt-in) |
+| 4 | Agents without an API key: `claude-code`, `codex` and `interactive` runners, `editz mcp-serve`, `/editz-reel` | planned |
 
 ## Notes
 
