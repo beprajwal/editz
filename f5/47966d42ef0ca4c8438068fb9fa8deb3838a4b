@@ -1,0 +1,29 @@
+.github/workflows/binary.yml
+  s_e84bd860941f2b::t_abc566fd2f381d 3-4,6
+.github/workflows/ci.yml
+  s_e84bd860941f2b::t_563b5b4e4f4353 3-4,6,22,54
+.github/workflows/release.yml
+  s_e84bd860941f2b::t_d4b09dddb06630 3,5-9,20-22,25-26,35-36,40,55-57,73
+pyproject.toml
+  s_e84bd860941f2b::t_beb0453cb79e26 31
+tests/test_workflows.py
+  s_e84bd860941f2b::t_a0b70efaddcc20 1-31
+uv.lock
+  s_e84bd860941f2b::t_cd54d0b1bf6e12 590,611
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f547966d42ef0ca4c8438068fb9fa8deb3838a4b",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
