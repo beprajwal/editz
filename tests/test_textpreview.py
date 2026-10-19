@@ -31,7 +31,23 @@ def test_has_ass_filter():
     assert not has_ass_filter("x", lambda cmd, t, i: (127, b"", "not found"))
 
 
-def test_libass_ffmpeg_resolution():
+def _platform(monkeypatch, name: str) -> None:
+    import types
+
+    import editz.textpreview as tp
+
+    monkeypatch.setattr(tp, "sys", types.SimpleNamespace(platform=name))
+
+
+def test_libass_hint_per_os(monkeypatch):
+    _platform(monkeypatch, "linux")
+    with pytest.raises(TextError, match="apt-get install ffmpeg") as e:
+        libass_ffmpeg(None, _runner(set()), is_file=lambda p: False)
+    assert "brew" not in str(e.value)
+
+
+def test_libass_ffmpeg_resolution(monkeypatch):
+    _platform(monkeypatch, "darwin")
     full = str(FFMPEG_FULL)
     assert libass_ffmpeg(None, _runner({full, "ffmpeg"}), is_file=lambda p: True) == full
     assert libass_ffmpeg(None, _runner({"ffmpeg"}), is_file=lambda p: False) == "ffmpeg"

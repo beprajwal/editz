@@ -94,7 +94,12 @@ def test_text_preview_bad_position(tmp_path: Path):
     assert result.exit_code == 2 and "fractions" in result.output
 
 
-def test_doctor_text_checks(tmp_path: Path):
+def test_doctor_text_checks(tmp_path: Path, monkeypatch):
+    import types
+
+    import editz.textpreview as tp
+
+    monkeypatch.setattr(tp, "sys", types.SimpleNamespace(platform="darwin"))
     def run(cmd, timeout, stdin):
         return 0, b" T.C ass  V->V  Render ASS subtitles\n", ""
 
