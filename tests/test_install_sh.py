@@ -31,6 +31,7 @@ echo "uv $*" >> {log}
     _exe(bin_ / "editz", 'echo "editz v0.1.0"\n')
     _exe(bin_ / "ffmpeg", 'echo " .. ass V->V Render ASS"\n')
     _exe(bin_ / "container", "exit 0\n")
+    _exe(bin_ / "curl", "exit 22\n")  # no network: the tap and every other download fail unless a test overrides it
     _exe(bin_ / "gh", "exit 1\n")  # unauthenticated unless a test overrides it
     e = {"PATH": f"{bin_}:/usr/bin:/bin", "HOME": str(tmp_path), "TMPDIR": str(tmp_path), "LOG": str(log)}
     return e, bin_, tmp_path
@@ -66,6 +67,7 @@ def test_dry_run_with_wheel_changes_nothing(env):
 
 
 def test_installs_wheel_from_release_url(env):
+    (env[1] / "curl").unlink()  # real curl for file://
     base = env[2] / "rel"
     (base / "v0.1.0").mkdir(parents=True)
     (base / "v0.1.0" / WHEEL).write_bytes(b"wheel")
@@ -74,6 +76,22 @@ def test_installs_wheel_from_release_url(env):
     assert r.returncode == 0, r.stderr
     assert "release v0.1.0" in r.stdout and "installed: editz v0.1.0" in r.stdout
     assert "uv tool install --force editz @ " in _uv_calls(env) and WHEEL in _uv_calls(env)
+
+
+def test_public_tap_is_the_default_source(env):
+    _, bin_, _ = env
+    _exe(bin_ / "curl", f'''
+out=""; url=""
+while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift ;; http*) url="$1" ;; esac; shift; done
+case "$url" in
+  https://api.github.com/repos/beprajwal/homebrew-tap/releases*) printf '[{{"tag_name": "editz-v0.2.0"}},\\n{{"tag_name": "editz-v0.1.0"}}]' ;;
+  https://github.com/beprajwal/homebrew-tap/releases/download/editz-v0.2.0/editz-0.2.0-py3-none-any.whl) echo w > "$out" ;;
+  *) exit 22 ;;
+esac
+''')
+    r = _run(env)
+    assert r.returncode == 0, r.stderr
+    assert "release v0.2.0" in r.stdout and "editz-0.2.0-py3-none-any.whl" in _uv_calls(env)
 
 
 def test_gh_download_path(env):
@@ -117,7 +135,6 @@ esac
 
 def test_private_repo_without_auth_explains(env):
     _, bin_, _ = env
-    _exe(bin_ / "curl", "exit 22\n")
     r = _run(env, "--version", "v0.1.0")
     assert r.returncode == 1
     assert "private" in r.stderr and "gh auth login" in r.stderr and "GITHUB_TOKEN" in r.stderr
