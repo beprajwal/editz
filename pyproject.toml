@@ -9,7 +9,6 @@ dependencies = [
     "pydantic>=2.7",
     "pyarrow>=17",
     "numpy>=2",
-    "librosa>=1.0,<1.1",
     "fonttools>=4.60",
 ]
 
@@ -17,6 +16,9 @@ dependencies = [
 editz = "editz.cli:main"
 
 [project.optional-dependencies]
+librosa = [
+    "librosa>=1.0,<1.1",
+]
 vision = [
     "lap>=0.5.12",
     "ultralytics==8.4.182",
@@ -26,7 +28,7 @@ agents = [
 ]
 
 [dependency-groups]
-dev = ["pytest>=8"]
+dev = ["pytest>=8", "librosa>=1.0,<1.1"]
 
 [build-system]
 requires = ["hatchling"]

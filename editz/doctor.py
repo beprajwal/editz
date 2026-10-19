@@ -208,10 +208,12 @@ def analysis_checks(
     weights: Path, find_spec: Callable[[str], object | None] = importlib.util.find_spec,
     run: Runner | None = None,
 ) -> list[Check]:
-    """Host-side analysis dependencies: librosa (required), the optional `vision` extra and, when a runner
+    """Host-side analysis dependencies: the numpy beat backend (always there; librosa is an optional extra for
+    comparison), the optional `vision` extra and, when a runner
     is given, the ffmpeg filters/encoder the analysis stages use."""
     has_librosa = find_spec("librosa") is not None
-    checks = [Check("librosa", has_librosa, "" if has_librosa else "missing: run `uv sync`")]
+    extra = "; librosa also available (beat_backend = \"librosa\")" if has_librosa else ""
+    checks = [Check("beat analysis", True, f"editz (numpy){extra}")]
     if run is not None:
         checks += ffmpeg_checks(run)
     if find_spec("ultralytics") is None:

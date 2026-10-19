@@ -1,7 +1,7 @@
 """editz beats: beat grid, downbeats, phrases, drops and an energy curve for one track (cached by file hash).
 
-Audio is decoded by ffmpeg (any format it reads) to 22.05 kHz mono float PCM, then analysed with
-librosa. librosa is imported lazily so other commands don't pay its start-up cost.
+Audio is decoded by ffmpeg (any format it reads) to 22.05 kHz mono float PCM, then analysed by a backend:
+"editz" (numpy only, editz/beatnp.py; the default) or "librosa" (optional extra, for comparison; imported lazily).
 - bpm: 60 / median 8-beat span / 8. Beat times are quantised to the 23 ms hop, so single intervals are
   too coarse; librosa's tempogram estimate is coarser still (117.5 for a 120 BPM click).
 - downbeats: every 4th beat, starting at whichever of the 4 phases has the strongest onsets (4/4 assumed).
@@ -25,7 +25,22 @@ from editz.signals import per_second
 SR = 22050
 HOP = 512
 ENERGY_HZ = 10
-ANALYSIS_VERSION = 1
+ANALYSIS_VERSION = 2
+Backend = Literal["editz", "librosa"]
+
+
+def resolve_backend(name: str = "auto") -> Backend:
+    """[music] beat_backend: auto and editz are the numpy backend; librosa needs the optional extra (no fallback)."""
+    if name in ("auto", "editz"):
+        return "editz"
+    if name == "librosa":
+        import importlib.util
+
+        if importlib.util.find_spec("librosa") is None:
+            raise BeatsError("beat_backend = \"librosa\" needs the librosa extra: install it (`uv sync --extra librosa`) "
+                             "or set beat_backend = \"editz\"")
+        return "librosa"
+    raise BeatsError(f"unknown beat backend {name!r} (auto, editz or librosa)")
 
 
 class BeatsError(Exception):
@@ -35,7 +50,8 @@ class BeatsError(Exception):
 class BeatInfo(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    version: Literal[1] = 1
+    version: Literal[2] = 2
+    backend: Backend = "editz"
     sha256: str
     duration_s: float
     bpm: float
@@ -102,51 +118,64 @@ def snap(times: list[float], grid: np.ndarray, tolerance: float = 0.5) -> list[f
     return out
 
 
-def analyse(y: np.ndarray, sha: str) -> BeatInfo:
+def _librosa_analysis(y: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     import librosa  # lazy: ~1 s import
 
+    onset = librosa.onset.onset_strength(y=y, sr=SR, hop_length=HOP)
+    tempo, frames = librosa.beat.beat_track(onset_envelope=onset, sr=SR, hop_length=HOP)
+    rms = librosa.feature.rms(y=y, hop_length=HOP)[0]
+    return onset, frames, rms, np.atleast_1d(tempo)[:1]
+
+
+def analyse(y: np.ndarray, sha: str, backend: Backend = "editz") -> BeatInfo:
     duration = len(y) / SR
     if not np.isfinite(y).all() or float(np.abs(y).max()) < 1e-4:
         raise BeatsError("the track is silent (or not valid audio): no beat to find")
-    onset = librosa.onset.onset_strength(y=y, sr=SR, hop_length=HOP)
-    tempo, frames = librosa.beat.beat_track(onset_envelope=onset, sr=SR, hop_length=HOP)
-    beats = librosa.frames_to_time(frames, sr=SR, hop_length=HOP)
+    if backend == "librosa":
+        onset, frames, rms, tempo = _librosa_analysis(y)
+        tempo_bpm = float(tempo[0]) if len(tempo) else 0.0
+    else:
+        from editz.beatnp import analyse_audio
+
+        onset, frames, rms, tempo_bpm = analyse_audio(y, SR, HOP)
+    frames = np.asarray(frames, dtype=int)
+    beats = frames * HOP / SR
     if len(beats) >= 2:
         k = min(8, len(beats) - 1)
         bpm = 60.0 / float(np.median((beats[k:] - beats[:-k]) / k))
     else:
-        bpm = float(np.atleast_1d(tempo)[0])
+        bpm = tempo_bpm
     if not np.isfinite(bpm) or bpm <= 0:
         raise BeatsError("no beat found in this track (silence or no rhythm)")
     strength = onset[np.minimum(frames, len(onset) - 1)] if len(frames) else np.array([])
     phase = downbeat_phase(strength) if len(beats) >= 4 else 0
     downbeats = beats[phase::4]
-    rms = librosa.feature.rms(y=y, hop_length=HOP)[0]
-    rms_t = librosa.frames_to_time(np.arange(len(rms)), sr=SR, hop_length=HOP)
+    rms_t = np.arange(len(rms)) * HOP / SR
     blocks = per_second(rms_t * ENERGY_HZ, rms, max(1, int(np.ceil(duration * ENERGY_HZ))), "mean")
     energy = smooth(blocks, ENERGY_HZ)
     peak = float(energy.max()) if len(energy) else 0.0
     energy = energy / peak if peak > 0 else energy
     r = lambda xs: [round(float(x), 3) for x in xs]  # noqa: E731
     return BeatInfo(
-        sha256=sha, duration_s=round(duration, 3), bpm=round(bpm, 1), beats=r(beats), downbeats=r(downbeats),
-        phrases=r(downbeats[::4]), drops=r(snap(find_drops(energy, ENERGY_HZ), beats)), energy=r(energy),
-        energy_mean=round(float(energy.mean()) if len(energy) else 0.0, 3),
+        backend=backend, sha256=sha, duration_s=round(duration, 3), bpm=round(bpm, 1), beats=r(beats),
+        downbeats=r(downbeats), phrases=r(downbeats[::4]), drops=r(snap(find_drops(energy, ENERGY_HZ), beats)),
+        energy=r(energy), energy_mean=round(float(energy.mean()) if len(energy) else 0.0, 3),
     )
 
 
-def beats_for(path: Path, cache_dir: Path, run: BytesRunner = run_bytes) -> BeatInfo:
-    """Analyse a track, reusing music/.cache/beats/<sha256>.json when the file content is unchanged."""
+def beats_for(path: Path, cache_dir: Path, run: BytesRunner = run_bytes, backend: str = "auto") -> BeatInfo:
+    """Analyse a track, reusing music/.cache/beats/<sha256>-<backend>.json when the file content is unchanged."""
     if not path.is_file():
         raise BeatsError(f"no such track: {path}")
+    chosen = resolve_backend(backend)
     sha = file_sha256(path)
-    cache = cache_dir / f"{sha[:16]}.json"
+    cache = cache_dir / f"{sha[:16]}-{chosen}.json"
     if cache.exists():
         data = read_json(cache)
-        if data.get("version") == ANALYSIS_VERSION and data.get("sha256") == sha:
+        if data.get("version") == ANALYSIS_VERSION and data.get("sha256") == sha and data.get("backend") == chosen:
             return BeatInfo.model_validate(data)
     try:
-        info = analyse(decode_mono(path, run), sha)
+        info = analyse(decode_mono(path, run), sha, chosen)
     except FFmpegError as e:
         raise BeatsError(str(e)) from e
     write_json(cache, info.model_dump(mode="json"))

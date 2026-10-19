@@ -138,13 +138,13 @@ def test_runtime_version_reported_and_known_bug_noted():
 
 def test_analysis_checks_without_vision(tmp_path):
     checks = analysis_checks(tmp_path / "yolo26n.pt", find_spec=lambda name: object() if name == "librosa" else None)
-    assert [(c.name, c.ok) for c in checks] == [("librosa", True), ("vision extra", True)]
+    assert [(c.name, c.ok) for c in checks] == [("beat analysis", True), ("vision extra", True)]
     assert "uv sync --extra vision" in checks[1].detail
 
 
 def test_analysis_checks_with_vision_and_missing_librosa(tmp_path):
     checks = analysis_checks(tmp_path / "yolo26n.pt", find_spec=lambda name: None if name == "librosa" else object())
-    assert [(c.name, c.ok) for c in checks] == [("librosa", False), ("vision extra", True), ("YOLO weights", True)]
+    assert [(c.name, c.ok) for c in checks] == [("beat analysis", True), ("vision extra", True), ("YOLO weights", True)]
     assert "not downloaded yet" in checks[2].detail
 
 

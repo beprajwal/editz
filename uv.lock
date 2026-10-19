@@ -565,7 +565,6 @@ name = "editz"
 source = { editable = "." }
 dependencies = [
     { name = "fonttools" },
-    { name = "librosa" },
     { name = "numpy" },
     { name = "pyarrow" },
     { name = "pydantic" },
@@ -576,6 +575,9 @@ dependencies = [
 agents = [
     { name = "claude-agent-sdk" },
 ]
+librosa = [
+    { name = "librosa" },
+]
 vision = [
     { name = "lap" },
     { name = "ultralytics" },
@@ -583,6 +585,7 @@ vision = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "librosa" },
     { name = "pytest" },
 ]
 
@@ -591,17 +594,20 @@ requires-dist = [
     { name = "claude-agent-sdk", marker = "extra == 'agents'", specifier = "==0.2.163" },
     { name = "fonttools", specifier = ">=4.60" },
     { name = "lap", marker = "extra == 'vision'", specifier = ">=0.5.12" },
-    { name = "librosa", specifier = ">=1.0,<1.1" },
+    { name = "librosa", marker = "extra == 'librosa'", specifier = ">=1.0,<1.1" },
     { name = "numpy", specifier = ">=2" },
     { name = "pyarrow", specifier = ">=17" },
     { name = "pydantic", specifier = ">=2.7" },
     { name = "typer", specifier = ">=0.12" },
     { name = "ultralytics", marker = "extra == 'vision'", specifier = "==8.4.182" },
 ]
-provides-extras = ["agents", "vision"]
+provides-extras = ["agents", "librosa", "vision"]
 
 [package.metadata.requires-dev]
-dev = [{ name = "pytest", specifier = ">=8" }]
+dev = [
+    { name = "librosa", specifier = ">=1.0,<1.1" },
+    { name = "pytest", specifier = ">=8" },
+]
 
 [[package]]
 name = "filelock"

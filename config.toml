@@ -50,6 +50,7 @@ gl = "xvfb"                # "xvfb" (GLX on a virtual X server) or "egl" (surfac
 # jamendo_client_id = ""     # free at https://devportal.jamendo.com; needed by `editz music fetch`
 # fetch_max_pages = 5        # result pages `music fetch` may request to reach --limit
 # max_download_mb = 50       # per-track download cap
+# beat_backend = "auto"      # auto | editz (numpy, default) | librosa (optional: uv sync --extra librosa)
 
 [track]
 # model = "yolo26n.pt"       # under [paths] models_dir; ultralytics downloads it on first use
