@@ -11,7 +11,7 @@ track inside the app; `audio_cue.txt` says which track and from where.
 Every file is checked with ffprobe before the generation is published: H.264 High at the preset's level,
 yuv420p, size, constant frame rate, duration within one frame of the draft and under the platform's cap,
 `moov` before `mdat` (+faststart), AAC-LC 48 kHz stereo at the target loudness +-1 LU with the true peak at or under the ceiling, or no audio
-at all.
+at all; and the file has no black frames or black edges (editz.blackcheck: blackdetect + an edge-band check).
 
 Output formats (Plan 5): every (platform, format) pair is one file, made from that format's draft at its
 [output.sizes] size: a platform's own format keeps the plain name (reels.mp4, youtube.mp4, feed.mp4), another
@@ -34,6 +34,7 @@ from pathlib import Path
 from editz import generations
 from editz.aspects import DEFAULT_ASPECT
 from editz.audio import AudioError, loudness, renormalise
+from editz.blackcheck import BlackFrames, check_video, describe
 from editz.compose import ComposeError, load_draft, plan_digest
 from editz.config import Config, PlatformConfig, music_root
 from editz.fsutil import write_json
@@ -364,6 +365,11 @@ def run_export(project: Project, reel: int, cfg: Config, platforms: str | None =
                 audio.unlink()
             checks = {"file": check(file, p, out_size, duration, False, fps, run),
                       "silent": check(silent, p, out_size, duration, True, fps, run)}
+            try:  # no black frames or black edges anywhere (the owner's rule for every export)
+                black = check_video(file, float(out_fps(p, fps)), out_size, run)
+            except BlackFrames as e:
+                raise ExportError(f"{o.key}: {e}") from e
+            checks["file"]["black"] = {"ok": black["ok"], "got": describe(black)}
             bad = [f"{which}.{k}: {v['got']}" for which, c in checks.items() for k, v in c.items() if not v["ok"]]
             if bad:
                 raise ExportError(f"{o.key}: the export doesn't meet its preset: {'; '.join(bad)}")

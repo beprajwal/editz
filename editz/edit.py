@@ -167,6 +167,29 @@ class SpeedSegment(BaseModel):
         return self
 
 
+class Transition(BaseModel):
+    """How the cut INTO a clip is made (#37). `cut` is the default. Others are centred on the cut, so cut times,
+    the reel's length and A/V sync don't change: `dissolve`, `slide` (smooth push, `direction`), `zoom` and
+    `blur` cross the two clips with ffmpeg xfade; `whip` (clips from the same source) sweeps the 360 view fast
+    from one clip's direction to the next with motion blur. Length: `frames` (even), else `beats` of the track's
+    beat period (default half a beat; a quarter for whip)."""
+
+    model_config = STRICT
+
+    type: Literal["cut", "dissolve", "slide", "zoom", "blur", "whip"] = "cut"
+    frames: Annotated[int, Field(ge=2, le=30)] | None = None
+    beats: Annotated[float, Field(ge=0.125, le=2.0)] | None = None
+    direction: Literal["left", "right", "up", "down"] = "left"
+
+    @model_validator(mode="after")
+    def _one_length(self) -> "Transition":
+        if self.frames is not None and self.beats is not None:
+            raise ValueError("give a transition's frames or beats, not both")
+        if self.type == "whip" and self.direction in ("up", "down"):
+            raise ValueError("a whip pans left or right")
+        return self
+
+
 class ClipPlan(BaseModel):
     model_config = STRICT
 
@@ -178,6 +201,7 @@ class ClipPlan(BaseModel):
     frames: tuple[FrameNo, FrameNo] | None = None  # or [start, end) frames
     speed: Annotated[list[SpeedSegment], Field(max_length=MAX_SPEED)] = []
     intent: Annotated[str, Field(max_length=300)] = ""
+    transition: Transition | None = None  # into this clip, from the one before (None: a cut)
 
     @model_validator(mode="after")
     def _range(self) -> "ClipPlan":
@@ -402,6 +426,13 @@ class ReelPlan(BaseModel):
                 raise ValueError(f"cue {cue.text!r} uses unknown style {name!r}")
         if self.cues and self.fonts is None:
             raise ValueError("the plan has text cues but no fonts (set fonts.display and fonts.body)")
+        first = self.clips[0].transition
+        if first is not None and first.type != "cut":
+            raise ValueError("the first clip has no clip before it: its transition must be a cut")
+        for a, b in zip(self.clips, self.clips[1:]):
+            if b.transition is not None and b.transition.type == "whip" and a.source != b.source:
+                raise ValueError(f"clip {b.id}: a whip transition joins clips of the same source "
+                                 f"({a.source} -> {b.source})")
         if len(set(self.platforms)) != len(self.platforms):
             raise ValueError("platforms must not repeat")
         if self.platforms and self.platform:

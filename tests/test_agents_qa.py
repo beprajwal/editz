@@ -81,3 +81,11 @@ def test_qa_flags_graphics_outside_the_safe_zone_or_over_text():
     assert [(i.stage, i.severity, i.time_s) for i in issues] == [("director", "major", 1.0), ("director", "minor", 2.0)]
     assert "safe zone" in issues[0].issue and "overlaps text" in issues[1].issue
     assert all(i.aspect == "16:9" for i in qa.static_issues(report, "16:9"))
+
+
+def test_qa_reports_black_frames_from_compose():
+    base = {"beats": {"ok": True, "cuts": []}, "fits": {}, "music": {}, "captions": []}
+    edge = qa.static_issues({**base, "black": {"ok": False, "black": [], "edge_hits": 3, "summary": "3 edges"}})
+    frame = qa.static_issues({**base, "black": {"ok": False, "black": [[1.0, 1.1]], "edge_hits": 0, "summary": "x"}})
+    assert [(i.stage, i.severity) for i in edge] == [("cameraman", "major")] and frame[0].stage == "compose"
+    assert qa.static_issues({**base, "black": {"ok": True}}) == []

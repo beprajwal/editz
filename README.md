@@ -242,6 +242,21 @@ clear of subjects and text) or unset (the template's own); `animation` is `fade`
 and sanitised against a whitelist: no scripts, `foreignObject`, images, styles, event handlers, external
 `href`/`url()`, DOCTYPE or entities, and capped in size and element count.
 
+### Transitions
+
+Cuts are hard cuts unless a clip names a `transition` (into it from the clip before): `dissolve`, `slide`
+(`direction`), `zoom`, `blur` (ffmpeg `xfade`) or `whip`, a 360-native whip pan: between two clips of the same
+source, reframe sweeps the camera fast from the first clip's view to the second's and compose adds motion blur.
+Every transition is centred on its cut, so cuts stay on the beat and the reel keeps its exact frame count and
+sync; the length is `frames` (even) or `beats` of the track (default half a beat, a quarter for whip).
+
+```json
+{"id": "c04", "source": "VID_..._055", "in_s": 45.0, "out_s": 47.4, "transition": {"type": "whip", "direction": "right"}}
+```
+
+Compose and export check every video for black frames (`blackdetect`) and black edges; export refuses a file
+that has any.
+
 Measure stitch speed on your machine:
 
 ```bash

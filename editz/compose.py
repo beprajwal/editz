@@ -29,6 +29,7 @@ from pathlib import Path
 from editz import generations
 from editz.audio import AudioError, loudness, render_bed
 from editz.beats import BeatsError, beats_for
+from editz.blackcheck import BlackFrames, check_video, describe
 from editz.aspects import DEFAULT_ASPECT, slug
 from editz.camera import path_for
 from editz.captions import CaptionError, build_captions, load_tracks, subject_lookup
@@ -48,7 +49,8 @@ from editz.project import Project
 from editz.rate import fps_json, fps_str
 from editz.raster import BytesRunner, RasterError, chain, ffmpeg_argv, filter_path, render_to, run_bytes
 from editz.reel import ReelError, load_reel, plan_path, reel_dir, resolve_reel
-from editz.reframe import ReframeError, aspect_flag, check_formats, frame_times, load_reframed, plan_aspect
+from editz import transitions as trans
+from editz.reframe import ReframeError, aspect_flag, check_formats, clip_sweeps, frame_times, load_reframed, plan_aspect
 from editz.reframe import fingerprint as reframe_fingerprint
 from editz.textpreview import TextError, libass_ffmpeg
 from editz.timeline import ClipTiming, check_beats, cut_times, reel_timeline
@@ -108,8 +110,12 @@ def clip_graph(i: int, t: ClipTiming) -> str:
     return ";".join(lines)
 
 
-def video_graph(timings: list[ClipTiming], look: str) -> str:
-    """All clips, concatenated, graded: -> [v]."""
+def video_graph(timings: list[ClipTiming], look: str, trs: list | None = None, width: int = 1080) -> str:
+    """All clips, joined (cuts, or #37's transitions), graded: -> [v]."""
+    if trs:
+        total = sum(t.out_frames for t in timings)
+        return ";".join([clip_graph(i, t) for i, t in enumerate(timings)] + [trans.join_graph(
+            len(timings), [t.start_frame for t in timings], fps_str(timings[0].out_fps), trs, total, look, width)])
     cat = "".join(f"[c{i}]" for i in range(len(timings)))
     head = cat + (f"concat=n={len(timings)}:v=1:a=0," if len(timings) > 1 else "")
     return ";".join([clip_graph(i, t) for i, t in enumerate(timings)] + [f"{head}{chain(look, 'format=yuv420p')}[v]"])
@@ -303,6 +309,7 @@ class Prepared:
     video_fp: str
     track_shas: dict
     fp: str
+    transitions: list = None
 
 
 def prepare(project: Project, reel: int, cfg: Config, mode: str | Point | None = None, no_text: bool = False,
@@ -318,11 +325,12 @@ def prepare(project: Project, reel: int, cfg: Config, mode: str | Point | None =
         rgen, rmeta = load_reframed(project, reel, aspect)
     except ReframeError as e:
         raise ComposeError(str(e)) from e
+    swept = clip_sweeps(project, plan, camera, inputs, aspect, cfg)
     for inp in inputs:
         cid = inp.clip.id
         meta = rmeta["clips"].get(cid)
         if meta is None or meta["fingerprint"] != reframe_fingerprint(inp, path_for(camera.clips[cid], aspect),
-                                                                  cfg.reframe, cfg.output.size(aspect)):
+                                                                  cfg.reframe, cfg.output.size(aspect), swept.get(cid)):
             raise ComposeError(f"clip {cid} changed since it was reframed; run `editz reframe {project.name} "
                                f"--reel {reel}{aspect_flag(aspect)}`")
     size = (rmeta["width"], rmeta["height"])
@@ -341,6 +349,7 @@ def prepare(project: Project, reel: int, cfg: Config, mode: str | Point | None =
                                platform=plan.platform)[aspect]
     except (MusicError, BeatsError, PlatformError) as e:
         raise ComposeError(str(e)) from e
+    trs = trans.resolve(plan, [t.out_frames for t in timings], info.bpm, fps)
     beats_ok, cuts = check_beats(cut_times(timings), info.beats, plan.music.start_s, fps,
                                  cfg.compose.beat_tolerance_frames)
     if not beats_ok and not allow_off_beat:
@@ -355,6 +364,7 @@ def prepare(project: Project, reel: int, cfg: Config, mode: str | Point | None =
     video_fp = _sha({"v": COMPOSE_VERSION, "clips": {c: m["fingerprint"] for c, m in rmeta["clips"].items()},
                      "timings": [[t.clip_id, t.out_frames, [vars(p) for p in t.pieces]] for t in timings],
                      "look": [plan.look, cube_sha, applied.seed if applied else None], "fps": fps_str(fps),
+                     **({"transitions": [r.as_dict() for r in trs]} if trs else {}),
                      "compose": cfg.compose.model_dump(mode="json")})
     # subject track files steer caption placement: their content (not just their path) is part of the draft's identity
     track_shas = {cid: _file_sha(project.root / p.track) for cid, p in camera.clips.items() if p.track}
@@ -370,7 +380,7 @@ def prepare(project: Project, reel: int, cfg: Config, mode: str | Point | None =
                "fonts": _file_sha(catalog_path(fonts_root(cfg))), "mode": mode.model_dump() if isinstance(mode, Point)
                else mode, "text": text, "platforms": names, "rect": [rect.x0, rect.y0, rect.x1, rect.y1],
                "placement": cfg.placement.model_dump(mode="json"), "tracks": track_shas, "min_contrast": cfg.text.min_contrast})
-    return Prepared(plan, camera, aspect, inputs, rgen, rmeta, size, fps, timings, frames, duration, track, info, names, beats_ok, cuts, rect, applied, look, text, video_fp, track_shas, fp)
+    return Prepared(plan, camera, aspect, inputs, rgen, rmeta, size, fps, timings, frames, duration, track, info, names, beats_ok, cuts, rect, applied, look, text, video_fp, track_shas, fp, trs)
 
 
 def compose_current(project: Project, reel: int, cfg: Config, aspect: str, mode: str | Point | None = None) -> bool:
@@ -412,7 +422,7 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
     try:
         video = gen / "video.mp4"
         clip_files = [rgen / rmeta["clips"][i.clip.id]["file"] for i in inputs]
-        graph = video_graph(timings, look)
+        graph = video_graph(timings, look, p.transitions, size[0])
         try:
             render_to(video, lambda t: video_cmd(clip_files, graph, t, fps, cfg), run, timeout=TIMEOUT)
             got = count_frames(video, run)
@@ -471,6 +481,10 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
             raise PlanProblem(f"the draft's music measures {measured['lufs']:g} LUFS, more than {LOUDNESS_TOLERANCE:g} LU "
                                f"from the target {cfg.compose.loudness_lufs:g}; the track is too peaky or too short "
                                "for that loudness here (pick another passage or track)")
+        try:  # no black frames or edges (the export refuses them; QA sees them here first)
+            black = check_video(draft, float(fps), size, run)
+        except BlackFrames as e:
+            raise ComposeError(str(e)) from e
         try:
             framing = framing_report(project, camera, inputs, plan, cfg, aspect, size)
         except CaptionError as e:
@@ -481,6 +495,7 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
             "size": list(size), "look": plan.look, "text": text, "renderer": binary,
             "clips": [{"id": t.clip_id, "start_s": round(t.start_s, 4), "end_s": round(t.end_s, 4),
                        "frames": t.out_frames, "pieces": [vars(p) for p in t.pieces]} for t in timings],
+            "transitions": [r.as_dict() for r in p.transitions or []],
             "beats": {"ok": beats_ok, "track": track.name, "bpm": info.bpm, "start_s": plan.music.start_s,
                       "cuts": [vars(c) for c in cuts]},
             "plan_digest": plan_digest(plan),
@@ -492,6 +507,7 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
             "captions": captions.items if captions else [],
             "graphics": graphic_items,
             "framing": framing,
+            "black": {**black, "summary": describe(black)},
             "capped_frames": sum(m.get("capped_frames", 0) for m in rmeta["clips"].values()),
         }
         write_json(gen / "compose.json", report)

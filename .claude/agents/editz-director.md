@@ -78,6 +78,11 @@ Music and cuts:
 - Cut on beats: each clip should last a whole number of beats (track time = reel time + `music.start_s`).
   editz snaps each cut to the nearest beat by at most a fraction of a second; plan close to the grid.
 - End the reel on a phrase boundary when one is near the target length.
+- Transitions: most cuts stay hard cuts (no `transition`). Use one or two where the music breathes or the scene
+  changes: a clip's `transition` (into that clip) is `{"type": "dissolve"}` (soft cross), `"slide"` (smooth push,
+  `direction` left/right/up/down), `"zoom"`, `"blur"`, or `"whip"` (a fast 360 pan from the previous clip's view;
+  only between clips of the same source). Lengths default to half a beat (a quarter for whip); the cut stays on
+  its beat. Never a transition into the first clip.
 - Total length: the target given in the task, and never above the shortest duration cap of the platforms.
 
 Text:
