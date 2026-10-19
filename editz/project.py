@@ -85,10 +85,10 @@ def collect_files(srcs: Sequence[Path]) -> list[Path]:
         if not p.exists():
             raise ProjectError(f"not found: {p}")
         if p.is_dir():
-            found = sorted(f for f in p.iterdir() if f.is_file() and f.suffix.lower() in SOURCE_EXTS)
+            found = sorted(f for f in p.iterdir() if f.is_file() and _ext(f) in SOURCE_EXTS)
             if not found:
                 raise ProjectError(f"no .insv/.insp/.lrv files in {p}")
-        elif p.suffix.lower() in SOURCE_EXTS:
+        elif _ext(p) in SOURCE_EXTS:
             found = [p]
         else:
             raise ProjectError(f"unsupported file (want .insv, .insp or .lrv): {p}")
@@ -112,7 +112,7 @@ class SourceGroup:
 
 def _key(path: Path) -> tuple[str, tuple[str, ...], str]:
     """(kind, recording key, lens) for a file. Unrecognised names are their own recording."""
-    ext = path.suffix.lower()
+    ext = _ext(path)
     kind = "photo" if ext == PHOTO_EXT else "video"
     m = _NAME_RE.match(path.stem)
     if m and (m["prefix"].upper() == "LRV") == (ext == LRV_EXT):
@@ -167,7 +167,7 @@ def _group(files: Sequence[Path]) -> tuple[list[SourceGroup], list[tuple[str, Pa
     warnings: list[str] = []
     for f in files:
         kind, rec, lens = _key(f)
-        if f.suffix.lower() == LRV_EXT:
+        if _ext(f) == LRV_EXT:
             lrvs.setdefault((kind, rec), []).append(f)
         else:
             mains.setdefault((kind, rec), []).append((lens, f))
@@ -413,7 +413,7 @@ def relink(
         if not d.is_dir():
             raise ProjectError(f"not a folder: {d}")
         for f in sorted(d.iterdir()):
-            if f.is_file() and f.suffix.lower() in SOURCE_EXTS:
+            if f.is_file() and _ext(f) in SOURCE_EXTS:
                 if f.name in found:
                     warnings.append(f"{f.name} also found in {d}; using {found[f.name].parent}")
                 else:

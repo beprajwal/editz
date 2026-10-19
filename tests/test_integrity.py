@@ -214,7 +214,8 @@ def test_doctor_reports_container_failure_not_missing_shim():
     def run(cmd, timeout):
         return (137, "Killed") if SHIM_VERSION_SCRIPT in cmd else (0, "-inputs llvmpipe")
 
-    checks = run_checks(SdkConfig(), which=lambda n: f"/usr/bin/{n}", run=run)
+    checks = run_checks(SdkConfig(runtime="container"), which=lambda n: f"/usr/bin/{n}", run=run, system="Darwin",
+                        machine="arm64")
     shim = next(c for c in checks if c.name == "shim ins-probe")
     assert shim.ok is False and shim.detail.startswith("exit 137: Killed")
 
