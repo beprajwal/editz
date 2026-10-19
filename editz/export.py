@@ -11,11 +11,21 @@ Every file is checked with ffprobe before the generation is published: H.264 Hig
 yuv420p, size, constant frame rate, duration within one frame of the draft and under the platform's cap,
 `moov` before `mdat` (+faststart), AAC-LC 48 kHz stereo at the target loudness +-1 LU, or no audio at all.
 
+Output formats (Plan 5): every (platform, format) pair is one file, made from that format's draft at its
+[output.sizes] size: a platform's own format keeps the plain name (reels.mp4, youtube.mp4, feed.mp4), another
+format gets its slug (feed-1x1.mp4, master-4x3.mp4). All of them live in one generation and one export.json
+(`aspects`, `outputs` per format); a file whose draft, preset and size are unchanged is hard-linked from the live
+generation, so adding a format or deleting one file re-encodes only what is new or missing. A requested format
+without a current draft fails the export: it never publishes a subset.
+
 Layout: reels/<n>/final/current.json -> gen-<k>/{<name>.mp4, <name>_silent.mp4, audio_cue.txt, export.json}.
 """
 import hashlib
 import json
+import os
+import shutil
 import struct
+from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 
@@ -27,14 +37,15 @@ from editz.config import Config, PlatformConfig, music_root
 from editz.fsutil import write_json
 from editz.mediainfo import MediaError, ffprobe_json
 from editz.music import load_catalog
-from editz.platforms import PlatformError, select_platforms
+from editz.platforms import PlatformError, output_key, output_stem, select_outputs
 from editz.project import Project
 from editz.rate import exact_fps, fps_str
 from editz.raster import BytesRunner, RasterError, chain, ffmpeg_argv, render_to, run_bytes
 from editz.edit import EditError
 from editz.reel import ReelError, load_reel, reel_dir
+from editz.reframe import aspect_flag
 
-EXPORT_VERSION = 1
+EXPORT_VERSION = 2  # Plan 5: one file per (platform, format)
 TIMEOUT = 6 * 3600
 LOUDNESS_TOLERANCE = 1.0  # LU
 TRUE_PEAK_SLACK_DB = 0.5  # AAC may overshoot the ceiling a little
@@ -178,26 +189,92 @@ def final_base(project: Project, reel: int) -> Path:
     return reel_dir(project, reel) / "final"
 
 
-def export_fingerprint(cfg: Config, names: list[str], report: dict) -> str:
-    presets = {n: cfg.platforms[n].model_dump(mode="json") for n in names}
-    blob = json.dumps({"v": EXPORT_VERSION, "draft": report["fingerprint"], "presets": presets,
-                       "size": list(cfg.output.size(DEFAULT_ASPECT)),
-                       "music": [report["music"]["track_id"], report["music"]["start_s"]]}, sort_keys=True)
+@dataclass(frozen=True)
+class Output:
+    """One file to make: a platform's preset at one format, from that format's draft."""
+
+    key: str  # export.json key: "reels", "feed-1x1"
+    platform: str
+    aspect: str
+    stem: str  # file name stem
+    draft: Path
+    report: dict  # the format's compose.json
+    fingerprint: str  # what the file is made from: its draft, preset, size and music
+
+
+def entry_fingerprint(cfg: Config, name: str, aspect: str, report: dict) -> str:
+    blob = json.dumps({"v": EXPORT_VERSION, "draft": report["fingerprint"], "preset": cfg.platforms[name].model_dump(
+        mode="json"), "aspect": aspect, "size": list(cfg.output.size(aspect)),
+        "music": [report["music"]["track_id"], report["music"]["start_s"]]}, sort_keys=True)
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
+
+
+def export_fingerprint(outputs: list[Output]) -> str:
+    """The whole export: every requested (platform, format) file and what it is made from."""
+    blob = json.dumps({"v": EXPORT_VERSION, "files": sorted([o.key, o.fingerprint] for o in outputs)})
+    return hashlib.sha256(blob.encode()).hexdigest()[:16]
+
+
+def plan_outputs(project: Project, reel: int, cfg: Config, platforms: str | None = None, platform: str | None = None,
+                 aspects: list[str] | None = None) -> list[Output]:
+    """Every (platform, format) file the export must hold: `aspects` (default: every format of the plan) times
+    the platforms (default: the plan's, else each format's own, platforms.select_outputs). Each format needs a
+    draft made from the current plan.json; a missing format is an error, never a smaller export."""
+    plan, _ = load_reel(project, reel)
+    aspects = aspects or plan.outputs()
+    missing = [a for a in aspects if a not in plan.outputs()]
+    if missing:
+        raise ExportError(f"reel {reel} is made in {', '.join(plan.outputs())}, not {', '.join(missing)}")
+    try:
+        if platforms or platform:
+            chosen = select_outputs(cfg, aspects, platforms=platforms, platform=platform)
+        else:  # the plan's platforms cover all its formats: select over all of them, keep the ones asked for
+            chosen = select_outputs(cfg, plan.outputs(), platforms=",".join(plan.platforms) or None,
+                                    platform=plan.platform)
+    except PlatformError as e:
+        raise ExportError(str(e)) from e
+    out = []
+    for a in aspects:
+        try:
+            draft_dir, report = load_draft(project, reel, a)
+        except ComposeError as e:
+            raise ExportError(str(e)) from e
+        if report.get("plan_digest") != plan_digest(plan):
+            which = "the draft" if a == DEFAULT_ASPECT else f"the {a} draft"
+            raise ExportError(f"plan.json's clips or music changed since {which} was composed; re-run "
+                              f"`editz compose {project.name} --reel {reel}{aspect_flag(a)}` first")
+        if tuple(report["size"]) != tuple(cfg.output.size(a)):  # never an upscaled old draft
+            w, h = cfg.output.size(a)
+            raise ExportError(f"the {a} draft is {report['size'][0]}x{report['size'][1]}, but {a} is now {w}x{h} "
+                              f"([output.sizes]); re-run `editz reframe` and `editz compose {project.name} --reel "
+                              f"{reel}{aspect_flag(a)}`")
+        for n in chosen[a]:
+            out.append(Output(output_key(cfg, n, a), n, a, output_stem(cfg, n, a), draft_dir / "draft.mp4", report,
+                              entry_fingerprint(cfg, n, a, report)))
+    stems = [o.stem for o in out]
+    if len(set(stems)) != len(stems):
+        raise ExportError(f"two outputs would write the same file name: {sorted(stems)}")
+    return out
 
 
 def _nonempty(path: Path) -> bool:
     return path.is_file() and path.stat().st_size > 0
 
 
+def _live(live: Path | None) -> dict:
+    """The live export.json (empty when there is none or it can't be read)."""
+    try:
+        old = json.loads((live / "export.json").read_text()) if live else {}
+    except (OSError, ValueError):
+        return {}
+    return old if isinstance(old, dict) else {}
+
+
 def _complete(live: Path, fp: str) -> dict | None:
     """The live generation's export.json when it is for this fingerprint and every file it lists (each
-    platform's video and silent twin, audio_cue.txt) exists and is not empty."""
-    try:
-        old = json.loads((live / "export.json").read_text())
-    except (OSError, ValueError):
-        return None
-    if not isinstance(old, dict) or old.get("fingerprint") != fp or not old.get("platforms"):
+    output's video and silent twin, audio_cue.txt) exists and is not empty."""
+    old = _live(live)
+    if old.get("fingerprint") != fp or not old.get("platforms"):
         return None
     files = [f for e in old["platforms"].values() for f in (e.get("file"), e.get("silent"))]
     files.append(old.get("audio_cue") or "audio_cue.txt")
@@ -205,90 +282,87 @@ def _complete(live: Path, fp: str) -> dict | None:
 
 
 def export_current(project: Project, reel: int, cfg: Config, platforms: str | None = None,
-                   platform: str | None = None) -> dict | None:
-    """The finished export of this reel for these platforms (None when it has to be made again): the files are
-    all there and non-empty, and the export is of the live draft and the selected platforms' presets."""
+                   platform: str | None = None, aspects: list[str] | None = None) -> dict | None:
+    """The finished export of this reel (None when it has to be made again): every requested (platform, format)
+    file is there and non-empty, made from the live drafts and the presets as they are now."""
     try:
-        plan, _ = load_reel(project, reel)
-        _, report = load_draft(project, reel)
-        if platforms or platform:
-            names = select_platforms(cfg, platforms=platforms, platform=platform)
-        else:
-            names = select_platforms(cfg, platforms=",".join(plan.platforms) or None, platform=plan.platform)
+        outputs = plan_outputs(project, reel, cfg, platforms, platform, aspects)
         live = generations.current(final_base(project, reel))
-        if live is None or report.get("plan_digest") != plan_digest(plan):
-            return None
-        return _complete(live, export_fingerprint(cfg, names, report))
-    except (ComposeError, EditError, ReelError, PlatformError, OSError, ValueError, KeyError):
+        return _complete(live, export_fingerprint(outputs)) if live else None
+    except (ExportError, ComposeError, EditError, ReelError, PlatformError, OSError, ValueError, KeyError):
         return None
 
 
+def _link(src: Path, dst: Path) -> None:
+    try:
+        os.link(src, dst)
+    except OSError:
+        shutil.copy2(src, dst)
+
+
 def run_export(project: Project, reel: int, cfg: Config, platforms: str | None = None, platform: str | None = None,
-               force: bool = False, run: BytesRunner = run_bytes) -> dict:
-    plan, _ = load_reel(project, reel)
-    try:
-        draft_dir, report = load_draft(project, reel)
-    except ComposeError as e:
-        raise ExportError(str(e)) from e
-    draft = draft_dir / "draft.mp4"
-    if report.get("plan_digest") != plan_digest(plan):
-        raise ExportError("plan.json's clips or music changed since the draft was composed; "
-                          f"re-run `editz compose {project.name} --reel {reel}` first")
-    try:
-        if platforms or platform:
-            names = select_platforms(cfg, platforms=platforms, platform=platform)
-        else:
-            names = select_platforms(cfg, platforms=",".join(plan.platforms) or None, platform=plan.platform)
-    except PlatformError as e:
-        raise ExportError(str(e)) from e
-    duration = report["duration_s"]
-    too_long = [f"{n} ({cfg.platforms[n].max_duration_s:g}s)" for n in names
-                if duration > cfg.platforms[n].max_duration_s]
+               force: bool = False, run: BytesRunner = run_bytes, aspects: list[str] | None = None) -> dict:
+    outputs = plan_outputs(project, reel, cfg, platforms, platform, aspects)
+    too_long = [f"{o.key} ({cfg.platforms[o.platform].max_duration_s:g}s)" for o in outputs
+                if o.report["duration_s"] > cfg.platforms[o.platform].max_duration_s]
     if too_long:
-        raise ExportError(f"the draft is {duration:g}s, longer than the cap of {', '.join(too_long)}; shorten the plan")
-    stems = {n: cfg.platforms[n].filename or n for n in names}
-    if len(set(stems.values())) != len(stems):
-        raise ExportError(f"two platforms would write the same file name: {stems}")
-    fp = export_fingerprint(cfg, names, report)
+        raise ExportError(f"the draft is {outputs[0].report['duration_s']:g}s, longer than the cap of "
+                          f"{', '.join(too_long)}; shorten the plan")
+    fp = export_fingerprint(outputs)
     base = final_base(project, reel)
     live = generations.current(base)
     if live and not force:
         old = _complete(live, fp)
         if old is not None:
             return {**old, "cached": True}
+    previous = _live(live).get("platforms", {}) if live and not force else {}
     gen = generations.new(base)
     try:
         out: dict = {}
-        size, fps = tuple(report["size"]), exact_fps(report["fps_exact"])
-        out_size = cfg.output.size(DEFAULT_ASPECT)
-        target = report["music"]["target_lufs"]
-        exact_duration = float(Fraction(report["frames"]) / fps)  # frames / rate: not the report's rounded seconds
-        for n in names:
-            p = cfg.platforms[n]
+        for o in outputs:
+            p, report = cfg.platforms[o.platform], o.report
+            file, silent = gen / f"{o.stem}.mp4", gen / f"{o.stem}_silent.mp4"
+            old = previous.get(o.key)
+            if (old and old.get("fingerprint") == o.fingerprint and old.get("file") == file.name
+                    and old.get("silent") == silent.name and _nonempty(live / file.name)
+                    and _nonempty(live / silent.name)):  # unchanged: the same file, not a new encode
+                _link(live / file.name, file)
+                _link(live / silent.name, silent)
+                out[o.key] = {**old, "reused": True}
+                continue
+            size, fps = tuple(report["size"]), exact_fps(report["fps_exact"])
+            out_size = cfg.output.size(o.aspect)
+            target = report["music"]["target_lufs"]
+            duration = report["duration_s"]
+            exact_duration = float(Fraction(report["frames"]) / fps)  # frames / rate: not the rounded seconds
             audio = None
             if abs(p.loudness_lufs - target) > 0.05:
-                audio = gen / f".{stems[n]}.audio.m4a"
+                audio = gen / f".{o.stem}.audio.m4a"
                 try:
-                    renormalise(draft, audio, p.loudness_lufs, p.true_peak_db, p.audio_kbps, run, exact_duration)
+                    renormalise(o.draft, audio, p.loudness_lufs, p.true_peak_db, p.audio_kbps, run, exact_duration)
                 except AudioError as e:
                     raise ExportError(str(e)) from e
-            file, silent = gen / f"{stems[n]}.mp4", gen / f"{stems[n]}_silent.mp4"
             try:
-                render_to(file, lambda t: export_cmd(draft, t, p, size, fps, audio, out_size), run, timeout=TIMEOUT)
+                render_to(file, lambda t: export_cmd(o.draft, t, p, size, fps, audio, out_size), run, timeout=TIMEOUT)
                 render_to(silent, lambda t: silent_cmd(file, t), run, timeout=TIMEOUT)
             except RasterError as e:
-                raise ExportError(f"export for {n} failed: {e}") from e
+                raise ExportError(f"export for {o.key} failed: {e}") from e
             if audio:
                 audio.unlink()
             checks = {"file": check(file, p, out_size, duration, False, fps, run),
                       "silent": check(silent, p, out_size, duration, True, fps, run)}
             bad = [f"{which}.{k}: {v['got']}" for which, c in checks.items() for k, v in c.items() if not v["ok"]]
             if bad:
-                raise ExportError(f"{n}: the export doesn't meet its preset: {'; '.join(bad)}")
-            out[n] = {"file": file.name, "silent": silent.name, "checks": checks}
-        (gen / "audio_cue.txt").write_text(audio_cue(reel, music_root(cfg), report))
-        result = {"version": EXPORT_VERSION, "reel": reel, "fingerprint": fp, "draft": str(draft),
-                  "duration_s": duration, "platforms": out, "audio_cue": "audio_cue.txt", "dir": str(gen)}
+                raise ExportError(f"{o.key}: the export doesn't meet its preset: {'; '.join(bad)}")
+            out[o.key] = {"file": file.name, "silent": silent.name, "platform": o.platform, "aspect": o.aspect,
+                          "fingerprint": o.fingerprint, "checks": checks}
+        main = outputs[0].report  # the music is the same in every format's draft
+        (gen / "audio_cue.txt").write_text(audio_cue(reel, music_root(cfg), main))
+        formats = list(dict.fromkeys(o.aspect for o in outputs))
+        result = {"version": EXPORT_VERSION, "reel": reel, "fingerprint": fp, "draft": str(outputs[0].draft),
+                  "drafts": {o.aspect: str(o.draft) for o in outputs}, "duration_s": main["duration_s"],
+                  "aspects": formats, "outputs": {a: [o.key for o in outputs if o.aspect == a] for a in formats},
+                  "platforms": out, "audio_cue": "audio_cue.txt", "dir": str(gen)}
         write_json(gen / "export.json", result)
         generations.commit(base, gen)
     except BaseException:
