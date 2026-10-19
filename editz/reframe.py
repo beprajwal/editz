@@ -1,4 +1,4 @@
-"""editz reframe: each clip's stitched equirect frames -> a 9:16 flat clip, steered frame by frame.
+"""editz reframe: each clip's stitched equirect frames -> a flat clip per output format, steered frame by frame.
 
 One ffmpeg run per clip: the stitched frames (numbered symlinks to the JPGs, read by the image2 demuxer at
 exactly the source frame rate; or the imported clip.mp4, trimmed by frame number) -> sendcmd -> v360 (flat,
@@ -6,9 +6,13 @@ reset_rot=1) -> limited-range yuv420p -> H.264. The camera path becomes one pose
 (editz.camera), the first in v360's options and the rest as sendcmd commands timed half a frame early, so
 frame k of the output always shows pose k. Output frame count == input frame count (checked).
 
-Outputs are published as a generation: reels/<n>/reframe/current.json -> gen-<k>/{<clip>.mp4, <clip>.cmd,
-meta.json}. A clip whose fingerprint (stitched entry stamp, frames, camera path, [reframe] settings) is unchanged
-is hard-linked from the live generation instead of being rendered again.
+Outputs are published as a generation per format (Plan 5): reels/<n>/reframe/ for 9:16 (where it always was)
+and reels/<n>/reframe-<slug>/ for another format (reframe-16x9/), each current.json -> gen-<k>/{<clip>.mp4,
+<clip>.cmd, meta.json}. A format's frame size is its [output.sizes] entry; it follows the camera path through
+editz.camera.lens (its `overrides` keyframes when it has some), and frames whose horizontal field hit the cap are
+counted in meta.json. A clip whose fingerprint (stitched entry stamp, frames, the format's camera path, size,
+[reframe] settings) is unchanged is hard-linked from the live generation instead of being rendered again, so
+adding or changing one format never touches another's clips.
 """
 import hashlib
 import json
@@ -20,18 +24,18 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from editz import generations
-from editz.aspects import DEFAULT_ASPECT
-from editz.camera import poses_for, sendcmd_script, v360_filter
+from editz.aspects import DEFAULT_ASPECT, slug
+from editz.camera import capped_frames, path_for, poses_for, sendcmd_script, v360_filter
 from editz.config import Config, ReframeConfig
-from editz.edit import CameraPath
+from editz.edit import CameraPath, EditError, load_plan
 from editz.fsutil import read_json, write_json
 from editz.mediainfo import MediaError, count_frames
 from editz.project import Project
 from editz.rate import fps_str
 from editz.raster import BytesRunner, RasterError, chain, ffmpeg_argv, filter_path, render_to, run_bytes
-from editz.reel import ClipInput, load_reel, reel_dir, resolve_reel
+from editz.reel import ClipInput, load_reel, plan_path, reel_dir, resolve_reel
 
-REFRAME_VERSION = 1
+REFRAME_VERSION = 2  # Plan 5: per-format generations, size in the fingerprint
 TIMEOUT = 6 * 3600
 
 
@@ -48,6 +52,8 @@ class ReframedClip:
     fingerprint: str
     commands: int  # sendcmd lines (0 = a fixed view)
     reused: bool
+    aspect: str = DEFAULT_ASPECT
+    capped: int = 0  # frames whose horizontal field of view hit camera.MAX_H_FOV
 
 
 def frame_times(inp: ClipInput) -> list[float]:
@@ -56,8 +62,10 @@ def frame_times(inp: ClipInput) -> list[float]:
 
 
 def fingerprint(inp: ClipInput, path: CameraPath, cfg: ReframeConfig, size: tuple[int, int]) -> str:
+    """`path` is the format's own (camera.path_for): other formats' overrides are not part of its identity."""
     payload = {"v": REFRAME_VERSION, "key": inp.key, "stamp": inp.stamp, "frames": [inp.f0, inp.f1], "rate": fps_str(inp.rate),
-               "path": path.model_dump(mode="json"), "cfg": cfg.model_dump(mode="json"), "size": list(size)}
+               "path": path.model_dump(mode="json", exclude={"overrides"}), "cfg": cfg.model_dump(mode="json"),
+               "size": list(size)}
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -79,8 +87,8 @@ def reframe_cmd(inp: ClipInput, first_pose, cfg: ReframeConfig, size: tuple[int,
 
 
 def render_clip(inp: ClipInput, path: CameraPath, cfg: ReframeConfig, size: tuple[int, int], out: Path,
-                run: BytesRunner = run_bytes, count: Callable[[Path], int] | None = None) -> int:
-    """Render one clip at `size` to `out` (atomically); returns the number of sendcmd lines."""
+                run: BytesRunner = run_bytes, count: Callable[[Path], int] | None = None) -> tuple[int, int]:
+    """Render one clip at `size` to `out` (atomically); returns (sendcmd lines, frames capped by the lens)."""
     poses = poses_for(path, frame_times(inp), float(inp.rate), cfg.angle_step)
     script_text = sendcmd_script(poses, float(inp.rate), *size)
     with tempfile.TemporaryDirectory(prefix="editz-reframe-") as tmp:
@@ -109,19 +117,42 @@ def render_clip(inp: ClipInput, path: CameraPath, cfg: ReframeConfig, size: tupl
         raise ReframeError(str(e)) from e
     if n != inp.frames:
         raise ReframeError(f"reframe of clip {inp.clip.id}: {n} frames out for {inp.frames} in")
-    return len(script_text.splitlines())
+    return len(script_text.splitlines()), capped_frames(poses, *size)
 
 
-def reframe_base(project: Project, reel: int) -> Path:
-    return reel_dir(project, reel) / "reframe"
+def reframe_base(project: Project, reel: int, aspect: str = DEFAULT_ASPECT) -> Path:
+    """reels/<n>/reframe (9:16, as before Plan 5) or reels/<n>/reframe-<slug>."""
+    name = "reframe" if aspect == DEFAULT_ASPECT else f"reframe-{slug(aspect)}"
+    return reel_dir(project, reel) / name
 
 
-def load_reframed(project: Project, reel: int) -> tuple[Path, dict]:
-    """(live generation folder, its meta.json)."""
-    gen = generations.current(reframe_base(project, reel))
+def plan_aspect(project: Project, reel: int) -> str:
+    """The format a reel's plan is composed for (9:16 when the plan can't be read)."""
+    try:
+        return load_plan(plan_path(project, reel)).aspect
+    except EditError:
+        return DEFAULT_ASPECT
+
+
+def aspect_flag(aspect: str) -> str:
+    return "" if aspect == DEFAULT_ASPECT else f" --aspects {aspect}"
+
+
+def load_reframed(project: Project, reel: int, aspect: str | None = None) -> tuple[Path, dict]:
+    """(live generation folder, its meta.json) of one format (default: the plan's own)."""
+    aspect = aspect or plan_aspect(project, reel)
+    gen = generations.current(reframe_base(project, reel, aspect))
     if gen is None or not (gen / "meta.json").is_file():
-        raise ReframeError(f"reel {reel} has no reframed clips; run `editz reframe {project.name} --reel {reel}`")
+        raise ReframeError(f"reel {reel} has no reframed clips in {aspect}; run `editz reframe {project.name} "
+                           f"--reel {reel}{aspect_flag(aspect)}`")
     return gen, read_json(gen / "meta.json")
+
+
+def check_formats(plan, reel: int, aspects: list[str]) -> None:
+    missing = [a for a in aspects if a not in plan.outputs()]
+    if missing:
+        raise ReframeError(f"reel {reel} is made in {', '.join(plan.outputs())}, not {', '.join(missing)}; add the "
+                           "format to plan.json's \"formats\" (or `editz run --aspects`)")
 
 
 def _link(src: Path, dst: Path) -> None:
@@ -131,15 +162,29 @@ def _link(src: Path, dst: Path) -> None:
         shutil.copy2(src, dst)
 
 
+def run_reframe_all(project: Project, reel: int, cfg: Config, aspects: list[str] | None = None, force: bool = False,
+                    run: BytesRunner = run_bytes, count: Callable[[Path], int] | None = None
+                    ) -> dict[str, list[ReframedClip]]:
+    """Every format of the plan (or just `aspects`), each in its own generation."""
+    plan, _ = load_reel(project, reel)
+    aspects = aspects or plan.outputs()
+    check_formats(plan, reel, aspects)
+    return {a: run_reframe(project, reel, cfg, force, run, count, aspect=a) for a in aspects}
+
+
 def run_reframe(project: Project, reel: int, cfg: Config, force: bool = False, run: BytesRunner = run_bytes,
-                count: Callable[[Path], int] | None = None) -> list[ReframedClip]:
+                count: Callable[[Path], int] | None = None, aspect: str | None = None) -> list[ReframedClip]:
+    """One format (default: the plan's own)."""
     plan, camera = load_reel(project, reel)
+    aspect = aspect or plan.aspect
+    check_formats(plan, reel, [aspect])
     inputs = resolve_reel(project, plan, camera)
-    base = reframe_base(project, reel)
+    base = reframe_base(project, reel, aspect)
     live = generations.current(base)
     old = read_json(live / "meta.json")["clips"] if live and (live / "meta.json").is_file() else {}
-    size = cfg.output.size(DEFAULT_ASPECT)
-    prints = {i.clip.id: fingerprint(i, camera.clips[i.clip.id], cfg.reframe, size) for i in inputs}
+    size = cfg.output.size(aspect)
+    paths = {i.clip.id: path_for(camera.clips[i.clip.id], aspect) for i in inputs}
+    prints = {i.clip.id: fingerprint(i, paths[i.clip.id], cfg.reframe, size) for i in inputs}
 
     def reusable(cid: str) -> bool:
         o = old.get(cid)
@@ -147,7 +192,7 @@ def run_reframe(project: Project, reel: int, cfg: Config, force: bool = False, r
 
     if old and set(old) == set(prints) and all(reusable(c) for c in prints):
         return [ReframedClip(c, live / old[c]["file"], old[c]["frames"], old[c]["fps"], prints[c],
-                             old[c]["commands"], True) for c in prints]
+                             old[c]["commands"], True, aspect, old[c].get("capped_frames", 0)) for c in prints]
     gen = generations.new(base)
     try:
         done, meta = [], {}
@@ -157,13 +202,14 @@ def run_reframe(project: Project, reel: int, cfg: Config, force: bool = False, r
             if reusable(cid):
                 _link(live / old[cid]["file"], out)
                 _link(live / f"{cid}.cmd", out.with_suffix(".cmd"))
-                commands, reused = old[cid]["commands"], True
+                commands, capped, reused = old[cid]["commands"], old[cid].get("capped_frames", 0), True
             else:
-                commands, reused = render_clip(inp, camera.clips[cid], cfg.reframe, size, out, run, count), False
+                (commands, capped), reused = render_clip(inp, paths[cid], cfg.reframe, size, out, run, count), False
             meta[cid] = {"file": out.name, "frames": inp.frames, "fps": inp.fps, "fingerprint": prints[cid],
-                         "key": inp.key, "frame_range": [inp.f0, inp.f1], "commands": commands}
-            done.append(ReframedClip(cid, out, inp.frames, inp.fps, prints[cid], commands, reused))
-        write_json(gen / "meta.json", {"version": REFRAME_VERSION, "reel": reel, "width": size[0],
+                         "key": inp.key, "frame_range": [inp.f0, inp.f1], "commands": commands,
+                         "capped_frames": capped}
+            done.append(ReframedClip(cid, out, inp.frames, inp.fps, prints[cid], commands, reused, aspect, capped))
+        write_json(gen / "meta.json", {"version": REFRAME_VERSION, "reel": reel, "aspect": aspect, "width": size[0],
                                        "height": size[1], "clips": meta})
         generations.commit(base, gen)
     except BaseException:
