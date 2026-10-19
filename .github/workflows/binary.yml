@@ -1,15 +1,9 @@
 name: Binaries
 
-# Standalone (Nuitka) builds. Runs on PRs that touch packaging or code, and is reused by the release workflow.
+# Standalone (Nuitka) builds, manual only (scripts/ci-local.sh --binaries builds and smoke-tests them locally).
+# Reused by the release workflow.
 on:
-  pull_request:
-    paths:
-      - "editz/**"
-      - "pyproject.toml"
-      - "uv.lock"
-      - "scripts/build-binary.sh"
-      - "tests/test_binary.py"
-      - ".github/workflows/binary.yml"
+  workflow_dispatch:
   workflow_call:
 
 permissions:
