@@ -4,6 +4,8 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-10-19
+
 ### Added
 - **No-API-key agent runners.** `editz run --runner claude-code` uses your existing Claude Code login; `--runner codex` uses your Codex (ChatGPT) login; `--runner auto` (default) picks claude-code → codex → sdk. Sessions are locked down: built-in tools off, only editz's MCP tools allowed, user settings/hooks/memory not loaded.
 - **`editz mcp-serve`**: a stdlib-only stdio MCP server exposing each agent call's tools and `submit_result`, with `--selftest`.
