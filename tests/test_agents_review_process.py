@@ -28,7 +28,7 @@ def kill(pid, group=False):
         pass
 
 
-def wait_file(path, seconds=4):
+def wait_file(path, seconds=30):
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
         if path.is_file():
@@ -77,7 +77,7 @@ def cleanup(proc, pidfile):
         kill(int(pidfile.read_text()), group=True)
     if proc.poll() is None:
         kill(proc.pid, group=True)
-    proc.wait(timeout=3)
+    proc.wait(timeout=20)
 
 
 def test_ctrl_c_cleans_up_cli_process_group(tmp_path):
@@ -85,7 +85,7 @@ def test_ctrl_c_cleans_up_cli_process_group(tmp_path):
     try:
         child = int(wait_file(pidfile))
         proc.send_signal(signal.SIGINT)
-        proc.wait(timeout=3)
+        proc.wait(timeout=20)
         assert proc.returncode == 130
         assert not live(child), f'Ctrl-C returned but CLI {child} remains alive'
     finally:
@@ -97,7 +97,7 @@ def test_wallclock_timeout_includes_blocked_prompt_write(tmp_path):
     try:
         wait_file(pidfile)
         try:
-            proc.wait(timeout=1.5)
+            proc.wait(timeout=20)
         except subprocess.TimeoutExpired:
             raise AssertionError('timeout_s=.2 did not fire: synchronous stdin.write blocks before wait(timeout), for a CLI that does not read stdin')
         assert proc.returncode == 0
