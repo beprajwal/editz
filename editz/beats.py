@@ -25,7 +25,7 @@ from editz.signals import per_second
 SR = 22050
 HOP = 512
 ENERGY_HZ = 10
-ANALYSIS_VERSION = 3
+ANALYSIS_VERSION = 4
 Backend = Literal["editz", "librosa"]
 
 
@@ -50,7 +50,7 @@ class BeatsError(Exception):
 class BeatInfo(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    version: Literal[3] = 3
+    version: Literal[4] = 4
     backend: Backend = "editz"
     sha256: str
     duration_s: float
