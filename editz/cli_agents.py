@@ -18,7 +18,7 @@ from editz.agents.select import AGENTS, RUNNERS, RoutedRunner, make_runner, reso
 from editz.agents.usage import BudgetExceeded
 from editz.cli import ProjectArg, _fail, _load_config, _project, app
 from editz.cli_reel import parse_captions
-from editz.config import luts_root, music_root
+from editz.config import configured_prices, luts_root, music_root
 from editz.library import LibraryError, load_entry
 from editz.music import MusicError, resolve_track
 from editz.project import ProjectError
@@ -262,8 +262,13 @@ def check_cmd() -> None:
         rows.append(("sdk", False, why))
     has_key = bool(os.environ.get("ANTHROPIC_API_KEY"))
     rows.append(("sdk", has_key, f"ANTHROPIC_API_KEY {'is set' if has_key else 'is not set'}"))
-    for name, check in (("claude-code", probe.claude), ("codex", probe.codex)):
+    auth = {}
+    for name, check, key in (("claude-code", probe.claude, "claude"), ("codex", probe.codex, "codex")):
         ok, why = check()
+        auth[name] = probe.auth(key) if ok else None
+        if ok:
+            why += f"; billing: {auth[name]}" + ("" if auth[name] == "subscription" else
+                                                  " (not confirmed as a subscription: billed in dollars)")
         rows.append((name, ok, why))
     served = mcp_selftest()
     rows.append(("MCP server starts", served[0], served[1]))
@@ -282,13 +287,27 @@ def check_cmd() -> None:
         typer.echo(f"       {name}: {names.get(name, '?')} runner, {model} effort {x.effort}, {x.max_turns} turns, "
                    f"{x.max_images} images, ${x.max_usd:.2f} and {x.max_tokens} tokens per call")
         used = (x.codex_model or "codex-default") if names.get(name) == "codex" else x.model
-        if names.get(name) in ("codex", "claude-code") and used not in a.prices:
-            typer.echo(f"[warn] {name}: no [agents.prices] entry for {model}: a call that reports no cost is "
-                       "charged its full max_usd")
+        if names.get(name) in ("codex", "claude-code"):
+            mode = auth.get(names[name])
+            if mode == "subscription":
+                priced = used in configured_prices(cfg)
+                typer.echo(f"       {name}: subscription login, "
+                           + (f"{used} is priced in [agents.prices]: dollars are estimated and enforced, with tokens"
+                              if priced else f"{used} has no price in [agents.prices]: $0 billed per call; tokens, "
+                              "turns and time are the hard limits"))
+            else:
+                typer.echo(f"       {name}: login is {mode or 'unknown'}, so calls are billed in dollars "
+                           f"(the CLI's figure, else tokens x [agents.prices], else each call's ${x.max_usd:.2f} cap) "
+                           "plus tokens, turns and time")
     typer.echo(f"       budget: ${a.max_usd_per_run:.2f} and {a.max_tokens_per_run} tokens per run; both are hard stops")
-    typer.echo("       dollars mean: sdk = the SDK's estimates; claude-code = Claude Code's list-price estimates (a "
-               "subscription is not billed per call); codex = tokens x [agents.prices], else each call's max_usd; "
-               "interactive = not counted (the session's own limits apply)")
+    typer.echo("       budget semantics per runner: sdk (API key) = dollars from the SDK's estimates (else tokens x "
+               "[agents.prices], else the call's cap: never free) plus tokens; claude-code and codex ONLY when the "
+               "login is confirmed as a subscription (claude.ai / ChatGPT; `billing:` above, detected each run) = "
+               "$0 billed per call (cost_source subscription) unless you price the model in [agents.prices], then "
+               "tokens x price (estimated) counts against the dollar budget too; with an API-key or unknown login "
+               "they are billed in dollars like sdk (cost_source estimated or cap, never $0); tokens "
+               "(max_tokens, max_tokens_per_run), turns and time always apply; interactive = not counted (the "
+               "session's own limits apply)")
     if ok and "sdk" in names.values():
         ok = rows[0][1] and has_key
     if ok and any(n in ("claude-code", "codex", "interactive") for n in names.values()):

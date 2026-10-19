@@ -149,14 +149,16 @@ class SdkRunner:
         if result is None:
             return self.lost(call, "error_during_execution", calls, texts, "no result message")
         return RunOutcome(result.subtype, usage_of(result, call, self.prices), calls, "\n".join(texts),
-                          "; ".join(result.errors or []) or None, is_error=bool(result.is_error), runner="sdk")
+                          "; ".join(result.errors or []) or None, is_error=bool(result.is_error), runner="sdk",
+                          auth="api_key")
 
     @staticmethod
     def lost(call: AgentCall, subtype: str, calls: list[str], texts: list[str], error: str) -> RunOutcome:
         """No result message (timeout, crash): the real cost is unknown, so the call's cap is charged. That is
         the most it could have spent (max_budget_usd), and it keeps the run budget a hard stop."""
         return RunOutcome(subtype, CallUsage(cost_usd=call.max_usd, cost_source="cap"), calls, "\n".join(texts),
-                          error, is_error=True, note="no result message: charged the call's cap", runner="sdk")
+                          error, is_error=True, note="no result message: charged the call's cap", runner="sdk",
+                          auth="api_key")
 
     def run(self, call: AgentCall, workdir: Path) -> RunOutcome:
         async def bounded():

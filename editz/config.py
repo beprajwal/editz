@@ -394,3 +394,10 @@ def load_config(path: Path | None = None) -> Config:
         return Config()
     with path.open("rb") as f:
         return Config.model_validate(tomllib.load(f))
+
+
+def configured_prices(cfg: Config) -> dict[str, ModelPrice]:
+    """The prices the user wrote in config.toml ([agents.prices]); empty when the table is the built-in default.
+    Subscription runners (claude-code, codex) bill nothing per call, so only a price the user chose makes editz
+    estimate dollars for them."""
+    return cfg.agents.prices if "prices" in cfg.agents.model_fields_set else {}

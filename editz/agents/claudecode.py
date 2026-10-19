@@ -21,10 +21,17 @@ Claude Code's built-in plugins and agent definitions are listed (without the Age
 and Claude Code may attach a short note about the account to the prompt. The sdk runner is stricter
 (--bare, its own CLAUDE_CONFIG_DIR, API key only).
 
-Costs: Claude Code reports total_cost_usd, an estimate at list prices; on a subscription nothing is billed
-per call. editz still counts it against [agents] max_usd_per_run (cost_source "subscription") and passes
---max-budget-usd per call, so the dollar caps work as usage caps. A result with tokens but no cost is charged
-tokens x [agents.prices] (or the call's cap); a session with no result is charged the cap. Tokens are capped
+Costs: only a login detected as a SUBSCRIPTION (`claude auth status`: claude.ai, run by editz.agents.select when
+the run starts; the init message must also say apiKeySource none) is $0 per call. With an API-key/console
+login, or when the login can't be identified, calls are billed in dollars: Claude Code's figure, else tokens x
+[agents.prices], else the call's cap (cost_source "estimated"/"cap", never $0), and --max-budget-usd applies.
+On a subscription, Claude Code reports total_cost_usd, a list-price estimate; on a Claude
+login nothing is billed per call, so unless the user priced the model in [agents.prices] a call is $0 billed
+(cost_source "subscription"; Claude Code's own figure goes in the note) and the dollar budget does not move: the
+hard limits are tokens, turns and time. With a configured price the call is tokens x price (cost_source
+"estimated"), the dollar budget applies and --max-budget-usd is passed per call; a session with no result and no
+usage is then charged the call's cap. (A Claude Code login on a console/API account is billed per call: price the
+model.) Tokens are capped
 per call ([agents.<name>] max_tokens: the stream's usage is summed per message and the session is killed when it
 passes the cap, subtype error_max_tokens, not retried; a submission the MCP server accepted before the stop
 stands, and nothing can be submitted after it: the whole process group is gone) and per run, with turns
@@ -37,7 +44,7 @@ from pathlib import Path
 
 from editz.agents.external import (find_cli, finish_session, grace_note, prepare, run_process, server_command,
                                   server_env, tokens)
-from editz.agents.pricing import charge_unreported
+from editz.agents.pricing import charge
 from editz.agents.served import close_session, mark_grace
 from editz.agents.runner import AgentCall, AgentFailed, CallUsage, RunOutcome, scrub
 from editz.agents.wire import user_blocks
@@ -50,21 +57,22 @@ ENV_ON = {"CLAUDE_CODE_DISABLE_CLAUDE_MDS": "1", "CLAUDE_CODE_DISABLE_AUTO_MEMOR
           "CLAUDE_CODE_DISABLE_EXPLORE_PLAN_AGENTS": "1", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
           "ENABLE_TOOL_SEARCH": "false"}
 ENV_OFF = ("ANTHROPIC_API_KEY",)
-COST_NOTE = "cost is Claude Code's estimate (on a subscription it is not billed per call)"
+COST_NOTE = "subscription: not billed per call (Claude Code's list-price estimate: ${listed:.4f})"
 
 
 def tool_name(name: str) -> str:
     return f"mcp__{SERVER}__{name}"
 
 
-def argv(call: AgentCall, workdir: Path, exe: str = CLAUDE) -> list[str]:
+def argv(call: AgentCall, workdir: Path, exe: str = CLAUDE, dollars: bool = True) -> list[str]:
+    """`dollars`: pass --max-budget-usd (only when a price is configured: a subscription has no dollar budget)."""
     allowed = ",".join(tool_name(n) for n in call.tool_names())
-    return [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
+    out = [exe, "-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
             "--model", call.model, "--effort", call.effort, "--system-prompt-file", str(workdir / "system.md"),
             "--tools", "", "--mcp-config", str(workdir / "mcp.json"), "--strict-mcp-config",
             "--allowedTools", allowed, "--permission-mode", "dontAsk", "--setting-sources", "",
-            "--disable-slash-commands", "--no-session-persistence", "--max-turns", str(call.max_turns),
-            "--max-budget-usd", f"{call.max_usd:.4f}"]
+            "--disable-slash-commands", "--no-session-persistence", "--max-turns", str(call.max_turns)]
+    return out + ["--max-budget-usd", f"{call.max_usd:.4f}"] if dollars else out
 
 
 def environment(base: dict[str, str] | None = None) -> dict[str, str]:
@@ -171,19 +179,21 @@ def usage_of(result: dict) -> CallUsage:
 class ClaudeCodeRunner:
     name = "claude-code"
 
-    def __init__(self, exe: str | None = None, environ: dict[str, str] | None = None, prices: dict | None = None):
+    def __init__(self, exe: str | None = None, environ: dict[str, str] | None = None, prices: dict | None = None,
+                 auth: str = "unknown"):
         self.exe = exe or find_cli(CLAUDE)
         if self.exe is None:
             raise AgentFailed("the claude-code runner needs Claude Code: `claude` is not on PATH")
         self.environ = environ
         self.prices = prices or {}
+        self.auth = auth  # subscription | api_key | unknown (only subscription is $0)
 
     def run(self, call: AgentCall, workdir: Path) -> RunOutcome:
         write_session(call, workdir)
         stream = Stream(call, workdir)
         message = {"type": "user", "message": {"role": "user", "content": user_blocks(call.content)},
                    "parent_tool_use_id": None}
-        proc = run_process(argv(call, workdir, self.exe), json.dumps(message) + "\n", environment(self.environ),
+        proc = run_process(argv(call, workdir, self.exe, self.auth != "subscription" or call.model in self.prices), json.dumps(message) + "\n", environment(self.environ),
                            workdir / "sandbox", call.timeout_s, stream.feed,
                            lambda why: close_session(workdir, call.session, why),
                            lambda: mark_grace(workdir, call.session))
@@ -197,26 +207,33 @@ class ClaudeCodeRunner:
         grace = grace_note(call, workdir)
         text = "\n".join(stream.texts)
         r = stream.result
-        if proc.stopped == CAPPED:  # killed at the per-call token cap: charge what it used (estimated) or the cap
-            u = charge_unreported(stream.so_far(), call.model, self.prices, call.max_usd)
+        if proc.stopped == CAPPED:  # killed at the per-call token cap: charge what it used
+            u = charge(stream.so_far(), self.auth, call.model, self.prices, call.max_usd)
             return RunOutcome("error_max_tokens", u, tools, text, f"passed the per-call cap of {call.max_tokens} "
-                              "tokens", is_error=True, note="killed at the token cap", runner=self.name)
+                              "tokens", is_error=True, note="killed at the token cap", runner=self.name,
+                              auth=self.auth)
         if r is None:
             subtype = "error_timeout" if proc.timed_out else "error_during_execution"
             error = (f"no result within {call.timeout_s}s" if proc.timed_out else
                      f"claude exited {proc.code}: {scrub(proc.stderr.strip()[-400:]) or 'no output'}")
-            return RunOutcome(subtype, CallUsage(cost_usd=call.max_usd, cost_source="cap"), tools, text, error,
-                              is_error=True, note=grace or "no result message: charged the call's cap",
-                              runner=self.name)
+            u = charge(stream.so_far(), self.auth, call.model, self.prices, call.max_usd, lost=True)
+            return RunOutcome(subtype, u, tools, text, error, is_error=True, note=grace or (
+                "no result message: " + ("charged the call's cap" if u.cost_source == "cap" else
+                                         "tokens seen so far; not billed on a subscription" if
+                                         u.cost_source == "subscription" else "estimated from the tokens seen")),
+                              runner=self.name, auth=self.auth)
         errors = "; ".join(str(e) for e in r.get("errors") or []) or None
         if r.get("is_error") and not errors:
             errors = scrub(str(r.get("result") or r.get("subtype")))
-        u, note = usage_of(r), COST_NOTE
-        u.cost_source = "subscription"
-        if u.cost_usd <= 0:  # tokens but no cost: never free
-            charge_unreported(u, call.model, self.prices, call.max_usd)
-            if u.cost_source != "subscription":
-                note = "Claude Code reported no cost: " + ("estimated from [agents.prices]" if
-                                                           u.cost_source == "estimated" else "charged the call's cap")
+        u = usage_of(r)
+        note = COST_NOTE.format(listed=u.cost_usd)
+        listed = float(r.get("total_cost_usd") or 0)
+        charge(u, self.auth, call.model, self.prices, call.max_usd)
+        if u.cost_source == "estimated":
+            note = (f"{self.auth} login, billed in dollars: Claude Code's list-price figure ${listed:.4f}"
+                    if self.auth != "subscription" else
+                    f"estimated from [agents.prices] (Claude Code's list-price figure: ${listed:.4f})")
+        elif u.cost_source == "cap":
+            note = f"{self.auth} login and no cost reported: charged the call's cap"
         return RunOutcome(r.get("subtype", "success"), u, tools, text, errors, is_error=bool(r.get("is_error")),
-                          note=note, runner=self.name)
+                          note=note, runner=self.name, auth=self.auth)

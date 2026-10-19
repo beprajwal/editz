@@ -58,6 +58,9 @@ def test_the_command_line_locks_the_session_down(tmp_path: Path):
     assert (value("--model"), value("--effort"), value("--max-turns"), value("--max-budget-usd")) == \
         ("claude-sonnet-5-5", "low", "3", "0.5000")
     assert "--bare" not in a  # it would force API-key auth
+    # a subscription has no dollar budget: the flag is passed only when the model is priced
+    assert "--max-budget-usd" not in claudecode.argv(call, tmp_path, "claude", dollars=False)
+    assert claudecode.ClaudeCodeRunner("claude").auth == "unknown"  # nothing is assumed to be a subscription
     env = claudecode.environment({"ANTHROPIC_API_KEY": "sk", "PATH": "/bin"})
     assert "ANTHROPIC_API_KEY" not in env and env["PATH"] == "/bin"
     assert env["CLAUDE_CODE_DISABLE_CLAUDE_MDS"] == env["CLAUDE_CODE_DISABLE_AUTO_MEMORY"] == "1"
@@ -92,16 +95,35 @@ def test_a_scout_batch_through_claude_code(tmp_path: Path, built: Path, fake):
     exe, script = fake
     project, cfg = copy_template(built, tmp_path / "w")
     log = script({"scout": [scout_script(project)(None)]})
-    ctx = context(project, cfg, claudecode.ClaudeCodeRunner(exe))
+    ctx = context(project, cfg, claudecode.ClaudeCodeRunner(exe, auth="subscription"))
     items = scout.scout_batch(ctx, load_candidates(project).candidates, 1, 1)
     assert {i.candidate for i in items} == {c.id for c in load_candidates(project).candidates}
     run = json.loads(log.read_text().splitlines()[0])
+    assert "--max-budget-usd" not in run["argv"]  # no price configured: a subscription, not a dollar budget
     msg = json.loads(run["stdin"])
     assert msg["type"] == "user" and any(b["type"] == "image" for b in msg["message"]["content"])
     assert "ANTHROPIC_API_KEY" not in run["env"] and run["env"]["ENABLE_TOOL_SEARCH"] == "false"
     rec = ctx.ledger.data.calls[0]
     assert rec.runner == "claude-code" and rec.accepted and rec.tool_calls == ["submit_result"]
-    assert rec.cost_usd == 0.01 and rec.cost_source == "subscription" and "estimate" in rec.note
+    # a subscription call is $0 billed (Claude Code's list-price figure is only in the note); tokens still count
+    assert rec.cost_usd == 0.0 and rec.cost_source == "subscription" and "not billed" in rec.note
+    assert "$0.0100" in rec.note and ctx.ledger.data.total_usd == 0.0 and ctx.ledger.data.total_tokens > 0
+
+
+def test_a_priced_model_is_estimated_and_gets_a_dollar_cap(tmp_path: Path, built: Path, fake):
+    exe, script = fake
+    project, cfg = copy_template(built, tmp_path / "w")
+    log = script({"scout": [scout_script(project)(None)]})
+    ctx = context(project, cfg, claudecode.ClaudeCodeRunner(exe, prices=cfg.agents.prices, auth="subscription"))
+    scout.scout_batch(ctx, load_candidates(project).candidates, 1, 1)
+    run = json.loads(log.read_text().splitlines()[0])
+    assert "--max-budget-usd" in run["argv"]
+    rec = ctx.ledger.data.calls[0]
+    p = cfg.agents.prices[rec.model]
+    assert rec.cost_source == "estimated" and rec.cost_usd == pytest.approx(
+        (rec.input_tokens * p.input + rec.output_tokens * p.output + rec.cache_read_tokens * p.cache_read
+         + rec.cache_write_tokens * p.cache_write) / 1e6, abs=1e-6)
+    assert ctx.ledger.data.total_usd == rec.cost_usd
     workdir = next((ctx.run_dir / "calls").iterdir())
     assert json.loads((workdir / "init.json").read_text())["tools"] == ["mcp__editz__submit_result"]
     assert (workdir / "result.json").is_file()
@@ -121,12 +143,13 @@ def test_a_hung_session_is_killed_at_the_timeout(tmp_path: Path, built: Path, fa
     project, cfg = copy_template(built, tmp_path / "w")
     cfg.agents.timeout_s = 3
     script({"scout": [[]]}, mode="hang")
-    ctx = context(project, cfg, claudecode.ClaudeCodeRunner(exe))
+    ctx = context(project, cfg, claudecode.ClaudeCodeRunner(exe, auth="subscription"))
     with pytest.raises(AgentFailed, match="no result within 3s"):
         scout.scout_batch(ctx, load_candidates(project).candidates, 1, 1)
     recs = ctx.ledger.data.calls
-    assert [r.subtype for r in recs] == ["error_timeout"] * 2 and recs[0].cost_usd == cfg.agents.scout.max_usd
-    assert recs[0].cost_source == "cap"
+    # no price configured: a subscription call that produced no result costs nothing (time is its limit)
+    assert [r.subtype for r in recs] == ["error_timeout"] * 2 and recs[0].cost_usd == 0.0
+    assert recs[0].cost_source == "subscription"
     workdir = next((ctx.run_dir / "calls").iterdir())
     sessions = json.loads((workdir / "state.json").read_text())["sessions"]
     assert sessions["1"]["closed"] == sessions["2"]["closed"] == "timeout"  # nothing in flight can land later
@@ -176,3 +199,55 @@ def test_a_cli_failure_is_reported(tmp_path: Path, built: Path, fake):
     with pytest.raises(AgentFailed, match="claude exited 1: Not logged in"):
         scout.scout_batch(ctx, load_candidates(project).candidates, 1, 1)
 
+
+
+def test_a_priced_session_that_produced_nothing_is_charged_its_cap(tmp_path: Path, built: Path, fake):
+    exe, script = fake
+    project, cfg = copy_template(built, tmp_path / "w")
+    cfg.agents.timeout_s = 3
+    script({"scout": [[]]}, mode="hang")
+    ctx = context(project, cfg, claudecode.ClaudeCodeRunner(exe, prices=cfg.agents.prices, auth="subscription"))
+    with pytest.raises(AgentFailed, match="no result within 3s"):
+        scout.scout_batch(ctx, load_candidates(project).candidates, 1, 1)
+    rec = ctx.ledger.data.calls[0]
+    assert rec.cost_source == "cap" and rec.cost_usd == cfg.agents.scout.max_usd
+
+
+def test_the_token_cap_on_a_subscription_costs_no_dollars(tmp_path: Path, built: Path, fake):
+    exe, script = fake
+    project, cfg = copy_template(built, tmp_path / "w")
+    script({"scout": [scout_script(project)(None)]}, mode="big")
+    ctx = context(project, cfg, claudecode.ClaudeCodeRunner(exe, auth="subscription"))
+    with pytest.raises(AgentFailed, match=r"token cap \(1000000 tokens\)"):
+        scout.scout_batch(ctx, load_candidates(project).candidates, 1, 1)
+    rec = ctx.ledger.data.calls[0]
+    assert rec.subtype == "error_max_tokens" and rec.cost_source == "subscription" and rec.cost_usd == 0.0
+    assert ctx.ledger.data.total_tokens > 1_000_000  # the run's token budget still advanced
+
+
+@pytest.mark.parametrize("auth", ["api_key", "unknown"])
+def test_an_api_key_or_unknown_login_is_billed_in_dollars_never_free(tmp_path: Path, built: Path, fake, auth):
+    """P4-B1: only a confirmed subscription is $0. Any other login pays dollars: the dollar cap flag is on, the
+    reported figure counts, the cost source is never "subscription", and the auth mode is recorded."""
+    exe, script = fake
+    project, cfg = copy_template(built, tmp_path / "w")
+    log = script({"scout": [scout_script(project)(None)]})
+    ctx = context(project, cfg, claudecode.ClaudeCodeRunner(exe, auth=auth))  # no [agents.prices] at all
+    scout.scout_batch(ctx, load_candidates(project).candidates, 1, 1)
+    assert "--max-budget-usd" in json.loads(log.read_text().splitlines()[0])["argv"]
+    rec = ctx.ledger.data.calls[0]
+    assert rec.auth == auth and rec.cost_source == "estimated" and rec.cost_usd == 0.01
+    assert ctx.ledger.data.total_usd == 0.01
+
+
+@pytest.mark.parametrize("auth", ["api_key", "unknown"])
+def test_a_billed_login_that_produced_nothing_is_charged_its_cap(tmp_path: Path, built: Path, fake, auth):
+    exe, script = fake
+    project, cfg = copy_template(built, tmp_path / "w")
+    cfg.agents.timeout_s = 3
+    script({"scout": [[]]}, mode="hang")
+    ctx = context(project, cfg, claudecode.ClaudeCodeRunner(exe, auth=auth))
+    with pytest.raises(AgentFailed, match="no result within 3s"):
+        scout.scout_batch(ctx, load_candidates(project).candidates, 1, 1)
+    rec = ctx.ledger.data.calls[0]
+    assert (rec.cost_source, rec.cost_usd, rec.auth) == ("cap", cfg.agents.scout.max_usd, auth)

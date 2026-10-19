@@ -119,9 +119,9 @@ class CallUsage:
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
     turns: int = 0
-    # sdk (the SDK reported it) | subscription (a subscription runner's list-price estimate: claude-code on a
-    # login; interactive calls, which editz can't see, are 0) | estimated (tokens x [agents.prices]) | cap
-    # (unknown: the call's cap). Never "free" when tokens were used.
+    # sdk (the SDK reported it) | subscription (claude-code / codex on a login, and interactive calls: $0 billed,
+    # tokens/turns/time are the limits) | estimated (tokens x [agents.prices]) | cap (unknown: the call's cap;
+    # the sdk runner never treats unknown cost as free).
     cost_source: str = "sdk"
 
 
@@ -136,6 +136,7 @@ class RunOutcome:
     note: str | None = None  # e.g. the cost is an estimate
     runner: str | None = None  # which runner ran the session (sdk, claude-code, codex, interactive)
     model: str | None = None  # the model the runner used, when it isn't the request's Claude model (codex)
+    auth: str | None = None  # subscription | api_key | unknown: how the CLI was logged in (None: no CLI login)
 
 
 class AgentRunner(Protocol):
@@ -300,9 +301,10 @@ def run_agent(req: AgentRequest[T], runner: AgentRunner, ledger: Ledger, workdir
         ledger.check(req.agent)
         req.budget.left = req.max_images - req.prompt_images()
         content = list(req.content) + ([retry_note(sub)] if session > 1 else [])
+        tokens_cap = ledger.tokens_cap(req.max_tokens)
         call = AgentCall(req.agent, req.stage, req.model, req.effort, req.max_turns, ledger.cap(req.max_usd),
                          req.timeout_s, req.system, content, [*req.tools, submit], reel=req.reel, session=session,
-                         key=key, max_images=req.max_images, max_tokens=req.max_tokens, binding=req.binding,
+                         key=key, max_images=req.max_images, max_tokens=tokens_cap, binding=req.binding,
                          scope=req.scope, budget=req.budget, submit_help=req.submit_help)
         started, t0 = datetime.now(UTC), time.monotonic()
         last = runner.run(call, workdir)
@@ -312,7 +314,7 @@ def run_agent(req: AgentRequest[T], runner: AgentRunner, ledger: Ledger, workdir
                       input_tokens=u.input_tokens, output_tokens=u.output_tokens,
                       cache_read_tokens=u.cache_read_tokens, cache_write_tokens=u.cache_write_tokens,
                       turns=u.turns, cost_source=u.cost_source, images=req.max_images - req.budget.left,
-                      tool_calls=last.tool_calls, is_error=last.is_error, note=last.note, runner=last.runner,
+                      tool_calls=last.tool_calls, is_error=last.is_error, note=last.note, runner=last.runner, auth=last.auth,
                       duration_s=round(time.monotonic() - t0, 3), started_at=started)
         if sub.accepted is not None:
             return sub.accepted

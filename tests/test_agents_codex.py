@@ -94,7 +94,7 @@ def test_a_scout_batch_through_codex(tmp_path: Path, built: Path, fake):
     exe, script = fake
     project, cfg = copy_template(built, tmp_path / "w")
     log = script({"scout": [scout_script(project)(None)]})
-    ctx = context(project, cfg, codex.CodexRunner({"scout": "gpt-6-luna"}, exe))
+    ctx = context(project, cfg, codex.CodexRunner({"scout": "gpt-6-luna"}, exe, auth="subscription"))
     items = scout.scout_batch(ctx, load_candidates(project).candidates, 1, 1)
     assert len(items) == len(load_candidates(project).candidates)
     run = json.loads(log.read_text().splitlines()[0])
@@ -104,8 +104,9 @@ def test_a_scout_batch_through_codex(tmp_path: Path, built: Path, fake):
     rec = ctx.ledger.data.calls[0]
     assert rec.runner == "codex" and rec.accepted and rec.input_tokens == 1000 and rec.model == "gpt-6-luna"
     assert ctx.ledger.data.total_tokens == 1000 + 200
-    # no price for gpt-6-luna: unknown cost is never free, the call's cap is charged
-    assert (rec.cost_usd, rec.cost_source) == (cfg.agents.scout.max_usd, "cap") and "charged the call's cap" in rec.note
+    # no price configured for gpt-6-luna: a ChatGPT login is not billed per call; tokens are the limit
+    assert (rec.cost_usd, rec.cost_source) == (0.0, "subscription") and "not billed" in rec.note
+    assert ctx.ledger.data.total_usd == 0.0
 
 
 def test_a_priced_codex_model_is_charged_its_tokens(tmp_path: Path, built: Path, fake):
@@ -115,7 +116,7 @@ def test_a_priced_codex_model_is_charged_its_tokens(tmp_path: Path, built: Path,
     project, cfg = copy_template(built, tmp_path / "w")
     script({"scout": [scout_script(project)(None)]})
     prices = {"gpt-6-luna": ModelPrice(input=1.0, output=4.0, cache_read=0.1, cache_write=0.0)}
-    ctx = context(project, cfg, codex.CodexRunner({"scout": "gpt-6-luna"}, exe, prices=prices))
+    ctx = context(project, cfg, codex.CodexRunner({"scout": "gpt-6-luna"}, exe, prices=prices, auth="subscription"))
     scout.scout_batch(ctx, load_candidates(project).candidates, 1, 1)
     rec = ctx.ledger.data.calls[0]
     assert rec.cost_source == "estimated" and rec.cost_usd == pytest.approx((1000 * 1 + 200 * 4 + 4000 * 0.1) / 1e6)
@@ -158,3 +159,17 @@ def test_a_codex_failure_is_reported(tmp_path: Path, built: Path, fake):
     ctx = context(project, cfg, codex.CodexRunner({}, exe))
     with pytest.raises(AgentFailed, match="codex exited 1: Error: not logged in"):
         scout.scout_batch(ctx, load_candidates(project).candidates, 1, 1)
+
+
+def test_an_api_key_login_is_charged_dollars_never_free(tmp_path: Path, built: Path, fake):
+    """P4-B1 (the reviewer's repro): a Codex API-key login, or one that can't be identified, must not be $0."""
+    exe, script = fake
+    for auth in ("api_key", "unknown"):
+        project, cfg = copy_template(built, tmp_path / auth)
+        script({"scout": [scout_script(project)(None)]})
+        ctx = context(project, cfg, codex.CodexRunner({"scout": "gpt-6-luna"}, exe, auth=auth))
+        scout.scout_batch(ctx, load_candidates(project).candidates, 1, 1)
+        rec = ctx.ledger.data.calls[0]
+        assert rec.input_tokens == 1000 and rec.auth == auth
+        assert (rec.cost_source, rec.cost_usd) == ("cap", cfg.agents.scout.max_usd)  # no price: the call's cap
+        assert ctx.ledger.data.total_usd == cfg.agents.scout.max_usd
