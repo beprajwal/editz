@@ -1,5 +1,6 @@
-# Formula template for the tap https://github.com/beprajwal/homebrew-tap (Formula/editz.rb; nothing is published there yet).
-# Users install with: brew install beprajwal/tap/editz
+# Formula template for the tap https://github.com/beprajwal/tap (Formula/editz.rb; nothing is published there yet).
+# The tap repo has no homebrew- prefix, so users tap it with an explicit URL:
+#   brew tap beprajwal/tap https://github.com/beprajwal/tap && brew install beprajwal/tap/editz
 # Render with scripts/render-formula.sh vX.Y.Z; @VERSION@ and @SHA256@ are filled from the release sdist.
 # The repo is private: a tap needs HOMEBREW_GITHUB_API_TOKEN, or the repo must be public.
 class Editz < Formula
