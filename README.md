@@ -175,7 +175,6 @@ uv sync --extra agents && uv run editz --version
 
 Notes for an installed wheel: projects, music, models, luts and fonts default to the current directory (a checkout uses the repo root). `editz build-image` needs your own Insta360 SDK files: `editz build-image --vendor <dir>` (or `[paths] vendor_dir` in `config.toml`); the directory holds `mediasdk.deb`, `metadatasdk/` and `mediasdk-dev/include/` as produced by `scripts/vendor-sdks.sh`.
 
-Homebrew (`brew install beprajwal/tap/editz`) is not active yet: it needs a public repo, or a tap with token auth. The formula template is `packaging/homebrew/editz.rb.tmpl`; `scripts/render-formula.sh vX.Y.Z` fills in the url and sha256.
 
 ## Development
 
