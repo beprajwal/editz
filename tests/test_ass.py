@@ -163,3 +163,12 @@ def test_escaped_backslash_is_one_unit(metrics):
 def test_missing_glyph_widths_are_generous(metrics):
     assert metrics.width("日", 120) == pytest.approx(100.0)
     assert metrics.width("é", 120) == pytest.approx(60.0)
+
+
+def test_text_scales_with_the_short_side():
+    """Plan 5: a format's text is as large as in the 9:16 frame with the same short side."""
+    from editz.ass import reference_height
+    assert reference_height((1080, 1920)) == 1920 and reference_height((216, 384)) == 384
+    assert reference_height((1920, 1080)) == reference_height((1080, 1350)) == reference_height((1080, 1080)) == 1920
+    assert [default_size("caption", reference_height(f)) for f in ((1920, 1080), (384, 216))] == [56, 11]
+    assert min_size("hook", reference_height((1280, 720))) == 48

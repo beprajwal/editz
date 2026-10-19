@@ -4,7 +4,9 @@ Shared by `editz text-preview` (Plan 2c) and `editz compose` (Plan 2d), so a pre
 same ASS + libass path as the final video.
 
 Sizes are in pixels of the output frame (PlayResX/Y = frame size). The spec's minimums (hook >= 72 px,
-captions >= 48 px at 1080x1920) are ASS font sizes, scaled with the frame height. libass sizes fonts the way
+captions >= 48 px at 1080x1920) are ASS font sizes, scaled with the frame height. Other output formats (Plan 5)
+scale with their SHORT side instead, through reference_height(): text is as large as in the 9:16 frame with the
+same short side, so a caption wraps the same in 9:16, 4:5 and 1:1, and is 56 px (5% of the height) in 1080p 16:9. libass sizes fonts the way
 VSFilter does: a font size of S makes the font's Windows ascent + descent (OS/2 usWinAscent + usWinDescent)
 S pixels tall, so one em is S * unitsPerEm / (winAscent + winDescent) pixels and a line is about S tall.
 Text width is measured from the font's advance widths (no kerning: slightly wide, which is the safe side).
@@ -36,11 +38,16 @@ ANIMATION_MS = 240
 WORD_JOINER = "\u2060"  # zero width: keeps a literal backslash from starting an ASS tag
 
 
-def min_size(role: str, frame_height: int) -> int:
+def reference_height(frame: tuple[int, int]) -> float:
+    """The height of the 9:16 frame with this frame's short side: what min_size/default_size scale with."""
+    return min(frame) * REFERENCE_HEIGHT / 1080
+
+
+def min_size(role: str, frame_height: float) -> int:
     return round(MIN_SIZE[role] * frame_height / REFERENCE_HEIGHT)
 
 
-def default_size(role: str, frame_height: int) -> int:
+def default_size(role: str, frame_height: float) -> int:
     return round(DEFAULT_SIZE[role] * frame_height / REFERENCE_HEIGHT)
 
 

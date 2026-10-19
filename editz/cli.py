@@ -37,7 +37,8 @@ from editz.music import (
     MusicError, Track, add_track, cache_dir, catalog_path, license_name, load_catalog, resolve_track, scan,
 )
 from editz.preview import PreviewError, render_preview
-from editz.platforms import PlatformError, safe_zone_for, select_platforms
+from editz.aspects import AspectError, check_aspect
+from editz.platforms import PlatformError, safe_zone_for, select_outputs
 from editz.probe import ProbeError, run_probe
 from editz.proc import run_passthrough
 from editz.project import AddReport, Project, ProjectError, add_sources, create_project, load_project, relink as relink_sources
@@ -933,8 +934,8 @@ def text_preview_cmd(
     cta: Annotated[str | None, typer.Option("--cta", help="Call-to-action text (display font).")] = None,
     style: Annotated[Literal["auto", "outline", "shadow", "box"],
                      typer.Option("--style", help="auto adds a box only when contrast is too low.")] = "auto",
-    hook_size: Annotated[int | None, typer.Option("--hook-size", help="px (min 72 at 1920 tall).")] = None,
-    caption_size: Annotated[int | None, typer.Option("--caption-size", help="px (min 48 at 1920 tall).")] = None,
+    hook_size: Annotated[int | None, typer.Option("--hook-size", help="px (min 72 at 1080 short side).")] = None,
+    caption_size: Annotated[int | None, typer.Option("--caption-size", help="px (min 48 at 1080 short side).")] = None,
     hook_position: Annotated[str, typer.Option("--hook-position", help="top|middle|bottom|x,y")] = "middle",
     caption_position: Annotated[str, typer.Option("--caption-position", help="top|middle|bottom|x,y")] = "bottom",
     cta_position: Annotated[str, typer.Option("--cta-position", help="top|middle|bottom|x,y")] = "0.5,0.65",
@@ -943,15 +944,21 @@ def text_preview_cmd(
     platforms: Annotated[str | None, typer.Option("--platforms", help="Comma list (default: all).")] = None,
     platform: Annotated[str | None, typer.Option("--platform", help="Use only this platform's zone.")] = None,
     show_safe_zone: Annotated[bool, typer.Option("--show-safe-zone", help="Tint the unsafe margins.")] = False,
-    size: Annotated[str, typer.Option("--size", help="Frame WxH.")] = "1080x1920",
+    aspect: Annotated[str | None, typer.Option("--aspect", help="Output format, e.g. 16:9 (default: [output] "
+                                                                "default_aspect): its size and safe zones.")] = None,
+    size: Annotated[str | None, typer.Option("--size", help="Frame WxH (default: the format's size).")] = None,
     ass_out: Annotated[Path | None, typer.Option("--ass-out", help="Also save the .ass file here.")] = None,
     no_render: Annotated[bool, typer.Option("--no-render", help="Layout + contrast + .ass only (no libass).")] = False,
 ) -> None:
     """Render hook/caption/CTA text on a still with a font pair (ASS via libass, as compose does); JSON report."""
     cfg, _ = _load_config()
     try:
-        names = select_platforms(cfg, platforms, platform)
-        zone = safe_zone_for(cfg, names)
+        fmt = check_aspect(aspect) if aspect else cfg.output.default_aspect
+    except AspectError as e:
+        raise typer.BadParameter(str(e)) from e
+    try:
+        names = select_outputs(cfg, [fmt], platforms, platform)[fmt]
+        zone = safe_zone_for(cfg, names, fmt)
         catalog = load_font_catalog(fonts_root(cfg))
         display_name, _, body_name = font.partition(",")
         display = find_family(catalog, display_name)
@@ -968,8 +975,9 @@ def text_preview_cmd(
     if cta:
         specs.append(TextSpec("cta", cta, display, None, _parse_position(cta_position), align, style))
     try:
-        report = text_preview(still, out, specs, cfg, fonts_root(cfg), zone, names, size=_parse_size(size),
-                              show_safe_zone=show_safe_zone, ass_out=ass_out, render=not no_render)
+        report = text_preview(still, out, specs, cfg, fonts_root(cfg), zone, names,
+                              size=_parse_size(size) or cfg.output.size(fmt), show_safe_zone=show_safe_zone,
+                              ass_out=ass_out, render=not no_render, aspect=fmt)
     except (TextError, FontError, RasterError) as e:
         raise _fail(str(e)) from e
     typer.echo(json.dumps(report))

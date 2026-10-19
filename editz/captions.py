@@ -145,8 +145,8 @@ def build_captions(plan: ReelPlan, cfg: Config, fonts_root: Path, video: Path, v
         if not fpath.is_file():
             raise CaptionError(f"font file missing: {fpath} (run `editz fonts sync`)")
         metrics = ass.load_metrics(fpath)
-        size = st.size or ass.default_size(cue.role, h)
-        floor = ass.min_size(cue.role, h)
+        size = st.size or ass.default_size(cue.role, ass.reference_height(frame))
+        floor = ass.min_size(cue.role, ass.reference_height(frame))
         if size < floor:
             raise CaptionError(f"{cue.role} text must be at least {floor} px at this frame height (got {size})")
         cap = round(MAX_SIZE_FRACTION * h)
