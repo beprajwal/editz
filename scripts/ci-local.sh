@@ -7,7 +7,9 @@
 #                and smoke-test each from a temp dir
 #   --amd64      run the Linux container as linux/amd64 (emulated on arm64 hosts: slow) instead of the native arch
 #   --allow-dirty  test even with uncommitted changes (the results then cannot be used for a release)
-# Linux runs test the committed HEAD (git archive), macOS runs the working tree: keep the tree clean.
+# Everything (macOS suites, Linux containers, binary builds) runs from ONE frozen copy of the commit taken at the start
+# (`git archive <sha>`), never from the mutable checkout; with --allow-dirty the copy is the working tree and the
+# results are marked dirty (not publishable).
 # Writes build/ci-local/results.json (consumed by release.sh --local-publish) and prints a summary block for PR bodies.
 # Environment: EDITZ_UV (uv), EDITZ_CONTAINER (container CLI: container|docker|podman), EDITZ_SHELLCHECK.
 set -euo pipefail
@@ -31,6 +33,9 @@ main() {
   cd "$root"
   host_os="$(uname -s)"
   case "$(uname -m)" in arm64|aarch64) host_arch=arm64 ;; *) host_arch=x86_64 ;; esac
+  # A Rosetta-translated shell on Apple silicon reports x86_64: never build or label arm64 artifacts from it.
+  local translated=0
+  if [ "$host_os" = Darwin ] && [ "$(sysctl -n sysctl.proc_translated 2> /dev/null || echo 0)" = 1 ]; then translated=1; fi
   if [ "$explicit" = 0 ]; then
     do_linux=1
     if [ "$host_os" = Darwin ]; then do_macos=1; fi
@@ -38,24 +43,36 @@ main() {
   if [ "$do_macos" = 1 ] && [ "$host_os" != Darwin ]; then echo "--macos needs a macOS host" >&2; exit 2; fi
 
   local uv="${EDITZ_UV:-uv}" shellcheck_bin="${EDITZ_SHELLCHECK:-shellcheck}"
-  local sha dirty
+  local sha tree dirty
   sha="$(git rev-parse HEAD)"
+  tree="$(git rev-parse 'HEAD^{tree}')"
   dirty="$(git status --porcelain | wc -l | tr -d ' ')"
   if [ "$dirty" != 0 ] && [ "$allow_dirty" = 0 ]; then
     echo "the working tree is not clean; commit first (or --allow-dirty, which makes the results unusable for releases)" >&2
     exit 2
   fi
 
-  local out="$root/build/ci-local" steps
+  local out="$root/build/ci-local" steps frozen
   rm -rf "$out"
   mkdir -p "$out"
   steps="$out/steps.tsv"
   : > "$steps"
   record() { printf '%s\t%s\t%s\t%s\t%s\n' "$1" "$2" "$3" "$4" "${5:-}" >> "$steps"; }
 
+  # the frozen copy every suite and build runs from
+  frozen="$out/frozen"
+  mkdir -p "$frozen"
+  if [ "$dirty" = 0 ]; then
+    git archive "$sha" | tar -x -C "$frozen"
+  else
+    git ls-files -z --cached --others --exclude-standard | tar --null -T - -c | tar -x -C "$frozen"
+  fi
+  mkdir -p "$frozen/build"
+  ln -s "$out" "$frozen/build/ci-local"
+
   # lint the shell scripts
   if command -v "$shellcheck_bin" > /dev/null 2>&1; then
-    if "$shellcheck_bin" install.sh scripts/*.sh > "$out/shellcheck.log" 2>&1; then
+    if "$shellcheck_bin" "$frozen/install.sh" "$frozen"/scripts/*.sh > "$out/shellcheck.log" 2>&1; then
       record check shellcheck ok "install.sh scripts/*.sh"
     else
       record check shellcheck fail "see build/ci-local/shellcheck.log"
@@ -71,13 +88,12 @@ main() {
       local -a extras=()
       if [ "$variant" = agents ]; then extras=(--extra agents); fi
       local venv="$out/venv-macos-$variant" log="$out/pytest-macos-$variant.log" code=0
-      if UV_PROJECT_ENVIRONMENT="$venv" "$uv" sync -q --locked ${extras[@]+"${extras[@]}"} \
-          && UV_PROJECT_ENVIRONMENT="$venv" "$uv" run pytest -q -p no:cacheprovider > "$log" 2>&1; then
-        code=0
-      else
-        code=$?
-      fi
-      record_suite "macos-arm64-$variant" "$code" "$log"
+      (
+        cd "$frozen"
+        UV_PROJECT_ENVIRONMENT="$venv" "$uv" sync -q --locked ${extras[@]+"${extras[@]}"} \
+          && UV_PROJECT_ENVIRONMENT="$venv" "$uv" run pytest -q -p no:cacheprovider
+      ) > "$log" 2>&1 || code=$?
+      record_suite "macos-$host_arch-$variant" "$code" "$log"
     done
   fi
 
@@ -93,24 +109,28 @@ main() {
     case "$rt" in container) platform_args=(--arch amd64) ;; *) platform_args=(--platform linux/amd64) ;; esac
   fi
   if [ -n "$rt" ] && [ "$do_linux" = 1 ]; then
-    snapshot "$out"
-    run_container "$rt" ubuntu:24.04 "$out" "$label" tests ${platform_args[@]+"${platform_args[@]}"} || true
+    local code=0
+    run_container "$rt" ubuntu:24.04 "$out" "$label" tests ${platform_args[@]+"${platform_args[@]}"} || code=$?
+    if [ "$code" != 0 ]; then record check "container-tests-$label" fail "the container runtime exited with status $code"; fi
     merge_tsv "$out/tests-$label.tsv" "$steps" "suite $label-core" "suite $label-agents"
   fi
 
   # binaries
   if [ "$do_bin" = 1 ]; then
-    if [ "$host_os" = Darwin ] && [ "$host_arch" = arm64 ]; then
-      host_binary "$out" "macos-arm64"
+    if [ "$host_os" = Darwin ] && [ "$host_arch" = arm64 ] && [ "$translated" = 0 ]; then
+      host_binary "$out" "$frozen" "macos-arm64"
+    elif [ "$host_os" = Darwin ]; then
+      record check "binary-macos-$host_arch" fail "no macOS binary is built from ${host_arch} (translated: ${translated}); use a native arm64 shell"
     fi
     if [ -n "$rt" ]; then
-      snapshot "$out"
-      run_container "$rt" ubuntu:22.04 "$out" "$label" binary ${platform_args[@]+"${platform_args[@]}"} || true
+      local bcode=0
+      run_container "$rt" ubuntu:22.04 "$out" "$label" binary ${platform_args[@]+"${platform_args[@]}"} || bcode=$?
+      if [ "$bcode" != 0 ]; then record check "container-binary-$label" fail "the container runtime exited with status $bcode"; fi
       merge_tsv "$out/binary-$label.tsv" "$steps" "binary $label"
     fi
   fi
 
-  summarize "$out" "$sha" "$dirty" "$host_os" "$host_arch"
+  summarize "$out" "$sha" "$tree" "$dirty" "$host_os" "$host_arch"
 }
 
 record_suite() { # record_suite <name> <exit code> <log>
@@ -133,14 +153,6 @@ container_cli() {
   return 1
 }
 
-snapshot() { # the committed tree, exactly as CI would check it out
-  local out="$1"
-  if [ ! -d "$out/snapshot" ]; then
-    mkdir -p "$out/snapshot"
-    git archive HEAD | tar -x -C "$out/snapshot"
-  fi
-}
-
 run_container() { # run_container <cli> <image> <out> <label> <mode> [platform args...]
   local rt="$1" image="$2" out="$3" label="$4" mode="$5"
   shift 5
@@ -148,7 +160,7 @@ run_container() { # run_container <cli> <image> <out> <label> <mode> [platform a
   case "$rt" in container) res+=(-c 4) ;; *) res+=(--cpus 4) ;; esac
   echo "==> ${mode} in ${image} (${label}) via ${rt}"
   "$rt" run --rm "${res[@]}" ${@+"$@"} -e "LABEL=$label" \
-    -v "$out/snapshot:/src:ro" -v "$out:/out" "$image" bash /src/scripts/ci-local-linux.sh "$mode"
+    -v "$out/frozen:/src:ro" -v "$out:/out" "$image" bash /src/scripts/ci-local-linux.sh "$mode"
 }
 
 merge_tsv() { # merge_tsv <container tsv> <steps tsv> <expected "kind name"...>
@@ -162,10 +174,10 @@ merge_tsv() { # merge_tsv <container tsv> <steps tsv> <expected "kind name"...>
   done
 }
 
-host_binary() { # build + smoke the binary on this machine
-  local out="$1" target="$2" status=fail artifact="" sha="" smoke
+host_binary() { # build + smoke the binary on this machine, from the frozen copy
+  local out="$1" frozen="$2" target="$3" status=fail artifact="" sha="" smoke
   smoke="$out/smoke-$target"
-  if scripts/build-binary.sh --out "$out/bin" > "$out/build-$target.log" 2>&1; then
+  if (cd "$frozen" && scripts/build-binary.sh --out "$out/bin") > "$out/build-$target.log" 2>&1; then
     artifact="$(basename "$out"/bin/editz-v*-"$target".tar.gz)"
     sha="$(cut -d' ' -f1 "$out/bin/${artifact}.sha256")"
     rm -rf "$smoke"
@@ -173,7 +185,7 @@ host_binary() { # build + smoke the binary on this machine
     tar -xzf "$out/bin/$artifact" -C "$smoke"
     local exe
     exe="$(echo "$smoke"/editz-v*-"$target"/editz-bin)"
-    if EDITZ_BIN="$exe" "${EDITZ_UV:-uv}" run pytest -q -p no:cacheprovider -m binary tests/test_binary.py \
+    if (cd "$frozen" && EDITZ_BIN="$exe" "${EDITZ_UV:-uv}" run pytest -q -p no:cacheprovider -m binary tests/test_binary.py) \
         > "$out/smoke-$target.log" 2>&1; then
       status=ok
     fi
@@ -181,14 +193,14 @@ host_binary() { # build + smoke the binary on this machine
   record binary "$target" "$status" "$artifact" "$sha"
 }
 
-summarize() { # summarize <out> <sha> <dirty> <os> <arch>
+summarize() { # summarize <out> <sha> <tree> <dirty> <os> <arch>
   python3 - "$@" <<'PY'
 import json, sys, datetime
-out, sha, dirty, host_os, host_arch = sys.argv[1:6]
+out, sha, tree, dirty, host_os, host_arch = sys.argv[1:7]
 rows = [line.rstrip("\n").split("\t") for line in open(f"{out}/steps.tsv") if line.strip()]
 rows = [r + [""] * (5 - len(r)) for r in rows]
 results = {
-    "sha": sha, "dirty": int(dirty) != 0, "host": f"{host_os}/{host_arch}",
+    "sha": sha, "tree": tree, "dirty": int(dirty) != 0, "host": f"{host_os}/{host_arch}",
     "when": datetime.datetime.now(datetime.timezone.utc).isoformat(timespec="seconds"),
     "steps": [{"kind": k, "name": n, "status": s, "detail": d, "extra": e} for k, n, s, d, e in rows],
 }

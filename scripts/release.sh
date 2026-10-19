@@ -124,40 +124,67 @@ main() {
   fi
 }
 
-# Undo the bump commit made by this run (never one from an earlier run) when validation fails.
-abort_unreleased() { # abort_unreleased <created_commit> <base_head> <message>
-  if [ "$1" = 1 ]; then "${EDITZ_GIT:-git}" reset -q --hard "$2"; echo "undid the release commit" >&2; fi
-  die "$3"
+# Nothing is ever force-reset. A failed validation may take back ONLY the release commit this run created, and only
+# while HEAD is still exactly that commit and the tree is clean (`reset --keep` also refuses to clobber changes);
+# otherwise everything is left as it is and the user is told what to do.
+abort_unreleased() { # abort_unreleased <created_commit> <base_head> <release_sha> <message>
+  local created="$1" base="$2" release_sha="$3" msg="$4" git="${EDITZ_GIT:-git}"
+  if [ "$created" = 1 ] && [ "$("$git" rev-parse HEAD)" = "$release_sha" ] && [ -z "$("$git" status --porcelain)" ]; then
+    "$git" reset -q --keep "$base"
+    echo "took back the release commit (HEAD is ${base:0:7} again)" >&2
+  elif [ "$created" = 1 ]; then
+    echo "left your checkout untouched; the release commit ${release_sha:0:7} is still there: undo it yourself if you do not want it (git reset --keep ${base:0:7})" >&2
+  fi
+  die "$msg"
+}
+
+# The tested commit must be the one being released: HEAD unmoved, tree clean, results for exactly this commit and tree.
+assert_stable() { # assert_stable <release_sha> <release_tree> <results.json> <step>
+  local release_sha="$1" release_tree="$2" results="$3" step="$4" git="${EDITZ_GIT:-git}"
+  [ "$("$git" rev-parse HEAD)" = "$release_sha" ] || die "HEAD moved from ${release_sha:0:7} before ${step}; nothing more was published (your changes are untouched)"
+  [ -z "$("$git" status --porcelain)" ] || die "the working tree changed before ${step}; nothing more was published (your changes are untouched)"
+  python3 -c "
+import json, sys
+r = json.load(open(sys.argv[1]))
+sys.exit(0 if r.get('sha') == sys.argv[2] and r.get('tree') == sys.argv[3] and r.get('ok') and not r.get('dirty') else 1)" \
+    "$results" "$release_sha" "$release_tree" || die "local CI results do not describe commit ${release_sha:0:7} (before ${step})"
 }
 
 local_publish_steps() { # local_publish_steps <root> <version> <tag> <created_commit> <base_head>
   local root="$1" new="$2" tag="$3" created="$4" base="$5"
   local git="${EDITZ_GIT:-git}" gh="${EDITZ_GH:-gh}" uv="${EDITZ_UV:-uv}"
   local ci="${EDITZ_CI_LOCAL:-$root/scripts/ci-local.sh}" dist="$root/dist" results="$root/build/ci-local/results.json"
-  local head
-  head="$("$git" rev-parse HEAD)"
+  local release_sha release_tree
+  release_sha="$("$git" rev-parse HEAD)"
+  release_tree="$("$git" rev-parse 'HEAD^{tree}')"
 
-  echo "==> 1/5 validate ${tag}"
+  echo "==> 1/5 validate ${tag} (${release_sha:0:7})"
   local have=0
   if [ -f "$results" ] && python3 -c "
 import json, sys
 r = json.load(open(sys.argv[1]))
-sys.exit(0 if r.get('sha') == sys.argv[2] and r.get('ok') else 1)" "$results" "$head"; then
+sys.exit(0 if r.get('sha') == sys.argv[2] and r.get('tree') == sys.argv[3] and r.get('ok') and not r.get('dirty') else 1)" \
+      "$results" "$release_sha" "$release_tree"; then
     have=1
-    echo "local CI results for ${head:0:7} already exist and passed; reusing them"
+    echo "local CI results for ${release_sha:0:7} already exist and passed; reusing them"
   fi
   if [ "$have" = 0 ]; then
-    "$ci" --binaries || abort_unreleased "$created" "$base" "local CI failed; nothing was tagged or published"
+    "$ci" --binaries || abort_unreleased "$created" "$base" "$release_sha" "local CI failed; nothing was tagged or published"
   fi
+  assert_stable "$release_sha" "$release_tree" "$results" "building the artifacts" 2> /dev/null \
+    || abort_unreleased "$created" "$base" "$release_sha" "the checkout changed during local CI (or its results are for another commit); nothing was tagged or published"
+
   rm -rf "$dist"
-  mkdir -p "$dist"
-  "$uv" build --out-dir "$dist" "$root" > /dev/null || abort_unreleased "$created" "$base" "uv build failed"
+  mkdir -p "$dist/.src"
+  "$git" archive "$release_sha" | tar -x -C "$dist/.src"   # wheel and sdist come from the frozen tested commit
+  "$uv" build --out-dir "$dist" "$dist/.src" > /dev/null || abort_unreleased "$created" "$base" "$release_sha" "uv build failed"
+  rm -rf "$dist/.src"
   local f
   for f in "$root"/build/ci-local/bin/editz-"${tag}"-*; do
     if [ -f "$f" ]; then cp "$f" "$dist/"; fi
   done
   python3 "$root/scripts/validated.py" make "$results" "$dist" "$tag" ${EDITZ_REQUIRE:+--require "$EDITZ_REQUIRE"} \
-    || abort_unreleased "$created" "$base" "validation failed; nothing was tagged or published"
+    || abort_unreleased "$created" "$base" "$release_sha" "validation failed; nothing was tagged or published"
   local manifest="$dist/validated.json" platforms
   platforms="$(python3 "$root/scripts/validated.py" platforms "$manifest" | tr '\n' ' ' | sed 's/ $//')"
   sed "s/^SUPPORTED_TARGETS=.*/SUPPORTED_TARGETS=\"${platforms}\"/" "$root/install.sh" > "$dist/install.sh"
@@ -165,17 +192,20 @@ sys.exit(0 if r.get('sha') == sys.argv[2] and r.get('ok') else 1)" "$results" "$
   printf '\nValidated binaries (built and smoke-tested locally): %s.\n' "$platforms" >> "$dist/release-notes.md"
 
   echo "==> 2/5 tag ${tag}"
+  assert_stable "$release_sha" "$release_tree" "$results" "tagging"
   if "$git" rev-parse -q --verify "refs/tags/${tag}" > /dev/null; then
-    [ "$("$git" rev-parse "${tag}^{commit}")" = "$head" ] || die "tag ${tag} exists but is not at HEAD"
-    echo "tag ${tag} already at HEAD"
+    [ "$("$git" rev-parse "${tag}^{commit}")" = "$release_sha" ] || die "tag ${tag} exists but is not at the tested commit"
+    echo "tag ${tag} already at the tested commit"
   else
     "$git" tag -a "$tag" -m "$tag"
   fi
 
   echo "==> 3/5 push main and ${tag}"
+  assert_stable "$release_sha" "$release_tree" "$results" "pushing"
   "$git" push origin main "$tag"
 
   echo "==> 4/5 private GitHub release"
+  assert_stable "$release_sha" "$release_tree" "$results" "the private release"
   local -a assets=("$dist/$(python3 "$root/scripts/validated.py" get "$manifest" wheel)"
                    "$dist/$(python3 "$root/scripts/validated.py" get "$manifest" sdist)" "$dist/install.sh" "$manifest")
   for f in "$dist"/editz-"${tag}"-*.tar.gz "$dist"/editz-"${tag}"-*.tar.gz.sha256; do
@@ -190,6 +220,7 @@ sys.exit(0 if r.get('sha') == sys.argv[2] and r.get('ok') else 1)" "$results" "$
   fi
 
   echo "==> 5/5 public tap"
+  assert_stable "$release_sha" "$release_tree" "$results" "the tap release"
   "$root/scripts/publish-tap.sh" "$tag" --manifest "$manifest" --notes "$dist/release-notes.md"
   echo "released ${tag}: $("$gh" release view "$tag" --json url -q .url 2> /dev/null || echo "(see gh release view ${tag})")"
 }

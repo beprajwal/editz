@@ -8,6 +8,13 @@ main() {
   local mode="${1:?mode: tests|binary}" label="${LABEL:?LABEL (e.g. linux-arm64)}"
   local tsv="/out/${mode}-${label}.tsv"
   : > "$tsv"
+  # the container's own architecture must be the one being claimed
+  local actual
+  case "$(uname -m)" in aarch64|arm64) actual=arm64 ;; x86_64) actual=x86_64 ;; *) actual="$(uname -m)" ;; esac
+  if [ "linux-$actual" != "$label" ]; then
+    printf 'check\tarch-%s\tfail\tthe container is linux-%s, not %s\t\n' "$label" "$actual" "$label" >> "$tsv"
+    exit 0
+  fi
   export DEBIAN_FRONTEND=noninteractive
   local pkgs=(ffmpeg curl ca-certificates git)
   if [ "$mode" = binary ]; then pkgs+=(build-essential patchelf ccache); fi
