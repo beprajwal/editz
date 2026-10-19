@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "name": "sticker",
+  "description": "A tilted badge with one or two words (e.g. 'Day 3', 'New road'); playful, use once at most.",
+  "width": "{{label_w + 120}}",
+  "height": "{{140 + 0.11 * (label_w + 120)}}",
+  "anchor": "top-right",
+  "params": {
+    "label": {"type": "text", "default": "New", "max_len": 20, "font": "display", "size": 56},
+    "colour": {"type": "colour", "default": "accent"},
+    "text_colour": {"type": "colour", "default": "ink"}
+  }
+}

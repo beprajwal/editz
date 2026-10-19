@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="{{W}}" height="{{H}}" viewBox="0 0 {{W}} {{H}}">
+  <rect x="4" y="4" width="{{W - 8}}" height="{{H - 8}}" rx="{{(H - 8) / 2}}" fill="{{panel}}" fill-opacity="0.72"/>
+  <path transform="translate(28 20)" d="M14 0C6.3 0 0 6.1 0 13.7 0 23.6 14 44 14 44S28 23.6 28 13.7C28 6.1 21.7 0 14 0Z" fill="{{accent}}"/>
+  <circle cx="42" cy="33.5" r="5.5" fill="{{panel}}"/>
+  <text x="72" y="{{H / 2}}" dominant-baseline="central" font-family="{{font_body}}" font-weight="600" font-size="40" fill="{{text_colour}}">{{label}}</text>
+</svg>

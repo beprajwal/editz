@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "name": "lower-third",
+  "description": "A name or place with an optional second line, on a panel with an accent edge, low on one side.",
+  "width": "{{max(title_w, subtitle_w) + 92}}",
+  "height": "{{96 + 56 * has(subtitle)}}",
+  "anchor": "bottom-left",
+  "params": {
+    "title": {"type": "text", "default": "Title", "max_len": 32, "font": "display", "size": 60},
+    "subtitle": {"type": "text", "default": "", "max_len": 48, "font": "body", "size": 36},
+    "accent": {"type": "colour", "default": "accent"},
+    "panel": {"type": "colour", "default": "panel"},
+    "text_colour": {"type": "colour", "default": "text"}
+  }
+}

@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="{{W}}" height="{{H}}" viewBox="0 0 {{W}} {{H}}">
+  <rect x="0" y="0" width="{{W}}" height="{{H}}" rx="24" fill="{{panel}}" fill-opacity="0.68"/>
+  <text x="40" y="50" dominant-baseline="central" font-family="{{font_body}}" font-weight="600" font-size="30" letter-spacing="3" fill="{{accent}}">{{label}}</text>
+  <text x="40" y="128" dominant-baseline="central" font-family="{{font_display}}" font-weight="700" font-size="104" fill="{{text_colour}}">{{value_text}}</text>
+  <text x="{{58 + value_w}}" y="146" dominant-baseline="central" font-family="{{font_body}}" font-size="36" fill="{{text_colour}}" fill-opacity="0.85">{{unit}}</text>
+</svg>

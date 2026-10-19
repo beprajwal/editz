@@ -69,3 +69,15 @@ def test_static_issues_without_beats_do_not_crash():
     report = {"beats": {"ok": False, "cuts": [{"t": 2.0, "beat": None, "off_frames": None}]}, "fits": {},
               "music": {}, "captions": []}
     assert len(qa.static_issues(report)) == 1
+
+
+def test_qa_flags_graphics_outside_the_safe_zone_or_over_text():
+    report = {"beats": {"ok": True, "cuts": []}, "fits": {}, "music": {}, "captions": [],
+              "graphics": [{"template": "callout", "start_s": 1.0, "box": [0, 0, 10, 10], "inside_safe_zone": False,
+                            "text_overlap": 0.0},
+                           {"template": "sticker", "start_s": 2.0, "box": [5, 5, 9, 9], "inside_safe_zone": True,
+                            "text_overlap": 0.5}]}
+    issues = qa.static_issues(report)
+    assert [(i.stage, i.severity, i.time_s) for i in issues] == [("director", "major", 1.0), ("director", "minor", 2.0)]
+    assert "safe zone" in issues[0].issue and "overlaps text" in issues[1].issue
+    assert all(i.aspect == "16:9" for i in qa.static_issues(report, "16:9"))

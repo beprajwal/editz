@@ -104,7 +104,22 @@ def test_doctor_text_checks(tmp_path: Path, monkeypatch):
         return 0, b" T.C ass  V->V  Render ASS subtitles\n", ""
 
     checks = text_checks(Config(), run=run, is_file=lambda p: False)
-    assert [(c.name, c.ok) for c in checks] == [("ffmpeg with libass", True), ("font library", False)]
+    assert [(c.name, c.ok) for c in checks][:2] == [("ffmpeg with libass", True), ("font library", False)]
+    assert [c.name for c in checks[2:]] == ["SVG renderer (resvg)", "graphic templates"]
     assert "editz fonts sync" in checks[1].detail
     none = text_checks(Config(), run=lambda cmd, t, i: (0, b"", ""), is_file=lambda p: False)
     assert not none[0].ok and "brew install ffmpeg-full" in none[0].detail
+
+
+def test_doctor_graphics_checks(tmp_path: Path):
+    from editz.config import PathsConfig
+    from editz.doctor import graphics_checks
+
+    (tmp_path / "bad.json").write_text("{}")
+    (tmp_path / "bad.svg").write_text("<svg/>")
+    cfg = Config(paths=PathsConfig(graphics_dir=tmp_path))
+    ok, lib = graphics_checks(cfg)
+    assert ok.ok and ok.detail.startswith("resvg-py ")
+    assert not lib.ok and "bad.json" in lib.detail and "6 built-in" in lib.detail
+    missing, _ = graphics_checks(cfg, version=lambda: None)
+    assert not missing.ok and "uv sync" in missing.detail

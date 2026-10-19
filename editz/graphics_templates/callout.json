@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "name": "callout",
+  "description": "A number with a unit and a small label: speed (value \"@speed\" reads GPS), altitude (\"@altitude\"), lean angle or any figure. Keyframe `value` to count up.",
+  "width": "{{max(value_w + unit_w + 18, label_w + 44) + 80}}",
+  "height": 196,
+  "anchor": "bottom-right",
+  "params": {
+    "value": {"type": "number", "default": 0, "minimum": -100000, "maximum": 100000, "decimals": 0, "font": "display", "size": 104},
+    "unit": {"type": "text", "default": "km/h", "max_len": 8, "font": "body", "size": 36},
+    "label": {"type": "text", "default": "SPEED", "max_len": 16, "font": "body", "size": 30},
+    "accent": {"type": "colour", "default": "accent"},
+    "panel": {"type": "colour", "default": "panel"},
+    "text_colour": {"type": "colour", "default": "text"}
+  }
+}

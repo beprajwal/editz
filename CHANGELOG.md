@@ -4,6 +4,9 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+- **Graphics (#36).** A `graphics` list in plan.json puts SVG templates on screen (title card, lower-third, location tag, sticker, speed/altitude callout from GPS telemetry, GPS route badge), rendered with resvg in the reel's fonts, placed in each format's safe zone (anchor, point or `auto`), animated (`fade`, `slide`, `pop`, keyframed params rendered as a PNG sequence) and drawn under the captions. `editz graphics list|preview`; your own templates in `[paths] graphics_dir`. Every SVG is sanitised against a whitelist (no script, foreignObject, external refs, event handlers, DTD/entities; size and element caps). The Director may pick graphics (checked by `check_plan`); QA flags graphics outside the safe zone or over text; `editz doctor` reports the renderer.
+
 ### Fixed
 - **Export true peak on every preset (#53).** Audio is mastered with a band-limited, 4x-oversampled true-peak limiter below the ceiling, the AAC file is measured after the encode and redone with more headroom while it overshoots; export re-masters the draft's audio for each preset (192 kbps reels/tiktok failed at +0.1 dBTP before). The true-peak check has no slack left.
 - **Beat tracker octave errors (#56).** Tempo estimates are halved or doubled towards 110 BPM when the onsets between the beats say so (Funkorama: 200.8 -> 101 BPM); local tempo windows stay in the global octave. Beats cache version 5; `music scan` refreshes the BPM of unchanged files.

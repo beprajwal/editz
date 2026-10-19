@@ -247,4 +247,24 @@ def text_checks(
         checks.append(Check("font library", n > 0, f"{n} families" if n else "empty: run `editz fonts sync`"))
     except FontError as e:
         checks.append(Check("font library", False, str(e)))
+    return checks + graphics_checks(cfg)
+
+
+def graphics_checks(cfg: Config, version: Callable[[], str | None] | None = None) -> list[Check]:
+    """#36: the SVG renderer (resvg-py, a core dependency) and the graphic template library."""
+    from editz.config import graphics_root
+    from editz.graphics import GraphicsError, load_library, resvg_version
+
+    v = (version or resvg_version)()
+    checks = [Check("SVG renderer (resvg)", v is not None,
+                    f"resvg-py {v}" if v else "resvg-py is missing: reinstall editz (`uv sync`)")]
+    try:
+        lib = load_library(graphics_root(cfg))
+        user = sum(t.origin == "user" for t in lib.templates.values())
+        detail = f"{len(lib.templates) - user} built-in, {user} yours"
+        if lib.broken:
+            detail += f"; skipped: {'; '.join(lib.broken)}"
+        checks.append(Check("graphic templates", not lib.broken, detail))
+    except (GraphicsError, OSError) as e:
+        checks.append(Check("graphic templates", False, str(e)))
     return checks

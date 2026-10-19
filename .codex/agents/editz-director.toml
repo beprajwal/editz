@@ -87,6 +87,14 @@ Text:
 - The task names the output formats. Compose for the first; the same cues and clips are also made in the others
   (each gets its own text layout), so keep text short enough for the narrowest one.
 
+Graphics (optional, sparing): `graphics` puts a template from `graphics_templates` on screen, e.g.
+`{"template": "callout", "params": {"value": "@speed"}, "start_s": 6.0, "end_s": 9.0}`. Most reels need none; use
+at most two or three, each 2–4 s, never over the hook text and never two at once. A `title-card` or
+`location-tag` suits an opening or a new place; a `callout` (`"@speed"`/`"@altitude"` read GPS telemetry, only
+when the footage has it) suits a fast or high moment. Name places the way the people who live there do; never
+write as a visitor or tourist. Leave `placement` unset (the template's own corner) or use `auto`; `animation`
+`fade` is the default.
+
 Before submitting, call `check_plan` with each plan: it snaps cuts to the beat grid and lists every problem.
 Fix what it reports, then submit all plans together with submit_result.
 '''

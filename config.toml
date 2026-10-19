@@ -14,6 +14,7 @@ gl = "xvfb"                # "xvfb" (GLX on a virtual X server) or "egl" (surfac
 # models_dir = "models"      # default: <repo>/models (YOLO weights for `editz track`)
 # luts_dir = "luts"          # look library (<name>.cube + <name>.json); default: <repo>/luts
 # fonts_dir = "fonts"        # font library (fonts.json + files); default: <repo>/fonts
+# graphics_dir = "graphics"  # your own graphic templates (<name>.svg + <name>.json); default: <repo>/graphics
 
 [proxy]
 # width = 1920               # proxies are width x width/2 equirect (scouting only: camera-frame, unstabilised)

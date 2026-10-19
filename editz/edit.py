@@ -39,6 +39,9 @@ MAX_STAB_TEXT = 64
 MAX_SECONDS = 86_400.0  # a day
 MAX_FRAME = 10**9
 MAX_FORMATS = 5  # extra output formats per plan
+MAX_GRAPHICS = 20
+MAX_GRAPHIC_PARAMS = 20
+MAX_GRAPHIC_KEYFRAMES = 20
 # Text length caps per role (characters); constants so a project can change them in one place.
 TEXT_LIMITS: dict[str, int] = {"hook": 120, "caption": 240, "cta": 80}
 
@@ -277,6 +280,52 @@ class TextCue(BaseModel):
         return self
 
 
+GraphicName = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,31}$")]
+ParamName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")]
+ParamValue = Annotated[str, Field(max_length=200)] | Annotated[float, Field(ge=-1e6, le=1e6)] | int
+Anchor = Literal["top-left", "top", "top-right", "left", "center", "right", "bottom-left", "bottom", "bottom-right"]
+
+
+class GraphicKeyframe(BaseModel):
+    """Parameter values at `t` seconds after the graphic starts: numbers are interpolated between keyframes,
+    text holds until the next one (e.g. a speed that counts up)."""
+
+    model_config = STRICT
+
+    t: Annotated[float, Field(ge=0, le=60)]
+    params: Annotated[dict[ParamName, ParamValue], Field(max_length=MAX_GRAPHIC_PARAMS)]
+
+
+class Graphic(BaseModel):
+    """A graphic overlay (editz.graphics): a template from the graphics library, filled with `params`, shown
+    between two reel times. `placement`: an anchor inside the safe zone, a point, `auto` (the least busy anchor
+    clear of subjects and text), or None for the template's own anchor."""
+
+    model_config = STRICT
+
+    template: GraphicName
+    params: Annotated[dict[ParamName, ParamValue], Field(max_length=MAX_GRAPHIC_PARAMS)] = {}
+    start_s: Seconds  # reel seconds
+    end_s: Seconds
+    placement: Anchor | Literal["auto"] | Point | None = None
+    animation: Literal["none", "fade", "slide", "pop"] = "fade"
+    scale: Annotated[float, Field(ge=0.25, le=2.0)] = 1.0
+    keyframes: Annotated[list[GraphicKeyframe], Field(max_length=MAX_GRAPHIC_KEYFRAMES)] = []
+
+    @model_validator(mode="after")
+    def _check(self) -> "Graphic":
+        if self.end_s <= self.start_s:
+            raise ValueError("graphic end_s must be greater than start_s")
+        times = [k.t for k in self.keyframes]
+        if any(b <= a for a, b in zip(times, times[1:])):
+            raise ValueError("graphic keyframe times must be strictly increasing")
+        for value in [*self.params.values(), *(v for k in self.keyframes for v in k.params.values())]:
+            if isinstance(value, str) and any(unicodedata.category(ch) == "Cc" or "\u202a" <= ch <= "\u202e"
+                                              or "\u2066" <= ch <= "\u2069" for ch in value):
+                raise ValueError("graphic params must not hold control or bidirectional-override characters")
+        return self
+
+
 class Duck(BaseModel):
     """Lower the music between two reel times (0.2 s ramps)."""
 
@@ -329,6 +378,7 @@ class ReelPlan(BaseModel):
     fps: Literal["source", 24, 25, 30, 50, 60] = "source"  # draft frame rate: "source" keeps the footage rate (25 for X5)
     clips: Annotated[list[ClipPlan], Field(min_length=1, max_length=MAX_CLIPS)]
     cues: Annotated[list[TextCue], Field(max_length=MAX_CUES)] = []
+    graphics: Annotated[list[Graphic], Field(max_length=MAX_GRAPHICS)] = []  # overlays (editz.graphics)
     music: MusicCue
     look: LookName | None = None  # a luts/ library look (Plan 2c); None = ungraded
     fonts: FontPair | None = None

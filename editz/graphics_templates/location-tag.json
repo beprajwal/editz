@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "name": "location-tag",
+  "description": "A small map-pin pill with a place name (the road, pass or village, as a local would name it).",
+  "width": "{{label_w + 118}}",
+  "height": 84,
+  "anchor": "top-left",
+  "params": {
+    "label": {"type": "text", "max_len": 32, "font": "body", "size": 40},
+    "accent": {"type": "colour", "default": "accent"},
+    "panel": {"type": "colour", "default": "panel"},
+    "text_colour": {"type": "colour", "default": "text"}
+  }
+}

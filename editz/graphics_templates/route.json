@@ -1,0 +1,14 @@
+{
+  "version": 1,
+  "name": "route",
+  "description": "A small badge with the ride's GPS route and where it ends. Only for footage with GPS telemetry.",
+  "width": 220,
+  "height": 220,
+  "anchor": "top-right",
+  "params": {
+    "route": {"type": "route", "default": "@route", "box": 160},
+    "colour": {"type": "colour", "default": "accent"},
+    "panel": {"type": "colour", "default": "panel"},
+    "text_colour": {"type": "colour", "default": "text"}
+  }
+}

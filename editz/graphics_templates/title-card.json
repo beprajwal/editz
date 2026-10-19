@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "name": "title-card",
+  "description": "A centred title on a soft dark panel with a short accent bar; optional subtitle. For an opening title.",
+  "width": "{{max(title_w, subtitle_w) + 160}}",
+  "height": "{{180 + 70 * has(subtitle)}}",
+  "anchor": "center",
+  "params": {
+    "title": {"type": "text", "default": "Title", "max_len": 32, "font": "display", "size": 112},
+    "subtitle": {"type": "text", "default": "", "max_len": 48, "font": "body", "size": 44},
+    "accent": {"type": "colour", "default": "accent"},
+    "panel": {"type": "colour", "default": "panel"},
+    "text_colour": {"type": "colour", "default": "text"}
+  }
+}

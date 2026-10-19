@@ -187,6 +187,31 @@ subscription. `editz agents check` prints all of this for your config. Using a c
 governed by the provider's terms of use and plan limits; check Anthropic's and OpenAI's current terms for your
 plan before relying on it.
 
+### Graphics
+
+Plans can put SVG graphics on screen: a title card, lower-third, location tag, sticker, a speed/altitude callout
+(from GPS telemetry with `"@speed"` / `"@altitude"`) and a GPS route badge. They are rendered with resvg
+(`resvg-py`, bundled; `editz doctor` checks it) in the reel's font pair, placed in the format's safe zone and
+drawn under the captions, so they work in every output format.
+
+```bash
+uv run editz graphics list
+uv run editz graphics preview callout --param value=64 --param label=SPEED --aspect 9:16 -o callout.png
+```
+
+```json
+"graphics": [{"template": "location-tag", "params": {"label": "Baglung highway"}, "start_s": 0.5, "end_s": 3.0},
+             {"template": "callout", "params": {"value": 0}, "start_s": 8.0, "end_s": 11.0, "animation": "pop",
+              "keyframes": [{"t": 0, "params": {"value": 0}}, {"t": 0.8, "params": {"value": 62}}]}]
+```
+
+`placement` is an anchor (`top-left` … `bottom-right`), a point `{"x", "y"}`, `auto` (the least busy corner,
+clear of subjects and text) or unset (the template's own); `animation` is `fade` (default), `slide`, `pop` or
+`none`. Your own templates go in the graphics library (`[paths] graphics_dir`, default `graphics/`) as
+`<name>.svg` + `<name>.json` (copy a built-in from `editz/graphics_templates/`). Every SVG is treated as untrusted
+and sanitised against a whitelist: no scripts, `foreignObject`, images, styles, event handlers, external
+`href`/`url()`, DOCTYPE or entities, and capped in size and element count.
+
 Measure stitch speed on your machine:
 
 ```bash

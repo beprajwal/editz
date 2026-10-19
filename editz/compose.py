@@ -32,7 +32,8 @@ from editz.beats import BeatsError, beats_for
 from editz.aspects import DEFAULT_ASPECT, slug
 from editz.camera import path_for
 from editz.captions import CaptionError, build_captions, load_tracks, subject_lookup
-from editz.config import Config, fonts_root, luts_root, music_root
+from editz import graphics as gfx
+from editz.config import Config, fonts_root, graphics_root, luts_root, music_root
 from editz.edit import EditError, Point, ReelPlan, load_plan, save_model
 from editz.fonts import catalog_path
 from editz.framing import lost_subjects
@@ -122,14 +123,23 @@ def video_cmd(clips: list[Path], graph: str, out: Path, fps: Fraction, cfg: Conf
 
 
 def draft_cmd(binary: str, video: Path, bed: Path, out: Path, ass_file: Path | None, fonts_dir: Path | None,
-              cfg: Config) -> list[str]:
-    if ass_file is None:
-        vcodec = ["-c:v", "copy"]
+              cfg: Config, overlays: list | None = None) -> list[str]:
+    """Pass B: graphics (#36) under the captions, then the captions (libass), plus the music bed."""
+    encode = ["-c:v", "libx264", "-preset", cfg.compose.preset, "-crf", str(cfg.compose.draft_crf),
+              "-pix_fmt", "yuv420p", "-color_range", "tv"]
+    text = (f"ass=filename={filter_path(ass_file)}:fontsdir={filter_path(fonts_dir)},format=yuv420p"
+            if ass_file is not None else "format=yuv420p")
+    extra: list[str] = []
+    if overlays:
+        for ov in overlays:
+            extra += gfx.overlay_inputs(ov)
+        graph = gfx.overlay_graph("[0:v]", overlays, 2, "[vg]") + f";[vg]{text}[vout]"
+        vmap, vcodec = ["-map", "[vout]"], ["-filter_complex", graph, *encode]
+    elif ass_file is None:
+        vmap, vcodec = ["-map", "0:v:0"], ["-c:v", "copy"]
     else:
-        vf = f"ass=filename={filter_path(ass_file)}:fontsdir={filter_path(fonts_dir)},format=yuv420p"
-        vcodec = ["-vf", vf, "-c:v", "libx264", "-preset", cfg.compose.preset, "-crf", str(cfg.compose.draft_crf),
-                  "-pix_fmt", "yuv420p", "-color_range", "tv"]
-    return ffmpeg_argv("-i", str(video), "-i", str(bed), "-map", "0:v:0", "-map", "1:a:0", *vcodec, "-c:a", "copy",
+        vmap, vcodec = ["-map", "0:v:0"], ["-vf", text, *encode]
+    return ffmpeg_argv("-i", str(video), "-i", str(bed), *extra, *vmap, "-map", "1:a:0", *vcodec, "-c:a", "copy",
                        "-movflags", "+faststart", "-f", "mp4", str(out), binary=binary)
 
 
@@ -224,6 +234,47 @@ def framing_report(project: Project, camera, inputs, plan: ReelPlan, cfg: Config
     return out
 
 
+def build_overlays(project: Project, plan: ReelPlan, cfg: Config, out_dir: Path, size: tuple[int, int], rect,
+                   fps: Fraction, timings: list[ClipTiming], inputs, video: Path, text_boxes: list, subjects,
+                   run: BytesRunner = run_bytes) -> list:
+    """Render the plan's graphics for one format (editz.graphics): telemetry from the clip on screen at each
+    graphic's start; `auto` placement picks the anchor whose box is least busy, clear of subjects and text."""
+    from editz.captions import grab, sample_times
+    from editz.placement import Sample, Spot, score
+
+    lib = gfx.load_library(graphics_root(cfg))
+    fonts = gfx.reel_fonts(fonts_root(cfg), plan.fonts.display if plan.fonts else None,
+                           plan.fonts.body if plan.fonts else None)
+    gfx.clear_dir(out_dir)
+    pc, (w, h) = cfg.placement, size
+    aw = max(16, round(pc.analysis_width * w / min(w, h) / 2) * 2)
+    ah = max(2, round(aw * h / w / 2) * 2)
+    out = []
+    for i, g in enumerate(plan.graphics):
+        tel = None
+        if gfx.uses_telemetry(g):
+            tm = next((t for t in timings if t.start_s <= g.start_s < t.end_s), timings[-1])
+            sid = next(inp.clip.source for inp in inputs if inp.clip.id == tm.clip_id)
+            tel = gfx.telemetry_for(project.root, sid, tm.source_time(g.start_s),
+                                    tm.source_time(min(g.end_s, tm.end_s)))
+
+        def choose(px, g=g):
+            obstacles = tuple(b for s0, e0, b in text_boxes if s0 < g.end_s and g.start_s < e0)
+            times = sample_times(g.start_s, g.end_s, pc)
+            samples = [Sample(t, grab(video, t, aw, ah, run), tuple(subjects(t)) + obstacles) for t in times]
+            best = None
+            for anchor in gfx.ANCHORS:
+                x, y = gfx.anchor_box(anchor, px, rect, size)
+                box = (x, y, x + px[0], y + px[1])
+                cost = score(Spot((x + px[0] / 2) / w, (y + px[1] / 2) / h, "center", box), samples, size, pc).cost
+                if best is None or cost < best[0] - 1e-9:
+                    best = (cost, anchor)
+            return best[1]
+
+        out.append(gfx.render_graphic(i, g, lib, fonts, size, rect, float(fps), out_dir, tel, choose))
+    return out
+
+
 @dataclass
 class Prepared:
     """Everything a format's draft is made from, and its fingerprint: compose's cache key, and what a resumed
@@ -300,7 +351,7 @@ def prepare(project: Project, reel: int, cfg: Config, mode: str | Point | None =
     rect = safe_rect(safe_zone_for(cfg, names, aspect), *size)
     applied, cube_sha = _look(project, plan, cfg)
     look = look_filter(applied)
-    text = "none" if not plan.cues else ("skipped" if no_text else "rendered")
+    text = "none" if not plan.cues else ("skipped" if no_text else "rendered")  # graphics are drawn either way
     video_fp = _sha({"v": COMPOSE_VERSION, "clips": {c: m["fingerprint"] for c, m in rmeta["clips"].items()},
                      "timings": [[t.clip_id, t.out_frames, [vars(p) for p in t.pieces]] for t in timings],
                      "look": [plan.look, cube_sha, applied.seed if applied else None], "fps": fps_str(fps),
@@ -310,7 +361,12 @@ def prepare(project: Project, reel: int, cfg: Config, mode: str | Point | None =
     # this format's view of the plan: not its other formats, nor any placement (those are what compose decides)
     unplaced = plan.model_copy(update={"cues": [c.model_copy(update={"placed": None, "placements": {}})
                                                 for c in plan.cues], "formats": [], "aspect": aspect})
-    fp = _sha({"video": video_fp, "plan": unplaced.model_dump(mode="json"), "music": info.sha256,
+    graphics_fp = None
+    if plan.graphics:
+        lib = gfx.load_library(graphics_root(cfg))
+        graphics_fp = [lib.digest(g.template for g in plan.graphics), gfx.telemetry_stamp(
+            project.root, [i.clip.source for i in inputs]) if any(gfx.uses_telemetry(g) for g in plan.graphics) else None]
+    fp = _sha({"video": video_fp, "plan": unplaced.model_dump(mode="json"), "music": info.sha256, "graphics": graphics_fp,
                "fonts": _file_sha(catalog_path(fonts_root(cfg))), "mode": mode.model_dump() if isinstance(mode, Point)
                else mode, "text": text, "platforms": names, "rect": [rect.x0, rect.y0, rect.x1, rect.y1],
                "placement": cfg.placement.model_dump(mode="json"), "tracks": track_shas, "min_contrast": cfg.text.min_contrast})
@@ -381,6 +437,17 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
             except CaptionError as e:
                 raise PlanProblem(str(e)) from e
             (gen / "text.ass").write_text(captions.ass)
+        overlays, graphic_items = [], []
+        if plan.graphics:
+            text_boxes = [(c["start_s"], c["end_s"], tuple(c["box"])) for c in (captions.items if captions else [])]
+            subjects = subjects if text == "rendered" else subject_lookup(project, camera, inputs, timings, size,
+                                                                          cfg.reframe.angle_step, aspect)
+            try:
+                overlays = build_overlays(project, plan, cfg, gen / "graphics", size, rect, fps, timings, inputs,
+                                          video, text_boxes, subjects, run)
+            except gfx.GraphicsError as e:
+                raise PlanProblem(f"graphics: {e}") from e
+            graphic_items = [gfx.report_item(ov, rect, text_boxes) for ov in overlays]
         draft = gen / "draft.mp4"
         with tempfile.TemporaryDirectory(prefix="editz-compose-") as tmp:
             ass_file = fonts_dir = None
@@ -392,8 +459,8 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
                 for k, f in enumerate(captions.fonts):  # only the fonts this reel uses (Plan 2c's rule)
                     os.symlink(f, fonts_dir / f"f{k}{f.suffix.lower()}")
             try:
-                render_to(draft, lambda t: draft_cmd(binary, video, bed, t, ass_file, fonts_dir, cfg), run,
-                          timeout=TIMEOUT)
+                render_to(draft, lambda t: draft_cmd(binary, video, bed, t, ass_file, fonts_dir, cfg, overlays),
+                          run, timeout=TIMEOUT)
                 got = count_frames(draft, run)
                 measured = loudness(draft, run)
             except (RasterError, MediaError, AudioError) as e:
@@ -423,6 +490,7 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
             "platforms": names, "safe_rect": [rect.x0, rect.y0, rect.x1, rect.y1],
             "fits": {n: duration <= cfg.platforms[n].max_duration_s for n in names},
             "captions": captions.items if captions else [],
+            "graphics": graphic_items,
             "framing": framing,
             "capped_frames": sum(m.get("capped_frames", 0) for m in rmeta["clips"].values()),
         }
