@@ -9,7 +9,7 @@ editz/agents/prompts/ and each agent's tools (its binding kinds, editz/agents/bi
   `editz agents codex` declares them with `-c agents.editz-<agent>.config_file=...`; Codex roles inherit the
   parent session's tools, so the instructions name the agent's MCP server.
 
-`editz agents export-defs` writes both, .mcp.json, the /editz-reel skill and AGENTS.md's editz section (all
+`editz agents export-defs` writes both, .mcp.json, the /editz-reel skill and the editz block of AGENTS.md (all
 from package resources under editz/agents/prompts and editz/agents/session) into a workspace: the current folder or
 `--root`, never the installed package; `--check` fails when the files there differ (a test runs it on the repo).
 Everything is generated from package resources (importlib.resources), so it works the same from a wheel or the
@@ -108,11 +108,11 @@ def server_command(root: Path) -> list[str] | None:
     return REPO_MCP_JSON if checkout() is not None and root.resolve() == checkout() else None
 
 
-SECTION = "## editz agents in a Codex session (interactive mode)"
+BEGIN, END = "<!-- editz:begin", "<!-- editz:end -->"  # the managed block in AGENTS.md (packaged with v1 markers)
 
 
 def session_text(name: str) -> str:
-    """editz/agents/session/<name>: the /editz-reel skill and the AGENTS.md section (package resources, so they
+    """editz/agents/session/<name>: the /editz-reel skill and the AGENTS.md block (package resources, so they
     ship in the wheel and the standalone binary)."""
     from importlib import resources
 
@@ -120,18 +120,18 @@ def session_text(name: str) -> str:
 
 
 def merged_agents_md(path: Path) -> str:
-    """AGENTS.md for a workspace: the packaged one when there is none; otherwise the existing file with only
-    editz's own section added or replaced (the user's other instructions stay untouched)."""
-    ours = session_text("AGENTS.md")
+    """AGENTS.md for a workspace. The packaged block sits between explicit markers: with none in the file the
+    block is appended (a new file also gets a title); with markers only what is between them is replaced.
+    Nothing outside the markers is ever changed or removed, and re-running is idempotent."""
+    block = session_text("AGENTS.md").rstrip("\n")
     if not path.is_file():
-        return ours
+        return "# AGENTS.md\n\n" + block + "\n"
     have = path.read_text(encoding="utf-8")
-    section = ours[ours.index(SECTION):]
-    if SECTION in have:
-        start = have.index(SECTION)
-        end = have.find("\n## ", start + len(SECTION))
-        return have[:start] + section.rstrip("\n") + ("\n" + have[end:] if end != -1 else "\n")
-    return have.rstrip("\n") + "\n\n" + section
+    start = have.find(BEGIN)
+    end = have.find(END, start) if start != -1 else -1
+    if start != -1 and end != -1:
+        return have[:start] + block + have[end + len(END):]
+    return have.rstrip("\n") + "\n\n" + block + "\n"  # no (complete) block yet: append, never overwrite
 
 
 def export(root: Path) -> dict[Path, str]:
