@@ -47,12 +47,19 @@ Each reel is one ReelPlan. Plan exactly the reels asked for.
 Every plan has `"version": 1` (required).
 
 Story and clips:
-- Open with the strongest moment: the first 2.5 s decide whether people keep watching.
+- Open with the strongest moment: the first 2.5 s decide whether people keep watching. Each candidate has a
+  `hook_energy` and `hook_rank` (camera motion, picture change and light over its best opening, at
+  `best_opening_s`): the first clip must start at one of the top-ranked openings, on movement (a turn, a pass,
+  a reveal), never on a static stretch. check_plan refuses a calm opening and names better ones.
 - Use the Scout scores, tags and descriptions. Clips may come from any source; by default group by shoot date
   and place and keep chronological order inside a group, unless the story is clearly better otherwise.
 - Clip `in_s`/`out_s` are seconds in the clip's source. Stay inside the source's duration. Clips in one reel
   must not overlap in the same source. Give each clip a short `intent` (what the camera should show:
   subject, framing, motion), because the Cameraman frames from it.
+- The footage is 360°: plan for varied angles. Across the reel, ask for forward POV, a look back at the rider,
+  side scenery, a reveal (a sweep from one view to another within a clip) and the occasional look up or down.
+  Write the angle into each `intent` (e.g. "look-back at the rider, mountains behind"; "reveal: sweep from the
+  road to the valley"), and never ask for the same view twice in a row. The hook clip's intent should be a move.
 - Several reels from one shoot must each have their own hook and mostly their own clips; reuse a moment only
   when the shortlist is too small.
 - Speed ramps (`speed` segments, source seconds inside the clip) are for one or two peak moments, not every clip.
@@ -69,7 +76,8 @@ Music and cuts:
 
 Text:
 - `cues`: one `hook` cue starting at 0 that ends by the hook limit in the task, a few short `caption` cues
-  (≤ 6 words each, reel seconds, inside the reel), and optionally one `cta` near the end. Keep text short. Limits: hook ≤ 120,
+  (≤ 6 words each, reel seconds, inside the reel), and optionally one `cta` near the end. Keep text short: the
+  hook is set big (about 9% of the frame height) and punchy, so 2–5 words read best. Limits: hook ≤ 120,
   caption ≤ 240, cta ≤ 80 characters; plain text only (no control characters or invisible/bidirectional marks).
 - `fonts`: a display family (hook, CTA) and a body family (captions) from the font catalog, by `family` name,
   with a one-line `reason` that ties them to the footage (e.g. condensed bold for fast action; a serif or script
