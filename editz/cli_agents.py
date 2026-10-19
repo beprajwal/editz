@@ -1,5 +1,5 @@
-"""CLI for the agents (Plans 3 and 4): `editz run`, `editz mcp-serve` and `editz agents eval|check`.
-Registered on editz.cli's app."""
+"""CLI for the agents (Plans 3 and 4): `editz run`, `editz checkpoint`, `editz mcp-serve` and `editz agents
+eval|check|pending`. Registered on editz.cli's app."""
 import json
 from typing import Annotated
 
@@ -8,6 +8,8 @@ import typer
 from editz.agents.checkpoints import TerminalConsole
 from editz.agents.context import OptionsError, RunContext, RunOptions, parse_must, select_sources
 from editz.agents.evals import run_evals
+from editz.agents.interactive import (EXIT_AGENT, EXIT_CHECKPOINT, AwaitingAgent, AwaitingCheckpoint,
+                                      InteractiveDecider, InteractiveRunner, inbox, read_pending, record_decision)
 from editz.agents.orchestrator import STAGES, Pipeline, StageFailed, Stopped
 from editz.agents.runner import AgentFailed
 from editz.agents import select
@@ -22,7 +24,7 @@ from editz.music import MusicError, resolve_track
 from editz.project import ProjectError
 
 agents_app = typer.Typer(no_args_is_help=True, add_completion=False)
-app.add_typer(agents_app, name="agents", help="Agent tools: check, evals.")
+app.add_typer(agents_app, name="agents", help="Agent tools: check, evals, interactive tasks.")
 
 ENGINES = None  # tests swap in stand-ins for the container and vision stages
 
@@ -117,6 +119,8 @@ def _factory(cfg, project, resume: list[str]):
     def make(name: str):
         if name == "sdk":
             return SdkRunner(prices=cfg.agents.prices)  # module-level name, so tests can stand in for it
+        if name == "interactive":
+            return InteractiveRunner(project.root, resume)
         return make_runner(name, cfg, project.root)
 
     return make
@@ -172,13 +176,25 @@ def run_cmd(
     except (OptionsError, AgentFailed) as e:
         raise _fail(str(e)) from e
     save_options(ctx.run_dir, opts, runner, budget_usd)  # what `editz run --resume` carries on with
-    console = TerminalConsole()
+    interactive = "interactive" in names.values()
+    decider = InteractiveDecider(project, cfg, resume_cmd) if interactive else None
+    console = decider or TerminalConsole()
     shown = sorted(set(names.values()))
     console.say("runner: " + (shown[0] if len(shown) == 1 else ", ".join(f"{a} {n}" for a, n in names.items())))
     code = 0
     try:
-        done = Pipeline(ctx, console, ENGINES).run()
+        done = Pipeline(ctx, console, ENGINES, decider).run()
         console.say(f"done: reel(s) {', '.join(map(str, done))}")
+    except AwaitingAgent as e:
+        typer.echo(f"editz: {e}: the task is in {e.pending['dir']}")
+        typer.echo(f"next: run the {e.pending['subagent']} subagent on it (see `editz agents pending {project.name}`), "
+                   f"then: {' '.join(resume_cmd)}")
+        code = EXIT_AGENT
+    except AwaitingCheckpoint as e:
+        typer.echo(f"editz: {e}: review {e.pending['page']} (summary: {inbox(project.root) / 'checkpoint.json'})")
+        typer.echo(f"next: `editz checkpoint {project.name} --approve` (or --edit, --feedback \"...\""
+                   + (", --look <name>" if e.pending["checkpoint"] == 2 else "") + f"), then: {' '.join(resume_cmd)}")
+        code = EXIT_CHECKPOINT
     except Stopped as e:
         console.say(str(e))
     except StageFailed as e:
@@ -319,3 +335,52 @@ def mcp_serve_cmd(
         main(["--interactive", "--agent", agent or "", "--projects", projects])
     else:
         main(["--call", call] if call else [])
+
+
+@agents_app.command("pending")
+def pending_cmd(
+    project_name: ProjectArg,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the waiting task or checkpoint as JSON.")] = False,
+) -> None:
+    """What an interactive run is waiting for: an agent task (exit 10) or a checkpoint (exit 11)."""
+    _, project = _project(project_name)
+    agent = read_pending(project.root)
+    cp_file = inbox(project.root) / "checkpoint.json"
+    checkpoint = json.loads(cp_file.read_text()) if cp_file.is_file() else None
+    waiting = checkpoint or agent
+    if as_json:
+        typer.echo(json.dumps({"agent": agent, "checkpoint": checkpoint}, indent=1))
+    elif waiting is None:
+        typer.echo("nothing is waiting")
+    elif checkpoint is not None:
+        typer.echo(f"checkpoint {checkpoint['checkpoint']} (reels {checkpoint['reels']}): review {checkpoint['page']}")
+        typer.echo(f"answer with `editz checkpoint {project.name}` " + " | ".join(checkpoint["answers"]))
+    else:
+        typer.echo(f"{agent['agent']} ({agent['stage']}" + (f", reel {agent['reel']}" if agent.get("reel") else "")
+                   + f"): subagent {agent['subagent']}, MCP server {agent['mcp_server']}, task in {agent['dir']}")
+    if waiting is not None and not as_json:
+        typer.echo(f"then: {' '.join(waiting.get('resume') or ['editz', 'run', project.name])}")
+    raise typer.Exit(0 if waiting is None else (EXIT_CHECKPOINT if checkpoint else EXIT_AGENT))
+
+
+@app.command("checkpoint")
+def checkpoint_cmd(
+    project_name: ProjectArg,
+    approve: Annotated[bool, typer.Option("--approve", help="Approve the plan (1) or the draft (2).")] = False,
+    edit: Annotated[bool, typer.Option("--edit", help="Checkpoint 1: you edited reels/<n>/plan.json.")] = False,
+    feedback: Annotated[str | None, typer.Option("--feedback", help="What should change (2: '<stage>: ...').")] = None,
+    stage: Annotated[str | None, typer.Option("--stage", help="Checkpoint 2: the stage that redoes it.")] = None,
+    look: Annotated[str | None, typer.Option("--look", help="Checkpoint 2: pick a look (name or number).")] = None,
+) -> None:
+    """Answer the checkpoint an interactive `editz run` is waiting at; then re-run it."""
+    _, project = _project(project_name)
+    picked = [x for x in (approve, edit, feedback is not None, look is not None) if x]
+    if len(picked) != 1:
+        raise _fail("give exactly one of --approve, --edit, --feedback, --look", 2)
+    action = "approve" if approve else "edited" if edit else "feedback" if feedback is not None else "look"
+    try:
+        d = record_decision(project.root, action, feedback or "", stage, look)
+    except ValueError as e:
+        raise _fail(str(e)) from e
+    typer.echo(f"recorded: {action}" + (f" ({d.get('stage')})" if d.get("stage") else "")
+               + (f"; now run: {' '.join(d['resume'])}" if d.get("resume") else ""))

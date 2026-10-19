@@ -18,11 +18,12 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from editz.agents import cameraman, colorist, director, qa, scout
-from editz.agents.checkpoints import CheckpointUnavailable, Console, Decision, checkpoint1, checkpoint2
+from editz.agents.checkpoints import CheckpointUnavailable, Console, ConsoleDecider, Decider, Decision
 from editz.agents.context import RunContext
 from editz.agents.cuts import timings
 from editz.agents.prompting import Untrusted
 from editz.agents.review import draft_page, plan_page, plan_section
+from editz.agents.revisions import Revisions
 from editz.agents.runner import AgentFailed, scrub
 from editz.agents.schemas import REDO_ORDER, QAOutput
 from editz.agents.stills import StitchedClip, proxy_still
@@ -119,10 +120,13 @@ class RunState:
 
 
 class Pipeline:
-    def __init__(self, ctx: RunContext, console: Console, engines: Engines | None = None):
+    def __init__(self, ctx: RunContext, console: Console, engines: Engines | None = None,
+                 decider: Decider | None = None):
         self.ctx, self.console, self.engines = ctx, console, engines or Engines()
+        self.decider = decider or ConsoleDecider(console)
         self.project, self.cfg, self.opts = ctx.project, ctx.cfg, ctx.opts
-        self.state = RunState()
+        self.revisions = Revisions(self.project.root)  # feedback and send-back counts that outlive a process
+        self.state = RunState(redos=self.revisions.redos())
         self.start = STAGES.index(self.opts.from_stage) if self.opts.from_stage else len(STAGES)
         self._scout = None
 
@@ -130,6 +134,7 @@ class Pipeline:
 
     def log(self, **event) -> None:
         self.state.events.append(event)
+        self.revisions.save_redos(self.state.redos)
         write_json(self.ctx.run_dir / "run.json", {"options": _jsonable(self.opts), "redos": self.state.redos,
                                                    "events": self.state.events})
 
@@ -196,7 +201,14 @@ class Pipeline:
         reels = list(range(1, self.opts.reels + 1))
         todo = [r for r in reels if self.forced("director") or not plan_path(self.project, r).is_file()
                 or not self.ok("director", r)]
-        if todo:
+        waiting = self.revisions.get("director")  # a Director redo that a previous run didn't finish
+        if waiting is not None:
+            self.direct(waiting["reels"], self.revisions.text("director"))
+            todo = sorted(set(todo) | set(waiting["reels"]))
+            todo_new = [r for r in todo if r not in waiting["reels"] and not self.ok("director", r)]
+            if todo_new:
+                self.direct(todo_new)
+        elif todo:
             self.direct(todo)
         pending = [r for r in reels if r in todo or self.forced("checkpoint-1") or not self.ok("checkpoint-1", r)]
         if pending:
@@ -214,6 +226,8 @@ class Pipeline:
             if feedback else None
         for r in reels:
             reel_dir(self.project, r).mkdir(parents=True, exist_ok=True)
+        if feedback:
+            self.revisions.remember("director", feedback, reels=list(reels))
 
         def go():
             plans = director.run_director(self.ctx, self._scout, reels, existing, feedback, previous)
@@ -224,6 +238,8 @@ class Pipeline:
         self.step("director", reels[0], go)  # one call plans every reel; each reel records the outcome
         for r in reels[1:]:
             self.step("director", r, lambda: None)
+        if feedback:
+            self.revisions.done("director")
 
     # ---- checkpoint 1 ----------------------------------------------------------------------------------------
 
@@ -277,7 +293,7 @@ class Pipeline:
     def checkpoint1(self, reels: list[int]) -> None:
         while True:
             page = self.guard("checkpoint-1", reels[0], lambda: self.render_plans(reels))
-            decision = Decision("approve") if self.opts.auto else checkpoint1(self.console, str(page))
+            decision = Decision("approve") if self.opts.auto else self.decider.checkpoint1(page, reels)
             self.log(checkpoint=1, reels=reels, decision=decision.action, text=decision.text)
             if decision.action == "approve":
                 # the plan files may have been edited by hand since the Director wrote them: approve only plans
@@ -288,19 +304,31 @@ class Pipeline:
                         self.console.say(f"  ! {p}")
                     if self.opts.auto:
                         raise StageFailed("checkpoint-1", reels[0], EditError("; ".join(problems)))
-                    self.console.say("  ! fix reels/<n>/plan.json (or give feedback) before approving")
+                    self.console.say("  ! approval rejected: fix reels/<n>/plan.json (or give feedback) before "
+                                     "approving again")
+                    self.commit()  # this approval is used up: the next round needs a new answer
                     continue
                 for r in reels:
                     self.step("checkpoint-1", r, lambda: None)
+                self.commit()
                 return
             if decision.action == "quit":
                 raise Stopped(f"stopped at checkpoint 1; resume with `editz run {self.project.name}`")
             if decision.action == "edited":
+                self.commit()
                 problems = self.recheck(reels)
                 for p in problems:
                     self.console.say(f"  ! {p}")
                 continue
+            self.revisions.remember("director", decision.text, reels=list(reels))  # before the answer is used up
+            self.commit()
             self.direct(reels, decision.text)
+
+    def commit(self) -> None:
+        """The checkpoint answer has been acted on (or its feedback saved): the decider may consume it."""
+        commit = getattr(self.decider, "commit", None)
+        if commit is not None:
+            commit()
 
     def recheck(self, reels: list[int], save: bool = True) -> list[str]:
         """Hand-edited plans: strict schema, then the Director's checks; good plans are saved snapped."""
@@ -322,14 +350,19 @@ class Pipeline:
     # ---- per reel --------------------------------------------------------------------------------------------
 
     def reel(self, n: int, rerun: bool = False) -> None:
-        i, ran, feedback = 0, rerun, {}
+        i, ran = 0, rerun
+        # feedback a previous run saved but didn't finish acting on: those stages redo it with the same request
+        feedback = {s: self.revisions.text(f"{n}:{s}") for s in REEL_STAGES if self.revisions.get(f"{n}:{s}")}
         while i < len(REEL_STAGES):
             name = REEL_STAGES[i]
-            if not (ran or self.forced(name) or not self.done(n, name)):
+            if not (ran or name in feedback or self.forced(name) or not self.done(n, name)):
                 self.step(name, n, lambda: None, skip="done")
                 i += 1
                 continue
+            had = name in feedback
             jump = getattr(self, "stage_" + name.replace("-", "_"))(n, feedback.pop(name, None))
+            if had:
+                self.revisions.done(f"{n}:{name}")
             ran = True
             if jump is None:
                 i += 1
@@ -340,6 +373,7 @@ class Pipeline:
                 i = 0
             else:
                 feedback[target] = text
+                self.revisions.remember(f"{n}:{target}", text)
                 i = REEL_STAGES.index(target)
 
     def done(self, n: int, name: str) -> bool:
@@ -537,10 +571,13 @@ class Pipeline:
         while True:
             page = self.guard("checkpoint-2", n, lambda: self.render_draft(n))
             looks = self.guard("checkpoint-2", n, lambda: colorist.load_grade(self.ctx, n)).looks
-            decision = Decision("approve") if self.opts.auto else checkpoint2(self.console, str(page), len(looks))
+            decision = Decision("approve") if self.opts.auto else self.decider.checkpoint2(page, n, looks)
             self.log(checkpoint=2, reel=n, decision=decision.action, text=decision.text, look=decision.look)
             if decision.action == "approve":
                 self.step("checkpoint-2", n, lambda: None)
+                self.state.redos.pop(n, None)  # the reel is accepted: its send-back budget starts over
+                self.revisions.save_redos(self.state.redos)
+                self.commit()
                 return None
             if decision.action == "quit":
                 raise Stopped(f"stopped at checkpoint 2; resume with `editz run {self.project.name}`")
@@ -549,10 +586,16 @@ class Pipeline:
                 grade = colorist.load_grade(self.ctx, n)
                 colorist.save_grade(self.ctx, n, grade.model_copy(update={"chosen": name}))
                 self.save_plan(self.plan(n).model_copy(update={"look": name}))
+                self.commit()
                 jump = self.stage_compose(n, None)  # the look is applied by compose: no re-stitch, no re-reframe
                 if jump is not None:
                     return jump
                 continue
+            if decision.stage == "director":
+                self.revisions.remember("director", decision.text, reels=[n])
+            else:
+                self.revisions.remember(f"{n}:{decision.stage}", decision.text)
+            self.commit()  # the feedback is saved: the answer may be used up now
             return decision.stage, decision.text
 
     def stage_export(self, n: int, feedback: str | None):

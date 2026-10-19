@@ -97,3 +97,21 @@ def checkpoint2(console: Console, page: str, looks: int) -> Decision:
                 stage = stage if stage in REDO_ORDER else None
             if rest:
                 return Decision("feedback", rest, stage)
+
+
+class Decider(Protocol):
+    def checkpoint1(self, page, reels: list[int]) -> Decision: ...
+    def checkpoint2(self, page, reel: int, looks: list) -> Decision: ...
+
+
+class ConsoleDecider:
+    """The terminal checkpoints above (the default); the interactive runner has its own (interactive.py)."""
+
+    def __init__(self, console: Console):
+        self.console = console
+
+    def checkpoint1(self, page, reels: list[int]) -> Decision:
+        return checkpoint1(self.console, str(page))
+
+    def checkpoint2(self, page, reel: int, looks: list) -> Decision:
+        return checkpoint2(self.console, str(page), len(looks))
