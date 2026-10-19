@@ -207,13 +207,12 @@ It needs a clean tree, uses apple/container, docker or podman (`EDITZ_CONTAINER`
 
 ### Releasing
 
-Add notes under `## [Unreleased]` in `CHANGELOG.md` as you merge. With a clean, up-to-date `main`:
+See [docs/RELEASING.md](docs/RELEASING.md) for the full procedure, timings and gotchas. In short, with a clean, up-to-date `main` and notes under `## [Unreleased]` in `CHANGELOG.md`:
 
 ```bash
-scripts/release.sh patch --local-publish   # or minor | major | X.Y.Z
+scripts/release.sh minor --notes-only      # bump, tag, push, GitHub release with the changelog notes, no files
+scripts/release.sh patch --local-publish   # the full release: local CI + binaries, private release, public tap
 ```
-
-This is the whole release from your machine: bump and roll the changelog (local commit), validate (`ci-local.sh --binaries`, wheel and sdist build, `dist/validated.json` listing exactly the artifacts that were built and smoke-tested), tag, push, create the private GitHub release (wheel, sdist, binaries, checksums, `install.sh`), then publish the public tap release `editz-vX.Y.Z` with `Formula/editz.rb`, `install.sh` and the README. Any failed validation stops before tagging and undoes the bump; each later step is idempotent, so re-running `scripts/release.sh X.Y.Z --local-publish` resumes after a partial failure. Only validated platforms appear in the formula and `install.sh`. Without `--local-publish`, `release.sh` bumps, tags, and prints (or with `--push` runs) `git push origin main vX.Y.Z`; the `release.yml` workflow can then be dispatched by hand, with `TAP_GITHUB_TOKEN` (a fine-grained PAT, Contents read/write on `beprajwal/homebrew-tap` only) for the tap step.
 
 Brand assets live in `docs/assets/`: `logo.svg`, `banner.svg` (README header), `cover.svg`, and `social-preview.png` (1280×640, for GitHub's social preview).
 

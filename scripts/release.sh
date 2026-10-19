@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Cut a release: bump the version, roll CHANGELOG [Unreleased] into a dated section, commit and tag.
-#   scripts/release.sh <major|minor|patch|X.Y.Z> [--push | --local-publish]
+#   scripts/release.sh <major|minor|patch|X.Y.Z> [--push | --notes-only | --local-publish]
 # --push           push main and the tag (GitHub Actions' release workflow is manual-only now).
+# --notes-only     bump, commit, tag, push, and create the GitHub release with the CHANGELOG notes and NO files.
 # --local-publish  the whole release from this machine: validate -> tag -> push -> private GitHub release ->
 #                  public tap release -> tap formula. See usage().
 # If X.Y.Z already is the package version and CHANGELOG has that section, no bump commit is made.
@@ -16,11 +17,17 @@ require_python() {
 
 usage() {
   cat <<'EOF'
-Usage: scripts/release.sh <major|minor|patch|X.Y.Z> [--push | --local-publish]
+Usage: scripts/release.sh <major|minor|patch|X.Y.Z> [--push | --notes-only | --local-publish]
 
 Refuses on a dirty tree, outside main, or when main is behind origin/main.
 Bumps editz/__init__.py, moves CHANGELOG.md [Unreleased] into "[X.Y.Z] - <date>",
 commits "release: vX.Y.Z" and tags vX.Y.Z. Prints the push command; --push runs it.
+
+--notes-only (needs gh authenticated for the source repo):
+  bump + commit "release: vX.Y.Z", tag that exact commit, push main and the tag, and create (or refresh the notes
+  of) the GitHub release with the CHANGELOG section as notes: no wheel, sdist, binaries, install.sh or tap update.
+  Artifacts come only with a full --local-publish release. Same guards: clean tree, main, up to date, HEAD and tree
+  unchanged between steps; re-running with the explicit version resumes after a partial failure.
 
 --local-publish (needs gh authenticated for the source repo and the tap):
   1. bump + commit locally (no tag yet)
@@ -38,18 +45,19 @@ die() { echo "error: $*" >&2; exit 1; }
 
 main() {
   require_python
-  local bump="" push=0 local_publish=0 arg
+  local bump="" push=0 local_publish=0 notes_only=0 arg
   for arg in "$@"; do
     case "$arg" in
       -h|--help) usage; exit 0 ;;
       --push) push=1 ;;
       --local-publish) local_publish=1 ;;
+      --notes-only) notes_only=1 ;;
       -*) usage >&2; die "unknown option: $arg" ;;
       *) [ -z "$bump" ] || die "only one version argument allowed"; bump="$arg" ;;
     esac
   done
   [ -n "$bump" ] || { usage >&2; exit 2; }
-  [ "$push" = 0 ] || [ "$local_publish" = 0 ] || die "--push and --local-publish are exclusive (--local-publish pushes)"
+  [ $((push + local_publish + notes_only)) -le 1 ] || die "--push, --notes-only and --local-publish are exclusive"
 
   local root git="${EDITZ_GIT:-git}" gh="${EDITZ_GH:-gh}" uv="${EDITZ_UV:-uv}"
   root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -78,14 +86,14 @@ main() {
 
   # A resumed --local-publish: HEAD already is the unpushed release commit for this very version.
   local resuming=0
-  if [ "$local_publish" = 1 ] && [ "$new" = "$current" ] \
+  if [ $((local_publish + notes_only)) -ge 1 ] && [ "$new" = "$current" ] \
       && [ "$("$git" log -1 --format=%s)" = "release: ${tag}" ]; then
     resuming=1
   fi
   if [ "$resuming" = 0 ]; then
     [ "$("$git" rev-list --count origin/main..HEAD)" = "0" ] || die "main has unpushed commits; push or reset first"
   fi
-  if [ "$resuming" = 0 ] && [ "$local_publish" = 0 ]; then
+  if [ "$resuming" = 0 ] && [ $((local_publish + notes_only)) = 0 ]; then
     if "$git" rev-parse -q --verify "refs/tags/${tag}" > /dev/null; then die "tag ${tag} already exists"; fi
   fi
 
@@ -113,6 +121,10 @@ main() {
     created_commit=1
   fi
 
+  if [ "$notes_only" = 1 ]; then
+    notes_only_steps "$root" "$new" "$tag"
+    return 0
+  fi
   if [ "$local_publish" = 1 ]; then
     local_publish_steps "$root" "$new" "$tag" "$created_commit" "$base_head"
     return 0
@@ -154,6 +166,46 @@ import json, sys
 r = json.load(open(sys.argv[1]))
 sys.exit(0 if r.get('sha') == sys.argv[2] and r.get('tree') == sys.argv[3] and r.get('ok') and not r.get('dirty') else 1)" \
     "$results" "$release_sha" "$release_tree" || die "local CI results do not describe commit ${release_sha:0:7} (before ${step})"
+}
+
+# HEAD unmoved and the tree clean since the release commit was made (nothing of anyone's is ever reset).
+assert_head_clean() { # assert_head_clean <release_sha> <step>
+  local git="${EDITZ_GIT:-git}"
+  [ "$("$git" rev-parse HEAD)" = "$1" ] || die "HEAD moved from ${1:0:7} before ${2}; nothing more was published (your changes are untouched)"
+  [ -z "$("$git" status --porcelain)" ] || die "the working tree changed before ${2}; nothing more was published (your changes are untouched)"
+}
+
+notes_only_steps() { # notes_only_steps <root> <version> <tag>
+  local root="$1" new="$2" tag="$3" git="${EDITZ_GIT:-git}" gh="${EDITZ_GH:-gh}"
+  local release_sha notes
+  release_sha="$("$git" rev-parse HEAD)"
+  notes="$(mktemp)"
+  "$root/scripts/changelog-section.sh" "$new" > "$notes"
+
+  echo "==> 1/3 tag ${tag} at ${release_sha:0:7}"
+  assert_head_clean "$release_sha" "tagging"
+  if "$git" rev-parse -q --verify "refs/tags/${tag}" > /dev/null; then
+    [ "$("$git" rev-parse "${tag}^{commit}")" = "$release_sha" ] || die "tag ${tag} exists but is not at the release commit"
+    echo "tag ${tag} already at the release commit"
+  else
+    "$git" tag -a "$tag" "$release_sha" -m "$tag"
+  fi
+
+  echo "==> 2/3 push main and ${tag}"
+  assert_head_clean "$release_sha" "pushing"
+  "$git" push origin "${release_sha}:refs/heads/main" "refs/tags/${tag}"
+
+  echo "==> 3/3 GitHub release (notes only, no files)"
+  assert_head_clean "$release_sha" "the GitHub release"
+  local -a pre=()
+  case "$tag" in *-*) pre=(--prerelease) ;; esac
+  if "$gh" release view "$tag" > /dev/null 2>&1; then
+    "$gh" release edit "$tag" --notes-file "$notes"
+  else
+    "$gh" release create "$tag" --verify-tag --title "$tag" --notes-file "$notes" ${pre[@]+"${pre[@]}"}
+  fi
+  rm -f "$notes"
+  echo "released ${tag} (notes only): $("$gh" release view "$tag" --json url -q .url 2> /dev/null || echo "(see gh release view ${tag})")"
 }
 
 local_publish_steps() { # local_publish_steps <root> <version> <tag> <created_commit> <base_head>

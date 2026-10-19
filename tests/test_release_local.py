@@ -245,3 +245,57 @@ def test_artifacts_come_from_the_tested_commit_not_the_checkout(repo):
     r = release(repo)
     assert r.returncode == 0, r.stdout + r.stderr
     assert "uv build" in " ".join(calls(repo))
+
+
+# ---- --notes-only: tag + push + a GitHub release with the changelog notes and no files ----
+
+def notes_only(repo, bump="patch", **env_extra):
+    work, env, _, _ = repo
+    return subprocess.run(["bash", str(work / "scripts/release.sh"), bump, "--notes-only"], cwd=work,
+                          env={**env, **env_extra}, capture_output=True, text=True, timeout=120)
+
+
+def test_notes_only_release_has_notes_and_no_artifacts(repo):
+    work, _, _, git = repo
+    r = notes_only(repo)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert git("rev-parse", "v0.1.1^{commit}").stdout.strip() == git("rev-parse", "HEAD").stdout.strip()
+    assert git("log", "-1", "--format=%s").stdout.decode().strip() == "release: v0.1.1"
+    assert '"0.1.1"' in (work / "editz/__init__.py").read_text()
+    log = calls(repo)
+    (create,) = [c for c in log if c.startswith("gh release create")]
+    assert "--notes-file" in create and "--title v0.1.1" in create
+    # nothing but the tag, the title and the notes file: no wheel, sdist, binaries, install.sh
+    assert not any(ext in create for ext in (".whl", ".tar.gz", "install.sh", "validated.json"))
+    assert not [c for c in log if c.startswith(("ci-local", "uv ", "tapgit"))]
+    assert not [c for c in log if "homebrew-tap" in c or "editz-v" in c]
+    assert not (work / "dist").exists()
+    origin = repo[2] / "origin.git"
+    assert subprocess.run(["/usr/bin/git", "-C", str(origin), "rev-parse", "refs/tags/v0.1.1^{commit}"],
+                          capture_output=True, text=True).stdout.strip() == git("rev-parse", "HEAD").stdout.decode().strip()
+
+
+def test_notes_only_rerun_refreshes_the_notes_instead_of_duplicating(repo):
+    first = notes_only(repo, FAKE_GH_FAIL_CREATE_ONCE="1", FAKE_GH_FAIL_FOR="v0.1.1")  # the release create fails once
+    assert first.returncode != 0
+    assert repo[3]("rev-parse", "v0.1.1").returncode == 0  # tagged and pushed before the failure
+    second = notes_only(repo, bump="0.1.1")  # resume with the explicit version
+    assert second.returncode == 0, second.stdout + second.stderr
+    third = notes_only(repo, bump="0.1.1")  # and once more: the release exists now
+    assert third.returncode == 0, third.stdout + third.stderr
+    log = calls(repo)
+    assert len([c for c in log if c.startswith("gh release create")]) == 2  # the failed attempt and the real one
+    assert [c for c in log if c.startswith("gh release edit")]
+
+
+def test_notes_only_refuses_a_dirty_tree_and_exclusive_modes(repo):
+    work, _, _, git = repo
+    (work / "stray.txt").write_text("x")
+    git("add", "stray.txt")
+    assert notes_only(repo).returncode != 0
+    git("reset", "-q", "stray.txt")
+    (work / "stray.txt").unlink()
+    r = subprocess.run(["bash", str(work / "scripts/release.sh"), "patch", "--notes-only", "--local-publish"], cwd=work,
+                       env=repo[1], capture_output=True, text=True)
+    assert r.returncode != 0 and "exclusive" in r.stderr
+    assert git("tag").stdout.strip() == b"" and not calls(repo)
