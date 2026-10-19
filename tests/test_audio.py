@@ -4,7 +4,7 @@ from pathlib import Path
 
 import numpy as np
 import pytest
-from media import click_track, needs_ffmpeg
+from media import click_track, needs_ffmpeg, peaky_track
 
 from editz.audio import AudioError, bed_filter, duck_filter, loudness, render_bed, renormalise
 from editz.edit import MusicCue
@@ -34,9 +34,9 @@ def _rms_db(path: Path, t0: float, t1: float) -> float:
 def test_bed_hits_the_target_loudness(tmp_path: Path):
     track = click_track(tmp_path / "click.mp3", bpm=120, seconds=16)
     report = render_bed(track, music(start_s=9.0, fade_out_s=0.5), 6.0, tmp_path / "bed.m4a", -14.0, -1.0, 192)
-    assert report["normalization"] in ("linear", "dynamic") and report["input_lufs"] < -10
+    assert report["normalization"] == "limited" and report["input_lufs"] < -10
     measured = loudness(tmp_path / "bed.m4a")
-    assert measured["lufs"] == pytest.approx(-14.0, abs=1.0) and measured["true_peak"] <= -0.5
+    assert measured["lufs"] == pytest.approx(-14.0, abs=1.0) and measured["true_peak"] <= -1.0
     info = json.loads(subprocess.run(["ffprobe", "-v", "error", "-print_format", "json", "-show_streams",
                                       str(tmp_path / "bed.m4a")], capture_output=True, check=True).stdout)
     (s,) = info["streams"]
@@ -84,12 +84,61 @@ def test_short_beds_get_a_measured_gain_under_the_ceiling(tmp_path: Path):
     for secs in (0.5, 1.0, 2.0, 2.9):
         out = tmp_path / f"short{secs}.m4a"
         report = render_bed(track, music(start_s=9.0, fade_out_s=0.0), secs, out, -14.0, -1.0, 192)
-        assert report["normalization"] == "gain" and report["gain_db"] <= 24.0
+        assert report["normalization"] == "limited" and report["gain_db"] <= 24.0
         assert abs(report["predicted_lufs"] + 14.0) <= 0.5, report  # the make-up gain after the limiter
         m = loudness(out)
         assert m["lufs"] == pytest.approx(-14.0, abs=1.0), secs
-        assert m["true_peak"] <= -0.5, secs  # the ceiling holds after AAC
+        assert m["true_peak"] <= -1.0, secs  # the ceiling holds after AAC
     quiet = tmp_path / "q.m4a"
     renormalise(tmp_path / "short1.0.m4a", quiet, -18.0, -1.0, 128, duration_s=1.0)
     assert loudness(quiet)["lufs"] == pytest.approx(-18.0, abs=1.0)
-    assert render_bed(track, music(start_s=9.0), 4.0, tmp_path / "long.m4a", -14.0, -1.0, 192)["normalization"] != "gain"
+    long = render_bed(track, music(start_s=9.0), 4.0, tmp_path / "long.m4a", -14.0, -1.0, 192)
+    assert long["normalization"] == "limited" and long["true_peak_out"] <= -1.0
+
+
+# Issue #53: the true-peak ceiling must hold AFTER the AAC encode, at every preset's bitrate, for the bed and for an
+# export re-encode of an already-mastered draft (two lossy generations), on a brickwalled bed with inter-sample peaks.
+@needs_ffmpeg
+@pytest.mark.parametrize("kbps", [128, 192, 256, 384])
+def test_peaky_bed_meets_the_ceiling_after_aac_at_every_bitrate(tmp_path: Path, kbps: int):
+    track = peaky_track(tmp_path / "peaky.wav", seconds=12.0)
+    bed = tmp_path / "bed.m4a"
+    report = render_bed(track, music(start_s=1.0, fade_out_s=0.5), 8.0, bed, -14.0, -1.0, 256)
+    m = loudness(bed)
+    assert m["true_peak"] <= -1.0 and m["lufs"] == pytest.approx(-14.0, abs=1.0), (m, report)
+    assert report["true_peak_out"] == m["true_peak"] and report["lufs_out"] == m["lufs"]
+    for target in (-14.0, -16.0):  # same target (the reels/tiktok case) and a re-normalised one
+        out = tmp_path / f"exp{target}.m4a"
+        r = renormalise(bed, out, target, -1.0, kbps, duration_s=8.0)
+        got = loudness(out)
+        assert got["true_peak"] <= -1.0, (kbps, target, got, r)
+        assert got["lufs"] == pytest.approx(target, abs=1.0), (kbps, target, got, r)
+
+
+@needs_ffmpeg
+def test_a_lower_ceiling_is_honoured(tmp_path: Path):
+    track = peaky_track(tmp_path / "peaky.wav", seconds=12.0)
+    out = tmp_path / "low.m4a"
+    r = render_bed(track, music(start_s=1.0), 8.0, out, -14.0, -3.0, 192)
+    assert loudness(out)["true_peak"] <= -3.0, r
+
+
+def test_overshoot_retry_adds_headroom(tmp_path: Path, monkeypatch):
+    """When the encoded file overshoots the ceiling, the encode is redone with more headroom (not just reported)."""
+    import editz.audio as audio_mod
+    peaks = iter([-0.2, -1.4])
+    encodes: list[str] = []
+
+    def fake_run(cmd, timeout, stdin=None):
+        af = cmd[cmd.index("-af") + 1] if "-af" in cmd else ""
+        if cmd[-1] != "-":  # an encode
+            encodes.append(af)
+            Path(cmd[-1]).write_bytes(b"x")
+            return 0, b"", ""
+        return 0, b"", "  I:  -14.0 LUFS\n  Peak:  -2.0 dBFS\n"
+
+    monkeypatch.setattr(audio_mod, "loudness", lambda p, run=None: {"lufs": -14.0, "true_peak": next(peaks)})
+    r = audio_mod.renormalise(tmp_path / "in.m4a", tmp_path / "out.m4a", -14.0, -1.0, 192, fake_run, 8.0)
+    assert len(encodes) == 2 and r["attempts"] == 2 and r["true_peak_out"] == -1.4
+    lim = [float(a.split("alimiter=limit=")[1].split(":")[0]) for a in encodes]
+    assert lim[1] < lim[0]  # the second encode limits lower

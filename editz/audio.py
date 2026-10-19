@@ -1,14 +1,14 @@
 """The music bed of a reel: the track from the plan's start offset, faded, ducked, at the target loudness.
 
-Loudness uses ffmpeg's loudnorm in two passes: pass 1 measures the trimmed, faded, ducked bed (integrated
-loudness, true peak, loudness range); pass 2 applies those measurements with `linear=true`, which is a plain
-gain when it can reach the target without breaking the true-peak ceiling, and loudnorm's dynamic mode when it
-can't (its report says which, `normalization`). The target LRA is raised to the bed's own range so loudnorm
-never compresses just to meet an LRA. Every result is measured again with `ebur128`; callers accept +-1 LU
-(e.g. a click track whose clicks are 0.6 dBTP lands at -13.4 LUFS for a -14 target, in dynamic mode).
-loudnorm and ebur128 report at ffmpeg's info level, so these commands don't pass `-loglevel error`.
+Mastering (issue #53): measure the integrated loudness with ebur128, apply the gain to the target,
+band-limit to what the encoder keeps, hold the peaks with a 4x-oversampled brick-wall limiter (a true-peak limiter) set HEADROOM_DB below the ceiling, encode AAC-LC
+48 kHz stereo, and measure the encoded file. AAC overshoots the peaks it is given (more at 192 kbps than at 384,
+and more again when re-encoding an already lossy draft), so a file whose true peak is over the ceiling is encoded
+again with that much more headroom, up to MAX_ATTEMPTS. The limiter lowers the loudness of peaky material, so a
+make-up gain is iterated on the limited PCM first. The report carries what the file measures (`lufs_out`,
+`true_peak_out`); compose and export check them (+-1 LU; true peak <= the ceiling).
+ebur128 reports at ffmpeg's info level, so these commands don't pass `-loglevel error`.
 """
-import json
 import math
 import os
 import re
@@ -18,7 +18,6 @@ from editz.edit import MusicCue
 from editz.raster import BytesRunner, run_bytes, temp_sibling
 
 SAMPLE_RATE = 48000
-SHORT_S = 3.0  # below this loudnorm has too little to gate on: measure with ebur128 and apply a plain gain
 RAMP_S = 0.2  # duck in/out ramps
 TIMEOUT = 1800
 
@@ -54,13 +53,6 @@ def _ff(*args: str) -> list[str]:
     return ["ffmpeg", "-hide_banner", "-nostdin", "-y", *args]
 
 
-def _json_block(stderr: str) -> dict:
-    start, end = stderr.rfind("{"), stderr.rfind("}")
-    if start < 0 or end < start:
-        raise AudioError(f"no loudnorm report in ffmpeg's output: {stderr.strip()[-300:]}")
-    return json.loads(stderr[start:end + 1])
-
-
 def _run(cmd: list[str], run: BytesRunner) -> str:
     code, _, err = run(cmd, TIMEOUT, None)
     if code != 0:
@@ -72,7 +64,7 @@ MAX_GAIN_DB = 24.0
 
 
 def _trim(dur: float | None) -> str:
-    """loudnorm pads its output up to the next 100 ms; cut back to exactly the video's length."""
+    """Cut back to exactly the video's length (resampling and the limiter's look-ahead may pad the tail)."""
     return f",atrim=duration={dur:.6f},asetpts=PTS-STARTPTS" if dur else ""
 
 
@@ -83,82 +75,88 @@ def _measure(inputs: list[str], chain: str, run: BytesRunner) -> tuple[float, fl
     return lufs, (float(peak[-1]) if peak else None)
 
 
-def _gain_pass(inputs: list[str], pre: str, out: Path, target_lufs: float, true_peak_db: float, kbps: int,
-               what: str, run: BytesRunner, dur: float | None = None) -> dict:
-    """Short audio (loudnorm has too little to gate on): measure with ebur128, apply a gain, and keep the peaks
-    under the ceiling with a brick-wall limiter (0.5 dB in hand for AAC's overshoot). The limiter lowers the
-    loudness of peaky material, so the result is measured again and a make-up gain applied (up to 3 rounds,
-    total gain capped at +24 dB). Whatever it reaches is reported; compose refuses a draft >1 LU off."""
+OVERSAMPLE = 192000  # the limiter runs at 4x: it sees (and holds down) the inter-sample peaks a true-peak meter reads
+HEADROOM_DB = 1.0  # first try: the limiter's ceiling below the target true peak, for AAC's overshoot
+MAX_ATTEMPTS = 3  # encodes: each overshoot adds that overshoot + RETRY_MARGIN_DB of headroom
+RETRY_MARGIN_DB = 0.3
+
+
+def band_limit_hz(kbps: int) -> int:
+    """About where ffmpeg's AAC encoder cuts the top off at this bitrate (stereo). Content above it that the encoder
+    drops reshapes the transients (Gibbs), so a peak the limiter held at -2 dBTP came back at 0.0 dBTP at 192 kbps
+    on the real reel (#53); band-limiting BEFORE the limiter lets it see the waveform the encoder will keep."""
+    return 16000 if kbps < 160 else 18000 if kbps < 256 else 20000
+
+
+def limiter(true_peak_db: float, headroom_db: float, kbps: int = 256) -> str:
+    """Band-limit for the encoder, then a true-peak limiter: 4x oversampled brick-wall at (ceiling - headroom),
+    back to 48 kHz."""
+    lim = max(0.0625, 10 ** ((true_peak_db - headroom_db) / 20))
+    return (f"lowpass=f={band_limit_hz(kbps)}:poles=2,aresample={OVERSAMPLE},"
+            f"alimiter=limit={lim:.5f}:attack=1:release=50:level=disabled,aresample={SAMPLE_RATE}")
+
+
+def _master(inputs: list[str], pre: str, out: Path, target_lufs: float, true_peak_db: float, kbps: int,
+            what: str, run: BytesRunner, dur: float | None = None) -> dict:
+    """Measure, gain to the target, true-peak limit with headroom, encode AAC-LC 48 kHz stereo, then MEASURE THE
+    ENCODED FILE: AAC (more at low bitrates, and more again when the input is itself lossy) overshoots the peaks it
+    was given by up to ~1 dB, so a file over the ceiling is encoded again with that overshoot (+0.3 dB) more
+    headroom, up to MAX_ATTEMPTS encodes (issue #53). Limiting lowers the loudness of peaky material, so a
+    make-up gain is found first on the limited PCM (up to 3 rounds, total gain capped at +24 dB). The report has
+    what the file measures (`lufs_out`, `true_peak_out`); callers check them."""
     head = f"{pre}," if pre else ""
     measured, tp = _measure(inputs, head, run)
     if not math.isfinite(measured) or measured <= -69.9:
         raise AudioError(f"{what} is silent")
-    ceiling = 10 ** ((true_peak_db - 0.5) / 20)
-    limiter = f",alimiter=limit={ceiling:.4f}:attack=1:release=30:level=disabled"
     gain = min(MAX_GAIN_DB, target_lufs - measured)
+    headroom = HEADROOM_DB
     got = measured
-    for _ in range(3):
-        got, _peak = _measure(inputs, f"{head}volume={gain:.3f}dB{limiter},", run)
-        residual = target_lufs - got
-        if abs(residual) <= 0.2 or not math.isfinite(got) or gain >= MAX_GAIN_DB and residual > 0:
+    attempts = 0
+    result: dict = {}
+    while True:
+        attempts += 1
+        lim = limiter(true_peak_db, headroom, kbps)
+        for _ in range(3):
+            got, _peak = _measure(inputs, f"{head}volume={gain:.3f}dB,{lim},", run)
+            residual = target_lufs - got
+            if abs(residual) <= 0.2 or not math.isfinite(got) or gain >= MAX_GAIN_DB and residual > 0:
+                break
+            gain = min(MAX_GAIN_DB, gain + residual)
+        tmp = temp_sibling(out)
+        try:
+            _run(_ff(*inputs, "-vn", "-af", f"{head}volume={gain:.3f}dB,{lim}{_trim(dur)}",
+                     "-ac", "2", "-ar", str(SAMPLE_RATE), "-c:a", "aac", "-b:a", f"{kbps}k", "-f", "mp4", str(tmp)),
+                 run)
+            result = loudness(tmp, run)
+            peak_out = result["true_peak"]
+            if peak_out is not None and peak_out > true_peak_db and attempts < MAX_ATTEMPTS:
+                headroom += peak_out - true_peak_db + RETRY_MARGIN_DB
+                continue
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, out)
             break
-        gain = min(MAX_GAIN_DB, gain + residual)
-    tmp = temp_sibling(out)
-    try:
-        _run(_ff(*inputs, "-vn", "-af", f"{head}volume={gain:.3f}dB{limiter},aresample={SAMPLE_RATE}{_trim(dur)}",
-                 "-ac", "2", "-c:a", "aac", "-b:a", f"{kbps}k", "-f", "mp4", str(tmp)), run)
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, out)
-    finally:
-        tmp.unlink(missing_ok=True)
-    return {"input_lufs": measured, "input_true_peak": tp, "input_lra": 0.0, "normalization": "gain",
-            "gain_db": round(gain, 3), "predicted_lufs": round(got, 2), "target_lufs": target_lufs,
-            "true_peak_db": true_peak_db}
-
-
-def _two_pass(inputs: list[str], pre: str, out: Path, target_lufs: float, true_peak_db: float, kbps: int,
-              what: str, run: BytesRunner, short: bool = False, dur: float | None = None) -> dict:
-    """loudnorm pass 1 (measure `pre`'s output), pass 2 (apply) -> AAC-LC 48 kHz stereo at `out`, atomically."""
-    if short:
-        return _gain_pass(inputs, pre, out, target_lufs, true_peak_db, kbps, what, run, dur)
-    head = f"{pre}," if pre else ""
-    m = _json_block(_run(_ff(*inputs, "-vn", "-af",
-                             f"{head}loudnorm=I={target_lufs:g}:TP={true_peak_db:g}:LRA=11:print_format=json",
-                             "-f", "null", "-"), run))
-    if not math.isfinite(float(m["input_i"])) or float(m["input_i"]) < -70:
-        raise AudioError(f"{what} is silent")
-    lra = min(50, max(11, math.ceil(float(m["input_lra"]) + 1)))
-    second = (f"{head}loudnorm=I={target_lufs:g}:TP={true_peak_db:g}:LRA={lra}:measured_I={m['input_i']}:"
-              f"measured_TP={m['input_tp']}:measured_LRA={m['input_lra']}:measured_thresh={m['input_thresh']}:"
-              f"offset={m['target_offset']}:linear=true:print_format=json,aresample={SAMPLE_RATE}{_trim(dur)}")
-    tmp = temp_sibling(out)
-    try:
-        r = _json_block(_run(_ff(*inputs, "-vn", "-af", second, "-ac", "2", "-c:a", "aac", "-b:a", f"{kbps}k",
-                                 "-f", "mp4", str(tmp)), run))
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, out)
-    finally:
-        tmp.unlink(missing_ok=True)
-    return {"input_lufs": float(m["input_i"]), "input_true_peak": float(m["input_tp"]),
-            "input_lra": float(m["input_lra"]), "normalization": r.get("normalization_type"),
-            "target_lufs": target_lufs, "true_peak_db": true_peak_db}
+        finally:
+            tmp.unlink(missing_ok=True)
+    return {"input_lufs": measured, "input_true_peak": tp, "normalization": "limited", "gain_db": round(gain, 3),
+            "predicted_lufs": round(got, 2), "headroom_db": round(headroom, 2), "attempts": attempts,
+            "lufs_out": result.get("lufs"), "true_peak_out": result.get("true_peak"), "target_lufs": target_lufs,
+            "true_peak_db": true_peak_db, "kbps": kbps}
 
 
 def render_bed(track: Path, music: MusicCue, duration_s: float, out: Path, target_lufs: float,
                true_peak_db: float, kbps: int, run: BytesRunner = run_bytes) -> dict:
-    """Write the bed (trimmed, padded, faded, ducked, normalised) as AAC to `out`. Returns the loudnorm report."""
+    """Write the bed (trimmed, padded, faded, ducked, normalised) as AAC to `out`. Returns the mastering report."""
     if not track.is_file():
         raise AudioError(f"music track not found: {track}")
-    return _two_pass(["-i", str(track)], bed_filter(music, duration_s), out, target_lufs, true_peak_db, kbps,
-                     f"the music from {music.start_s:g}s for {duration_s:g}s ({track.name})", run,
-                     short=duration_s < SHORT_S, dur=duration_s)
+    return _master(["-i", str(track)], bed_filter(music, duration_s), out, target_lufs, true_peak_db, kbps,
+                   f"the music from {music.start_s:g}s for {duration_s:g}s ({track.name})", run, dur=duration_s)
 
 
 def renormalise(src: Path, out: Path, target_lufs: float, true_peak_db: float, kbps: int,
                 run: BytesRunner = run_bytes, duration_s: float | None = None) -> dict:
     """A file's audio at another loudness target (export, when a platform's target differs from the draft's)."""
-    return _two_pass(["-i", str(src)], "", out, target_lufs, true_peak_db, kbps, f"the audio of {src.name}", run,
-                     short=duration_s is not None and duration_s < SHORT_S, dur=duration_s)
+    return _master(["-i", str(src)], "", out, target_lufs, true_peak_db, kbps, f"the audio of {src.name}", run,
+                   dur=duration_s)
 
 
 _I = re.compile(r"^\s*I:\s+(-?[\d.]+|-inf)\s+LUFS", re.M)
