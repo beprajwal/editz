@@ -39,7 +39,7 @@ def test_export_command():
     assert out_fps(p, 25) == 25 and out_fps(thirty, 25) == 30
     cmd = export_cmd(Path("d.mp4"), Path("o.mp4"), p, full, 30, None, full)
     for pair in (("-profile:v", "high"), ("-level:v", "4.1"), ("-b:v", "12000k"), ("-maxrate", "18000k"),
-                 ("-bufsize", "24000k"), ("-g", "15"), ("-bf", "2"), ("-b:a", "192k"), ("-ar", "48000"),
+                 ("-bufsize", "24000k"), ("-g", "15"), ("-bf", "2"), ("-c:a", "copy"),
                  ("-movflags", "+faststart")):
         assert cmd[cmd.index(pair[0]) + 1] == pair[1], pair
     assert "0:a:0" in cmd  # the draft's own (already normalised) music
@@ -99,6 +99,7 @@ def test_peaky_music_meets_the_true_peak_ceiling_on_every_preset(tmp_path: Path)
     for name in ("reels", "shorts", "tiktok"):
         checks = result["platforms"][name]["checks"]["file"]
         assert checks["true_peak"]["ok"] and checks["true_peak"]["got"] <= -1.0, (name, checks)
+        assert result["platforms"][name]["audio"] == {"copied": True}  # the draft already meets it: no transcode
         assert checks["loudness"]["got"] == pytest.approx(-14.0, abs=1.0), name
 
 
@@ -212,3 +213,13 @@ def test_export_checks_the_true_peak(tmp_path: Path):
     tight = PlatformConfig(safe_zone=ZONE, true_peak_db=-9.0, loudness_lufs=-14.0)
     got = check(file, tight, (1080, 1920), 4.0, False, 30)
     assert not got["true_peak"]["ok"] and got["true_peak"]["got"] > -8.5
+
+
+@needs_ffmpeg
+def test_a_preset_with_another_target_or_a_lower_ceiling_gets_its_own_master(tmp_path: Path):
+    quiet = PlatformConfig(safe_zone=ZONE, loudness_lufs=-16.0, true_peak_db=-2.0, audio_kbps=128)
+    project, cfg = _drafted(tmp_path, peaky=True, platforms={"custom": quiet})
+    entry = run_export(project, 1, cfg, platform="custom")["platforms"]["custom"]
+    assert entry["audio"]["kbps"] == 128 and "copied" not in entry["audio"]
+    got = entry["checks"]["file"]
+    assert got["true_peak"]["got"] <= -2.0 and got["loudness"]["got"] == pytest.approx(-16.0, abs=1.0)

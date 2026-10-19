@@ -2,8 +2,9 @@
 
 Each platform's [platforms.<name>] preset (Plan 2c's table, extended here) sets the size, frame rate, H.264
 High level and bitrate, closed GOP, AAC bitrate, loudness target and file name. Video is re-encoded once per
-platform (scaled / re-timed only if the preset differs from the draft); the music is re-mastered from the draft
-for every preset (gain to its target, 4x-oversampled true-peak limiter, AAC at its bitrate, measured after the
+platform (scaled / re-timed only if the preset differs from the draft); the audio is never transcoded twice: the
+draft's AAC is copied when it meets the preset's loudness target and true-peak ceiling, and otherwise re-mastered
+once for the preset (gain to its target, 4x-oversampled true-peak limiter, AAC at its bitrate, measured after the
 encode and redone with more headroom while it overshoots: editz.audio, issue #53). `<name>_silent.mp4` is the same video stream with no audio, for attaching the
 track inside the app; `audio_cue.txt` says which track and from where.
 
@@ -84,9 +85,11 @@ def export_cmd(draft: Path, out: Path, p: PlatformConfig, size: tuple[int, int],
                audio: Path | None, target: tuple[int, int]) -> list[str]:
     inputs = ["-i", str(draft)] + (["-i", str(audio)] if audio else [])
     amap = "1:a:0" if audio else "0:a:0"
+    # the audio is never transcoded here: it is the draft's own AAC, or the AAC editz.audio mastered for this
+    # preset (and measured after its encode). A second AAC generation overshoots the true peak again (#53: a
+    # file mastered to -0.3 dBTP came out at +4.3 after the re-encode).
     return ffmpeg_argv(*inputs, "-map", "0:v:0", "-map", amap, "-vf", video_filter(size, fps, p, target), *video_args(p, out_fps(p, fps)),
-                       "-c:a", "aac", "-b:a", f"{p.audio_kbps}k", "-ar", "48000", "-ac", "2",
-                       "-movflags", "+faststart", "-f", "mp4", str(out))
+                       "-c:a", "copy", "-movflags", "+faststart", "-f", "mp4", str(out))
 
 
 def silent_cmd(src: Path, out: Path) -> list[str]:
@@ -338,21 +341,27 @@ def run_export(project: Project, reel: int, cfg: Config, platforms: str | None =
             target = report["music"]["target_lufs"]
             duration = report["duration_s"]
             exact_duration = float(Fraction(report["frames"]) / fps)  # frames / rate: not the rounded seconds
-            # Always re-master: even at the draft's own target, re-encoding its AAC at this preset's bitrate
-            # overshoots the peaks (issue #53: +0.1 dBTP at 192 kbps from a draft at -0.4); the mastering measures
-            # the encoded audio and redoes it with more headroom until it is under the ceiling.
-            audio = gen / f".{o.stem}.audio.m4a"
-            try:
-                mastered = renormalise(o.draft, audio, p.loudness_lufs, p.true_peak_db, p.audio_kbps, run,
-                                       exact_duration)
-            except AudioError as e:
-                raise ExportError(str(e)) from e
+            # The draft's AAC is copied when it already meets this preset (target loudness, true peak under the
+            # ceiling): no second lossy generation. Otherwise it is re-mastered for the preset (#53: re-encoding
+            # it at 192 kbps overshot to +0.1 dBTP); the mastering measures its own encode.
+            music = report["music"]
+            draft_peak = music.get("draft_true_peak")
+            audio, mastered = None, {"copied": True}
+            if not (abs(p.loudness_lufs - target) <= 0.05 and draft_peak is not None
+                    and draft_peak <= p.true_peak_db + TRUE_PEAK_SLACK_DB):
+                audio = gen / f".{o.stem}.audio.m4a"
+                try:
+                    mastered = renormalise(o.draft, audio, p.loudness_lufs, p.true_peak_db, p.audio_kbps, run,
+                                           exact_duration)
+                except AudioError as e:
+                    raise ExportError(str(e)) from e
             try:
                 render_to(file, lambda t: export_cmd(o.draft, t, p, size, fps, audio, out_size), run, timeout=TIMEOUT)
                 render_to(silent, lambda t: silent_cmd(file, t), run, timeout=TIMEOUT)
             except RasterError as e:
                 raise ExportError(f"export for {o.key} failed: {e}") from e
-            audio.unlink()
+            if audio:
+                audio.unlink()
             checks = {"file": check(file, p, out_size, duration, False, fps, run),
                       "silent": check(silent, p, out_size, duration, True, fps, run)}
             bad = [f"{which}.{k}: {v['got']}" for which, c in checks.items() for k, v in c.items() if not v["ok"]]
@@ -360,7 +369,8 @@ def run_export(project: Project, reel: int, cfg: Config, platforms: str | None =
                 raise ExportError(f"{o.key}: the export doesn't meet its preset: {'; '.join(bad)}")
             out[o.key] = {"file": file.name, "silent": silent.name, "platform": o.platform, "aspect": o.aspect,
                           "fingerprint": o.fingerprint, "checks": checks,
-                          "audio": {k: mastered.get(k) for k in ("gain_db", "headroom_db", "attempts", "kbps")},
+                          "audio": {k: mastered.get(k) for k in ("copied", "gain_db", "headroom_db", "attempts", "kbps")
+                                    if k in mastered},
                           "draft_lufs": target}
         main = outputs[0].report  # the music is the same in every format's draft
         (gen / "audio_cue.txt").write_text(audio_cue(reel, music_root(cfg), main))
