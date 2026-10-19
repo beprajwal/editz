@@ -6,6 +6,8 @@ EDITZ_SAMPLE_INSV=~/Movies/editz/samples/downloaded/VID_20250416_143628_00_005.i
 
 - test_real_reel_from_ffmpeg_frames: (at the source rate, 25 fps, and converted to 30) stands in for the stitch with ffmpeg (Plan 2b's two-stream dfisheye
   projection), written as a Plan 2a frames entry with three ranges, then reframe -> compose -> export x3.
+- test_real_reel_in_three_formats (Plan 5): the same ffmpeg-stitched frames, one edit -> 9:16 + 16:9 + 4:5
+  reframed, composed (with captions when libass is there) and exported for every platform of each format.
 - test_real_reel_from_mediasdk_frames: the real path, Plan 2a's stitch-frames in the container (also needs
   EDITZ_CONTAINER_TESTS=1 and `editz build-image`); slow: the SDK decodes every frame up to the last one asked.
 """
@@ -18,14 +20,14 @@ from fontfix import make_font
 from media import click_track, needs_ffmpeg
 from reelfix import KEY_A, camera_dict, write_reel
 
-from editz.compose import run_compose
+from editz.compose import run_compose_all
 from editz.config import Config, PathsConfig
 from editz.export import run_export
 from editz.fonts import add_font
 from editz.fsutil import write_json
 from editz.probe import SourceProbe, load_probe, run_probe
 from editz.project import create_project
-from editz.reframe import run_reframe
+from editz.reframe import run_reframe, run_reframe_all
 from editz.stitch import StitchJob, StitchParams, run_stitch_jobs
 from editz.textpreview import TextError, libass_ffmpeg
 
@@ -48,13 +50,13 @@ def _cfg(tmp_path: Path) -> Config:
                                     luts_dir=tmp_path / "luts"))
 
 
-def _reel(tmp_path: Path, project, sid: str, key: str, fps: int | str = "source") -> dict:
+def _reel(tmp_path: Path, project, sid: str, key: str, fps: int | str = "source", formats: list[str] | None = None) -> dict:
     """Plan three clips on the beat, pan the camera, reframe, compose and export for all three platforms."""
     (tmp_path / "music").mkdir(exist_ok=True)
     click_track(tmp_path / "music" / "click.mp3", seconds=16)
     clips = [{"id": f"c{i}", "source": sid, "stitched": key, "frames": list(r)} for i, r in enumerate(RANGES)]
     plan = {"version": 1, "reel": 1, "fps": fps, "clips": clips, "music": {"track": "click.mp3",
-                                                "fade_out_s": 0.5}}
+                                                "fade_out_s": 0.5}, "formats": formats or []}
     try:
         libass_ffmpeg(None)
         has_text = True
@@ -72,12 +74,13 @@ def _reel(tmp_path: Path, project, sid: str, key: str, fps: int | str = "source"
            for i, (a, b) in enumerate(RANGES)}
     write_reel(project, plan, camera_dict(pan, sid=sid, smoothing_s=0.25))
     cfg = _cfg(tmp_path)
-    clips_out = run_reframe(project, 1, cfg)
-    assert [c.frames for c in clips_out] == [50, 50, 50]
-    report = run_compose(project, 1, cfg, no_text=not has_text)
+    for clips_out in run_reframe_all(project, 1, cfg).values():
+        assert [c.frames for c in clips_out] == [50, 50, 50]
     rate = 25 if fps == "source" else fps  # the X5 records 25 fps; "source" keeps it, an integer converts
-    assert (report["fps"], report["frames"], report["duration_s"], report["beats"]["ok"]) == (rate, 6 * rate, 6.0, True)
-    assert all(c["inside_safe_zone"] for c in report["captions"])
+    for report in run_compose_all(project, 1, cfg, no_text=not has_text).values():
+        assert (report["fps"], report["frames"], report["duration_s"], report["beats"]["ok"]) == (
+            rate, 6 * rate, 6.0, True)
+        assert all(c["inside_safe_zone"] for c in report["captions"])
     result = run_export(project, 1, cfg)
     for name, entry in result["platforms"].items():
         assert entry["checks"]["file"]["fps"]["got"] == f"{rate}/1"
@@ -86,8 +89,7 @@ def _reel(tmp_path: Path, project, sid: str, key: str, fps: int | str = "source"
     return result
 
 
-@pytest.mark.parametrize("fps", ["source", 30])
-def test_real_reel_from_ffmpeg_frames(tmp_path: Path, fps):
+def _ffmpeg_frames(tmp_path: Path):
     project, sid = _project(tmp_path)
     probe = load_probe(project)
     probe.sources[sid] = SourceProbe(id=sid, kind="video", ok=True, width=7680, height=3840, fps=25.0,
@@ -109,7 +111,31 @@ def test_real_reel_from_ffmpeg_frames(tmp_path: Path, fps):
                                        "frame_ranges": [list(r) for r in RANGES], "frames": len(indices),
                                        "files": [f"{i}.jpg" for i in indices],
                                        "frame_map": [{"file": f"{i}.jpg", "frame": i} for i in indices]})
+    return project, sid
+
+
+@pytest.mark.parametrize("fps", ["source", 30])
+def test_real_reel_from_ffmpeg_frames(tmp_path: Path, fps):
+    project, sid = _ffmpeg_frames(tmp_path)
     _reel(tmp_path, project, sid, KEY_A, fps)
+
+
+def test_real_reel_in_three_formats(tmp_path: Path):
+    """One edit of the real clip -> 9:16 + 16:9 + 4:5 at full size, every platform of each format.
+    EDITZ_SAMPLE_OUT=<folder> keeps the exports there to look at (never inside the repo)."""
+    import shutil
+    project, sid = _ffmpeg_frames(tmp_path)
+    result = _reel(tmp_path, project, sid, KEY_A, formats=["16:9", "4:5"])
+    assert result["outputs"] == {"9:16": ["reels", "shorts", "tiktok"], "16:9": ["youtube"], "4:5": ["feed"]}
+    sizes = {k: e["checks"]["file"]["size"]["got"] for k, e in result["platforms"].items()}
+    assert sizes == {"reels": "1080x1920", "shorts": "1080x1920", "tiktok": "1080x1920", "youtube": "1920x1080",
+                     "feed": "1080x1350"}
+    keep = os.environ.get("EDITZ_SAMPLE_OUT")
+    if keep:
+        out = Path(keep).expanduser()
+        out.mkdir(parents=True, exist_ok=True)
+        for k, e in result["platforms"].items():
+            shutil.copy(Path(result["dir"]) / e["file"], out / e["file"])
 
 
 @pytest.mark.container

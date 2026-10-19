@@ -15,14 +15,14 @@
 
 # <img src="docs/assets/logo.svg" alt="" width="40" align="top"> editz
 
-Turn Insta360 X5 360° footage into ready-to-post short-form vertical video: Instagram Reels, YouTube Shorts and TikTok from one edit.
+Turn Insta360 X5 360° footage into ready-to-post short-form video: Instagram Reels, YouTube Shorts and TikTok from one edit, in 9:16 by default and in 16:9, 4:5, 1:1, 4:3 or any W:H from the same edit.
 
 A team of Claude subagents works over a deterministic media CLI:
 
 - **Scout** finds the interesting moments.
 - **Director** plans a beat-synced 30 s edit with hook text and captions.
 - **Colorist** grades the clips and saves each look as a reusable `.cube` LUT.
-- **Cameraman** frames the 9:16 shot inside the 360° sphere.
+- **Cameraman** frames the shot inside the 360° sphere (9:16 by default; every other format follows the same path).
 - **Editor/QA** checks the result.
 
 Stitching, cleanup and stabilisation run through the official **Insta360 MediaSDK**. It's a Linux x86_64 library, so editz runs it in a lightweight amd64 container (Apple's [`container`](https://github.com/apple/container), under Rosetta) on an Apple silicon Mac. Everything runs locally, and no GPU is needed.
@@ -112,10 +112,25 @@ Build a reel from a plan (Plan 3's agents write these files; you can hand-write 
 
 ```bash
 uv run editz schema plan --out plan.schema.json     # JSON schema for reels/<n>/plan.json (also: camera)
-uv run editz reframe trip --reel 1                  # stitched frames + camera.json → 9:16 clips
+uv run editz reframe trip --reel 1                  # stitched frames + camera.json → clips in each format
 uv run editz compose trip --reel 1                  # speed ramps, look, captions (libass), music → draft.mp4
 uv run editz export trip --reel 1 --platforms reels,shorts,tiktok
+uv run editz export trip --reel 1 --aspects 16:9    # just one of the plan's formats (plan.json "formats")
 ```
+
+Output formats: 9:16 (1080×1920) is the default. A plan can add others (`"formats": ["16:9", "4:5"]`, or
+`editz run --aspects 9:16,16:9,4:5`); each is reframed, captioned and exported on its own, from the same edit:
+
+| Format | Size | Exported for (default) |
+| --- | --- | --- |
+| 9:16 | 1080×1920 | `reels`, `shorts`, `tiktok` |
+| 16:9 | 1920×1080 | `youtube` (`youtube.mp4`) |
+| 4:5, 1:1 | 1080×1350, 1080×1080 | `feed` (`feed.mp4`, `feed-1x1.mp4`) |
+| 4:3, any W:H | 1440×1080, short side 1080 | `master` (`master-4x3.mp4`) |
+
+Sizes live in `[output.sizes]`; each platform lists the formats it takes and a safe zone per format. A camera
+keyframe's `fov` is the horizontal field of a 9:16 frame: other formats keep its vertical field (16:9 is capped
+at 120° wide), and `camera.json` may give a format its own keyframes (`overrides`).
 
 Let the agents make the reels. They can run four ways (`[agents] runner`, or `editz run --runner`):
 
@@ -133,6 +148,7 @@ uv sync --extra agents                  # Claude Agent SDK 0.2.163, for the sdk 
 uv run editz agents check               # which runner each agent gets; logins, extras, models, budgets (no model calls)
 uv run editz run trip                   # stops at two checkpoints: review/plan.html, review/reel-<n>.html
 uv run editz run trip --runner codex --auto --reels 3 --length 25 --platforms reels,shorts
+uv run editz run trip --aspects 9:16,16:9,4:5      # one edit, three formats (add one later the same way)
 uv run editz run trip --from cameraman  # redo from a stage (finished stages are skipped otherwise)
 uv run editz agents eval trip --runs 3  # Scout + Director evals (real model calls, capped by --budget-usd)
 ```
@@ -275,9 +291,10 @@ Brand assets live in `docs/assets/`: `logo.svg`, `banner.svg` (README header), `
 | 2d | `reframe`, `compose` (dynamic captions, beat sync), `export` | ✅ done (real X5 reel exported for all three platforms) |
 | 3 | Agent orchestrator, five subagents, checkpoints, `--reels` / `--auto` | ✅ done (scripted agents end to end; live run opt-in) |
 | 4 | Agents without an API key: `claude-code`, `codex` and `interactive` runners, `editz mcp-serve`, `/editz-reel` | planned |
+| 5 | Output formats: 9:16 default, 16:9, 4:5, 1:1, 4:3, custom W:H from one edit | ✅ done (9:16 + 16:9 + 4:5 from one real X5 edit) |
 
 ## Notes
 
 - The Insta360 SDK binaries and headers are proprietary and are **not** in this repo. `scripts/vendor-sdks.sh` extracts them locally from your own SDK download.
-- Platforms: one 9:16 master keeps text inside every selected platform's safe zone, and `export` writes one file per platform from presets in `config.toml`.
+- Platforms: each output format keeps its text inside every selected platform's safe zone for that format, and `export` writes one file per (platform, format) from presets in `config.toml`.
 - Music: editz cuts to whatever is in `music/`. Each export also comes as a silent version plus an audio cue, so you can attach a trending sound inside the app.
