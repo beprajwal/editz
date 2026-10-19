@@ -1,5 +1,6 @@
-"""CLI for the agents (Plan 3): `editz run`, `editz mcp-serve` and `editz agents eval`. Registered on
-editz.cli's app."""
+"""CLI for the agents (Plans 3 and 4): `editz run`, `editz mcp-serve` and `editz agents eval|check`.
+Registered on editz.cli's app."""
+import json
 from typing import Annotated
 
 import typer
@@ -9,7 +10,9 @@ from editz.agents.context import OptionsError, RunContext, RunOptions, parse_mus
 from editz.agents.evals import run_evals
 from editz.agents.orchestrator import STAGES, Pipeline, StageFailed, Stopped
 from editz.agents.runner import AgentFailed
+from editz.agents import select
 from editz.agents.sdk import SdkRunner
+from editz.agents.select import AGENTS, RUNNERS, RoutedRunner, make_runner, resolve
 from editz.agents.usage import BudgetExceeded
 from editz.cli import ProjectArg, _fail, _load_config, _project, app
 from editz.cli_reel import parse_captions
@@ -19,7 +22,7 @@ from editz.music import MusicError, resolve_track
 from editz.project import ProjectError
 
 agents_app = typer.Typer(no_args_is_help=True, add_completion=False)
-app.add_typer(agents_app, name="agents", help="Agent tools: evals.")
+app.add_typer(agents_app, name="agents", help="Agent tools: check, evals.")
 
 ENGINES = None  # tests swap in stand-ins for the container and vision stages
 
@@ -52,6 +55,73 @@ def _options(cfg, project, from_stage, auto, length, reels, use, must, look, fon
                       captions=parse_captions(captions), music=music, platforms=platforms, platform=platform)
 
 
+OPTIONS_FILE = "options.json"  # runs/<ts>/options.json: what `editz run --resume` carries on with
+
+
+def resume_command(project_name: str) -> list[str]:
+    """What carries on where a run stopped: the saved options of the latest run (budget and runner included)."""
+    return ["editz", "run", project_name, "--resume"]
+
+
+def save_options(run_dir, opts: RunOptions, runner: str | None, budget_usd: float | None) -> None:
+    from editz.fsutil import write_json
+
+    write_json(run_dir / OPTIONS_FILE, {"options": opts.to_json(), "runner": runner, "budget_usd": budget_usd})
+
+
+def latest_options(project) -> dict | None:
+    for f in sorted((project.root / "runs").glob(f"*/{OPTIONS_FILE}"), reverse=True):
+        try:
+            return json.loads(f.read_text())
+        except (OSError, ValueError):
+            continue
+    return None
+
+
+def saved_flags(saved: dict) -> dict:
+    """The saved run as the flags that would recreate it (None: the flag wasn't given)."""
+    from editz.agents.context import MustSpec
+
+    o = saved["options"]
+    cap = o.get("captions")
+    return {"length": o["length_s"], "reels": o["reels"], "use": o["use"] or None,
+            "must": [MustSpec(**m).label() for m in o["must"]] or None, "look": o["look"],
+            "font": ",".join(o["font"]) if o.get("font") else None,
+            "captions": f"{cap['x']:g},{cap['y']:g}" if isinstance(cap, dict) else cap, "music": o["music"],
+            "platforms": o["platforms"], "platform": o["platform"], "auto": True if o["auto"] else None,
+            "runner": saved.get("runner"), "budget_usd": saved.get("budget_usd")}
+
+
+def _same(key: str, a, b) -> bool:
+    if key in ("length", "budget_usd"):
+        return b is not None and float(a) == float(b)
+    if key == "font":
+        return b is not None and _font(a) == _font(b)
+    return a == b
+
+
+def resumed(project, given: dict, override: bool) -> dict:
+    """--resume: the latest run's flags; a flag given again must match unless --override-options."""
+    saved = latest_options(project)
+    if saved is None:
+        raise _fail("nothing to resume: no earlier `editz run` of this project saved its options", 2)
+    flags = saved_flags(saved)
+    for key, value in given.items():
+        if value is not None and not _same(key, value, flags.get(key)) and not override:
+            raise _fail(f"--resume: --{key.replace('_', '-')} {value} differs from the run being resumed "
+                        f"({flags.get(key)}); drop it, or pass --override-options to change it", 2)
+    return {k: (given[k] if given[k] is not None else flags.get(k)) for k in flags}
+
+
+def _factory(cfg, project, resume: list[str]):
+    def make(name: str):
+        if name == "sdk":
+            return SdkRunner(prices=cfg.agents.prices)  # module-level name, so tests can stand in for it
+        return make_runner(name, cfg, project.root)
+
+    return make
+
+
 @app.command("run")
 def run_cmd(
     project_name: ProjectArg,
@@ -68,18 +138,43 @@ def run_cmd(
     platforms: Annotated[str | None, typer.Option("--platforms", help="Comma list (default: all).")] = None,
     platform: Annotated[str | None, typer.Option("--platform", help="Optimise for one platform.")] = None,
     budget_usd: Annotated[float | None, typer.Option("--budget-usd", min=0.01, help="Agent spend cap.")] = None,
+    runner: Annotated[str | None, typer.Option("--runner", help=f"Who runs the agents: {', '.join(RUNNERS)} "
+                                               "(default: [agents] runner, auto).")] = None,
+    resume: Annotated[bool, typer.Option("--resume", help="Carry on with the options of this project's latest "
+                                         "run (budget and runner included).")] = False,
+    override_options: Annotated[bool, typer.Option("--override-options", help="With --resume: let the flags "
+                                                   "given now replace the saved ones.")] = False,
 ) -> None:
     """Run the whole pipeline with the agents, from footage to per-platform exports."""
     cfg, project = _project(project_name)
+    if resume:
+        if from_stage is not None:
+            raise _fail("--resume carries on where the run stopped; it can't be combined with --from", 2)
+        given = {"length": length, "reels": reels, "use": use or None, "must": must or None, "look": look,
+                 "font": font, "captions": captions, "music": music, "platforms": platforms, "platform": platform,
+                 "auto": True if auto else None, "runner": runner, "budget_usd": budget_usd}
+        r = resumed(project, given, override_options)
+        length, reels, use, must, look, font, captions = (r["length"], r["reels"], r["use"], r["must"], r["look"],
+                                                          r["font"], r["captions"])
+        music, platforms, platform, auto = r["music"], r["platforms"], r["platform"], bool(r["auto"])
+        runner, budget_usd = r["runner"], r["budget_usd"]
     if budget_usd is not None:
         cfg = cfg.model_copy(update={"agents": cfg.agents.model_copy(update={"max_usd_per_run": budget_usd})})
     opts = _options(cfg, project, from_stage, auto, length, reels, use, must, look, font, captions, music,
                     platforms, platform)
+    resume_cmd = resume_command(project.name)
     try:
-        ctx = RunContext.create(project, cfg, opts, SdkRunner(prices=cfg.agents.prices))
+        names = resolve(cfg, runner)
+        routed = RoutedRunner(names, _factory(cfg, project, resume_cmd))
+        for agent in AGENTS:  # fail now (missing extra, key or login), not after the first stages ran
+            routed.runner_for(agent)
+        ctx = RunContext.create(project, cfg, opts, routed)
     except (OptionsError, AgentFailed) as e:
         raise _fail(str(e)) from e
+    save_options(ctx.run_dir, opts, runner, budget_usd)  # what `editz run --resume` carries on with
     console = TerminalConsole()
+    shown = sorted(set(names.values()))
+    console.say("runner: " + (shown[0] if len(shown) == 1 else ", ".join(f"{a} {n}" for a, n in names.items())))
     code = 0
     try:
         done = Pipeline(ctx, console, ENGINES).run()
@@ -90,7 +185,7 @@ def run_cmd(
         typer.echo(f"editz: {e}", err=True)
         # finished stages are skipped from their status files, so the plain command resumes at the failed stage
         # (with the same options); `--from` would also redo every later stage of every reel
-        typer.echo(f"resume with: editz run {project.name}", err=True)
+        typer.echo(f"resume with: editz run {project.name} --resume", err=True)
         code = 1
     except BudgetExceeded as e:
         typer.echo(f"editz: {e}", err=True)
@@ -98,7 +193,8 @@ def run_cmd(
     finally:
         u = ctx.ledger.data
         by = ", ".join(f"{k} ${v:.3f}" for k, v in sorted(u.by_agent.items())) or "none"
-        typer.echo(f"agents: ${u.total_usd:.3f} of ${u.max_usd:.2f} ({by}); usage: {ctx.ledger.path}")
+        typer.echo(f"agents: ${u.total_usd:.3f} of ${u.max_usd:.2f} ({by}); {u.total_tokens} tokens; "
+                   f"usage: {ctx.ledger.path}")
     raise typer.Exit(code)
 
 
@@ -109,13 +205,17 @@ def eval_cmd(
     reels: Annotated[int, typer.Option("--reels", min=1, max=5)] = 1,
     length: Annotated[float | None, typer.Option("--length", min=5)] = None,
     budget_usd: Annotated[float, typer.Option("--budget-usd", min=0.01)] = 3.0,
+    runner: Annotated[str | None, typer.Option("--runner", help="sdk, claude-code or codex (default: auto).")] = None,
 ) -> None:
-    """Scout + Director evals on an analysed project (real API calls, capped by --budget-usd)."""
+    """Scout + Director evals on an analysed project (real model calls, capped by --budget-usd)."""
     cfg, project = _project(project_name)
     cfg = cfg.model_copy(update={"agents": cfg.agents.model_copy(update={"max_usd_per_run": budget_usd})})
     opts = RunOptions(length_s=length or cfg.run.length_s, reels=reels, auto=True)
     try:
-        ctx = RunContext.create(project, cfg, opts, SdkRunner(prices=cfg.agents.prices))
+        names = resolve(cfg, runner)
+        if "interactive" in names.values():
+            raise AgentFailed("evals need a headless runner (sdk, claude-code or codex)")
+        ctx = RunContext.create(project, cfg, opts, RoutedRunner(names, _factory(cfg, project, [])))
         report = run_evals(ctx, runs, reels)
     except (OptionsError, AgentFailed, BudgetExceeded) as e:
         raise _fail(str(e)) from e
@@ -127,32 +227,73 @@ def eval_cmd(
 
 @agents_app.command("check")
 def check_cmd() -> None:
-    """Is everything the agents need here? (SDK, API key in the environment, configured models.) No API calls."""
+    """Can the agents run? Which runner each agent gets, and what each runner needs. No model calls."""
     import os
 
     cfg, _ = _load_config()
-    ok = True
+    probe = select.SYSTEM_PROBE()
+    rows = []
     try:
         import claude_agent_sdk
         from claude_agent_sdk._cli_version import __cli_version__
-        typer.echo(f"[ok  ] claude-agent-sdk {claude_agent_sdk.__version__} (Claude Code CLI {__cli_version__})")
+        rows.append(("sdk", True, f"claude-agent-sdk {claude_agent_sdk.__version__} (Claude Code CLI {__cli_version__})"))
     except ImportError:
-        ok = False
         if "__compiled__" in globals():  # the standalone binary is built without the agents extra
-            typer.echo("[FAIL] claude-agent-sdk is not part of the standalone binary; "
-                       "use `uv tool install \"editz[agents]\"` (install.sh --extras agents) for the SDK runner")
+            why = ("claude-agent-sdk is not part of the standalone binary; use `uv tool install \"editz[agents]\"` "
+                   "(install.sh --extras agents) for the SDK runner")
         else:
-            typer.echo("[FAIL] claude-agent-sdk not installed: run `uv sync --extra agents`")
+            why = "claude-agent-sdk not installed: run `uv sync --extra agents`"
+        rows.append(("sdk", False, why))
     has_key = bool(os.environ.get("ANTHROPIC_API_KEY"))
-    ok &= has_key
-    typer.echo(f"[{'ok  ' if has_key else 'FAIL'}] ANTHROPIC_API_KEY {'is set' if has_key else 'is not set'}")
+    rows.append(("sdk", has_key, f"ANTHROPIC_API_KEY {'is set' if has_key else 'is not set'}"))
+    for name, check in (("claude-code", probe.claude), ("codex", probe.codex)):
+        ok, why = check()
+        rows.append((name, ok, why))
+    served = mcp_selftest()
+    rows.append(("MCP server starts", served[0], served[1]))
+    for name, ok, why in rows:
+        typer.echo(f"[{'ok  ' if ok else 'no  '}] {name}: {why}")
+    try:
+        names = resolve(cfg, None, probe)
+        ok = True
+    except AgentFailed as e:
+        names, ok = {}, False
+        typer.echo(f"[FAIL] {e}")
     a = cfg.agents
-    for name in ("scout", "director", "colorist", "cameraman", "qa"):
+    for name in AGENTS:
         x = getattr(a, name)
-        typer.echo(f"       {name}: {x.model} effort {x.effort}, {x.max_turns} turns, {x.max_images} images, "
-                   f"${x.max_usd:.2f}/call")
-    typer.echo(f"       budget: ${a.max_usd_per_run:.2f} per run")
+        model = (x.codex_model or "codex default") if names.get(name) == "codex" else x.model
+        typer.echo(f"       {name}: {names.get(name, '?')} runner, {model} effort {x.effort}, {x.max_turns} turns, "
+                   f"{x.max_images} images, ${x.max_usd:.2f} and {x.max_tokens} tokens per call")
+        used = (x.codex_model or "codex-default") if names.get(name) == "codex" else x.model
+        if names.get(name) in ("codex", "claude-code") and used not in a.prices:
+            typer.echo(f"[warn] {name}: no [agents.prices] entry for {model}: a call that reports no cost is "
+                       "charged its full max_usd")
+    typer.echo(f"       budget: ${a.max_usd_per_run:.2f} and {a.max_tokens_per_run} tokens per run; both are hard stops")
+    typer.echo("       dollars mean: sdk = the SDK's estimates; claude-code = Claude Code's list-price estimates (a "
+               "subscription is not billed per call); codex = tokens x [agents.prices], else each call's max_usd; "
+               "interactive = not counted (the session's own limits apply)")
+    if ok and "sdk" in names.values():
+        ok = rows[0][1] and has_key
+    if ok and any(n in ("claude-code", "codex", "interactive") for n in names.values()):
+        ok = served[0]  # those runners need editz's own MCP server to start
     raise typer.Exit(0 if ok else 1)
+
+
+def mcp_selftest() -> tuple[bool, str]:
+    """Run `<editz> mcp-serve --selftest` as a subprocess (the same command the agent CLIs start)."""
+    import subprocess
+
+    from editz.selfexe import editz_argv
+
+    try:
+        p = subprocess.run([*editz_argv(), "mcp-serve", "--selftest"], capture_output=True, text=True, timeout=180)
+        data = json.loads(p.stdout.strip().splitlines()[-1])
+    except (OSError, subprocess.TimeoutExpired, ValueError, IndexError) as e:
+        return False, f"`editz mcp-serve --selftest` failed: {e}"
+    if p.returncode == 0 and data.get("ok"):
+        return True, f"`editz mcp-serve` answers MCP {data.get('protocolVersion')} for all five agents"
+    return False, f"`editz mcp-serve --selftest`: {data.get('agent')}: {data.get('error')}"
 
 
 @app.command("mcp-serve")
