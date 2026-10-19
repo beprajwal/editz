@@ -9,11 +9,17 @@
 # Environment: EDITZ_GH (gh), EDITZ_GIT (git), EDITZ_TAP (default beprajwal/homebrew-tap).
 set -euo pipefail
 
+PY="${EDITZ_PYTHON:-python3}"   # the interpreter for the small JSON helpers (validated.py and friends)
+require_python() {
+  command -v "$PY" > /dev/null 2>&1 || { echo "error: python3 is required (put it on PATH or set EDITZ_PYTHON)" >&2; exit 1; }
+}
+
 usage() { echo "Usage: scripts/publish-tap.sh vX.Y.Z (--manifest <validated.json> | --dist <dir>) [--notes <file>]" >&2; }
 
 work=""
 
 main() {
+  require_python
   local tag="" dist="" manifest="" notes="" tap="${EDITZ_TAP:-beprajwal/homebrew-tap}"
   local gh="${EDITZ_GH:-gh}" git="${EDITZ_GIT:-git}"
   while [ $# -gt 0 ]; do
@@ -36,13 +42,13 @@ main() {
   if [ -n "$notes" ]; then notes="$(cd "$(dirname "$notes")" && pwd)/$(basename "$notes")"; fi
   if [ -n "$manifest" ]; then
     # nothing is uploaded unless the manifest, the requested tag and every artifact on disk agree
-    python3 "$root/scripts/validated.py" verify "$manifest" "$tag" || exit 1
+    "$PY" "$root/scripts/validated.py" verify "$manifest" "$tag" || exit 1
   fi
   local -a files=() platforms=() render_args=()
   local target f
   if [ -n "$manifest" ]; then
     dist="$(cd "$(dirname "$manifest")" && pwd)"
-    while IFS= read -r target; do platforms+=("$target"); done < <(python3 "$root/scripts/validated.py" platforms "$manifest")
+    while IFS= read -r target; do platforms+=("$target"); done < <("$PY" "$root/scripts/validated.py" platforms "$manifest")
     render_args=(--manifest "$manifest")
   else
     dist="$(cd "$dist" && pwd)"

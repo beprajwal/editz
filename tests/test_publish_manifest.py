@@ -45,6 +45,7 @@ if args[0] == 'add':
         shutil.copy2(p, base/pathlib.Path(p).name)
 ''')
     # No real gh/git/curl can be reached: publisher's entry points are fake, and this curl never sends requests.
+    (fakes / 'python3').symlink_to(sys.executable)  # PATH hides the system python on minimal hosts
     executable(fakes / 'curl', 'import sys\nraise SystemExit("network forbidden by offline fixture")\n')
     return {**{k: os.environ[k] for k in ('HOME', 'USER', 'LOGNAME') if k in os.environ},
             'PATH': f'{fakes}:/usr/bin:/bin:/usr/sbin:/sbin', 'TMPDIR': str(tmp_path),
@@ -154,3 +155,10 @@ def test_partial_latest_installer_can_select_older_supported_architecture(tmp_pa
                        text=True, capture_output=True, timeout=10)
     assert r.returncode == 0, r.stdout+r.stderr
     assert 'editz-v0.1.1-linux-x86_64.tar.gz' in r.stdout
+
+
+def test_missing_python_is_a_clear_error(tmp_path, env):
+    manifest, _, _ = validated(tmp_path)
+    r = subprocess.run(['/bin/bash', str(ROOT/'scripts/publish-tap.sh'), 'v0.1.1', '--manifest', str(manifest)],
+                       cwd=tmp_path, env={**env, 'EDITZ_PYTHON': '/nonexistent/python'}, text=True, capture_output=True, timeout=10)
+    assert r.returncode == 1 and 'python3 is required' in r.stderr and not calls(env)
