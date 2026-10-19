@@ -98,7 +98,7 @@ def test_options_are_validated_before_any_agent_runs(tmp_path: Path, built: Path
     assert r.exit_code == 1 and "no look 'no-such-look'" in r.output
     r = runner.invoke(app, ["run", "trip", "--music", "no-such-track"])
     assert r.exit_code == 1 and "no-such-track" in r.output
-    monkeypatch.setattr(cli_agents, "select_sources", lambda p, u: ["OTHER"])
+    monkeypatch.setattr(cli_agents, "select_sources", lambda p, u, *a: ["OTHER"])
     r = runner.invoke(app, ["run", "trip", "--must", f"{SID}@1-2", "--use", "X*"])
     assert r.exit_code == 1 and "not among the sources --use selects" in r.output
 

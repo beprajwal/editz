@@ -26,6 +26,8 @@ from editz.project import ProjectError
 
 agents_app = typer.Typer(no_args_is_help=True, add_completion=False)
 app.add_typer(agents_app, name="agents", help="Agent tools: check, evals, interactive tasks.")
+footage_app = typer.Typer(no_args_is_help=True, add_completion=False)
+app.add_typer(footage_app, name="footage", help="The project's footage by capture time.")
 
 ENGINES = None  # tests swap in stand-ins for the container and vision stages
 
@@ -38,12 +40,12 @@ def _font(text: str | None) -> tuple[str, str] | None:
 
 
 def _options(cfg, project, from_stage, auto, length, reels, use, must, look, font, captions, music, platforms,
-             platform) -> RunOptions:
+             platform, brief=None, since=None, until=None) -> RunOptions:
     if from_stage is not None and from_stage not in STAGES:
         raise typer.BadParameter(f"--from must be one of: {', '.join(STAGES)}")
     try:
         musts = [parse_must(project, m) for m in must or []]
-        chosen = select_sources(project, list(use or []))
+        chosen = select_sources(project, list(use or []), since, until)
         for m in musts:
             if m.source not in chosen:
                 raise OptionsError(f"--must {m.label()} is not among the sources --use selects ({', '.join(chosen)})")
@@ -55,7 +57,8 @@ def _options(cfg, project, from_stage, auto, length, reels, use, must, look, fon
         raise _fail(str(e)) from e
     return RunOptions(length_s=length or cfg.run.length_s, reels=reels or cfg.run.reels, auto=auto,
                       from_stage=from_stage, use=list(use or []), must=musts, look=look, font=_font(font),
-                      captions=parse_captions(captions), music=music, platforms=platforms, platform=platform)
+                      captions=parse_captions(captions), music=music, platforms=platforms, platform=platform,
+                      brief=brief, since=since, until=until)
 
 
 OPTIONS_FILE = "options.json"  # runs/<ts>/options.json: what `editz run --resume` carries on with
@@ -93,6 +96,7 @@ def saved_flags(saved: dict) -> dict:
             "captions": f"{cap['x']:g},{cap['y']:g}" if isinstance(cap, dict) else cap, "music": o["music"],
             "platforms": o["platforms"], "platform": o["platform"], "auto": True if o["auto"] else None,
             "aspects": ",".join(o.get("aspects") or []) or None,
+            "brief": o.get("brief"), "since": o.get("since"), "until": o.get("until"),
             "runner": saved.get("runner"), "budget_usd": saved.get("budget_usd")}
 
 
@@ -117,6 +121,44 @@ def resumed(project, given: dict, override: bool) -> dict:
             raise _fail(f"--resume: --{key.replace('_', '-')} {value} differs from the run being resumed "
                         f"({flags.get(key)}); drop it, or pass --override-options to change it", 2)
     return {k: (given[k] if given[k] is not None else flags.get(k)) for k in flags}
+
+
+def read_brief(brief: str | None, brief_file: str | None) -> str | None:
+    """--brief text or --brief-file <path> (UTF-8 Markdown), never both; blank means none."""
+    from pathlib import Path
+
+    if brief is not None and brief_file is not None:
+        raise _fail("give --brief or --brief-file, not both", 2)
+    if brief_file is not None:
+        try:
+            brief = Path(brief_file).expanduser().read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError) as e:
+            raise _fail(f"--brief-file {brief_file}: {e}", 2) from e
+    return brief.strip() or None if brief is not None else None
+
+
+def stdin_is_tty() -> bool:
+    import sys
+
+    try:
+        return sys.stdin.isatty()
+    except (AttributeError, ValueError):
+        return False
+
+
+def _prompt(question: str) -> str:
+    return typer.prompt(question, default="", show_default=False)
+
+
+_prompt.error = lambda msg: typer.echo(msg, err=True)  # type: ignore[attr-defined]
+ASK = _prompt  # tests stand in for the terminal
+
+
+def wants_intake(cfg, brief, auto: bool, resume: bool, runner: str | None) -> bool:
+    """The start-of-run questionnaire: only for a person at a terminal starting a fresh, reviewed run."""
+    if brief or auto or resume or not stdin_is_tty():
+        return False
+    return not any(select.wanted(cfg, a, runner) == "interactive" for a in AGENTS)  # an agent session drives it
 
 
 def _factory(cfg, project, resume: list[str]):
@@ -154,24 +196,47 @@ def run_cmd(
                                                    "given now replace the saved ones.")] = False,
     aspects: Annotated[str | None, typer.Option("--aspects", help="Output formats, e.g. 9:16,16:9,4:5; the first is "
                                                 "the one composed for (default: [output] default_aspect).")] = None,
+    brief: Annotated[str | None, typer.Option("--brief", help="Creative direction for every agent: idea, story, "
+                                              "mood, audience, must-haves.")] = None,
+    brief_file: Annotated[str | None, typer.Option("--brief-file", help="Read the brief from this (Markdown) "
+                                                   "file.")] = None,
+    since: Annotated[str | None, typer.Option("--since", help="Only footage shot at or after this local date or "
+                                              "datetime (2025-07-12, 2025-07-12T13:00).")] = None,
+    until: Annotated[str | None, typer.Option("--until", help="Only footage shot at or before this; a date covers "
+                                              "that whole day.")] = None,
 ) -> None:
     """Run the whole pipeline with the agents, from footage to per-platform exports."""
     cfg, project = _project(project_name)
+    brief = read_brief(brief, brief_file)
     if resume:
         if from_stage is not None:
             raise _fail("--resume carries on where the run stopped; it can't be combined with --from", 2)
         given = {"length": length, "reels": reels, "use": use or None, "must": must or None, "look": look,
                  "font": font, "captions": captions, "music": music, "platforms": platforms, "platform": platform,
-                 "auto": True if auto else None, "runner": runner, "budget_usd": budget_usd, "aspects": aspects}
+                 "auto": True if auto else None, "runner": runner, "budget_usd": budget_usd, "aspects": aspects,
+                 "brief": brief, "since": since, "until": until}
         r = resumed(project, given, override_options)
         length, reels, use, must, look, font, captions = (r["length"], r["reels"], r["use"], r["must"], r["look"],
                                                           r["font"], r["captions"])
         music, platforms, platform, auto = r["music"], r["platforms"], r["platform"], bool(r["auto"])
         runner, budget_usd, aspects = r["runner"], r["budget_usd"], r["aspects"]
+        brief, since, until = r["brief"], r["since"], r["until"]
+    elif wants_intake(cfg, brief, auto, from_stage is not None, runner):
+        from editz.intake import questionnaire
+
+        typer.echo("A few questions so the agents get it right the first time (Enter skips any of them).")
+        given = {"use": use, "since": since, "until": until, "length": length, "reels": reels,
+                 "platforms": platforms or platform, "aspects": aspects}
+        i = questionnaire(ASK, platforms=list(cfg.platforms), length_default=cfg.run.length_s,
+                          reels_default=cfg.run.reels, skip={k for k, v in given.items() if v})
+        brief, use, since, until = (i.brief() or "").strip() or None, (use or i.use or None), (since or i.since), (until or i.until)
+        length, reels, platforms, aspects = length or i.length, reels or i.reels, platforms or i.platforms, \
+            aspects or i.aspects
+        auto = auto or i.auto
     if budget_usd is not None:
         cfg = cfg.model_copy(update={"agents": cfg.agents.model_copy(update={"max_usd_per_run": budget_usd})})
     opts = _options(cfg, project, from_stage, auto, length, reels, use, must, look, font, captions, music,
-                    platforms, platform)
+                    platforms, platform, brief, since, until)
     resume_cmd = resume_command(project.name)
     opts.aspects = parse_formats(aspects, None) or []  # Plan 5
     try:
@@ -183,6 +248,12 @@ def run_cmd(
     except (OptionsError, AgentFailed) as e:
         raise _fail(str(e)) from e
     save_options(ctx.run_dir, opts, runner, budget_usd)  # what `editz run --resume` carries on with
+    if opts.brief:
+        from editz.fsutil import write_text_atomic
+
+        write_text_atomic(ctx.run_dir / "brief.md", opts.brief + "\n")
+    if opts.since or opts.until:
+        typer.echo(f"footage: {len(ctx.sources)} source(s) shot in the range: {', '.join(ctx.sources)}")
     interactive = "interactive" in names.values()
     decider = InteractiveDecider(project, cfg, resume_cmd) if interactive else None
     console = decider or TerminalConsole()
@@ -473,3 +544,44 @@ def export_defs_cmd(
     for path, text in files.items():
         write_text_atomic(path, text)
         typer.echo(f"wrote {path}")
+
+
+def _fmt_duration(s: float | None) -> str:
+    if s is None:
+        return "?"
+    m, sec = divmod(round(s), 60)
+    return f"{m}:{sec:02d}"
+
+
+@footage_app.command("list")
+def footage_list_cmd(
+    project_name: ProjectArg,
+    since: Annotated[str | None, typer.Option("--since", "--from", help="Shot at or after this local date or "
+                                              "datetime (2025-07-12, 2025-07-12T13:00).")] = None,
+    until: Annotated[str | None, typer.Option("--until", "--to", help="Shot at or before this; a date covers "
+                                              "that whole day.")] = None,
+    use: Annotated[list[str] | None, typer.Option("--use", help="Only sources matching this glob (repeatable).")] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the list as JSON.")] = False,
+) -> None:
+    """The video sources with their capture time (and where it came from: filename, metadata or mtime), duration
+    and resolution; --since/--until/--use show what `editz run` with the same flags would use."""
+    from editz.footage import footage
+
+    _, project = _project(project_name)
+    try:
+        chosen = set(select_sources(project, list(use or []), since, until))
+    except OptionsError as e:
+        raise _fail(str(e)) from e
+    items = [f for f in footage(project) if f.id in chosen]
+    items.sort(key=lambda f: (f.when is None, f.when or 0, f.id))
+    if as_json:
+        typer.echo(json.dumps({"project": project.name, "since": since, "until": until, "use": list(use or []),
+                               "sources": [f.to_json() for f in items]}, indent=1))
+        return
+    for f in items:
+        when = f.when.strftime("%Y-%m-%d %H:%M:%S") if f.when else "unknown            "
+        res = f"{f.width}x{f.height}" if f.width and f.height else "?"
+        typer.echo(f"{when}  {(f.origin or '-'):<8}  {_fmt_duration(f.duration_s):>6}  {res:>9}  {f.id}  "
+                   f"({', '.join(f.files)})")
+    total = sum(f.duration_s or 0 for f in items)
+    typer.echo(f"{len(items)} source(s), {_fmt_duration(total)} in all")
