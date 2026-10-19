@@ -125,11 +125,10 @@ def test_private_repo_without_auth_explains(env):
 
 def test_reports_missing_deps_without_installing(env):
     _, bin_, tmp = env
-    (bin_ / "ffmpeg").unlink()
-    (bin_ / "container").unlink()
+    _exe(bin_ / "ffmpeg", "exit 0\n")  # present but without libass
     wheel = tmp / WHEEL
     wheel.write_bytes(b"x")
-    r = _run(env, "--wheel", str(wheel))
+    r = _run(env, "--wheel", str(wheel), extra={"EDITZ_FFMPEG_FULL": "/nonexistent/ffmpeg"})
     assert r.returncode == 0, r.stderr
-    assert "Missing runtime dependencies" in r.stdout and "ffmpeg" in r.stdout
+    assert "Missing runtime dependencies" in r.stdout and "libass" in r.stdout
     assert "brew" not in _uv_calls(env)  # reported, not run

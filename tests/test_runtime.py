@@ -58,9 +58,11 @@ def test_parse_mount_readonly(tmp_path: Path):
     assert m == Mount(tmp_path.resolve(), "/in", readonly=True)
 
 
-def test_parse_mount_readwrite_expands_home():
+def test_parse_mount_readwrite_expands_home(tmp_path: Path, monkeypatch):
+    (tmp_path / "Movies").mkdir()
+    monkeypatch.setenv("HOME", str(tmp_path))
     m = parse_mount("~/Movies:/out")
-    assert m.source == Path("~/Movies").expanduser().resolve()
+    assert m.source == (tmp_path / "Movies").resolve()
     assert m.target == "/out"
     assert m.readonly is False
 
