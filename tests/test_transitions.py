@@ -49,10 +49,10 @@ def test_plan_rules():
 def test_join_graph_keeps_the_cut_timeline():
     g = join_graph(3, [0, 60, 150], "30", [Resolved(1, "dissolve", 8, "left"), Resolved(2, "whip", 6, "right")],
                    200, "", 216)
-    assert "[c0]tpad=stop_mode=clone:stop=4[t0]" in g
-    assert "xfade=transition=fade:duration=0.266667:offset=1.866667[j1]" in g  # (60 - 4) / 30
+    assert "[c0]tpad=stop_mode=clone:stop=4,settb=1/30[t0]" in g
+    assert "xfade=transition=fade:duration=0.266667:offset=1.866667,settb=1/30[j1]" in g  # (60 - 4) / 30
     assert "gblur" in g and "enable='gte(n,87)'" in g and "enable='lt(n,3)'" in g  # clip 1 is 90 frames
-    assert "[j1][t2]concat=n=2" in g and g.endswith("trim=end_frame=200,setpts=N/(30*TB),format=yuv420p[v]")
+    assert "[j1][t2]concat=n=2:v=1:a=0,settb=1/30[j2]" in g and g.endswith("trim=end_frame=200,setpts=N/(30*TB),format=yuv420p[v]")
 
 
 def test_whip_sweep_meets_at_the_cut():
@@ -85,11 +85,11 @@ def _frames(path: Path, w: int = 216, h: int = 384) -> np.ndarray:
 @pytest.mark.parametrize("kind", ["dissolve", "slide", "zoom", "blur"])
 def test_xfade_transitions_keep_frame_count_and_cut(tmp_path: Path, kind: str):
     cfg = cfg_for(tmp_path)
-    clips = [CLIPS3[0], {**CLIPS3[1], "transition": {"type": kind, "frames": 6}}, CLIPS3[2]]
+    clips = [CLIPS3[0], CLIPS3[1], {**CLIPS3[2], "transition": {"type": kind, "frames": 6}}]  # after a plain cut
     project, _ = reel(tmp_path, clips, cfg)
     report = run_compose(project, 1, cfg)
     assert report["frames"] == 180 and count_frames(Path(report["draft"])) == 180
-    assert report["transitions"] == [{"into": 1, "type": kind, "frames": 6, "direction": "left"}]
+    assert report["transitions"] == [{"into": 2, "type": kind, "frames": 6, "direction": "left"}]
     assert [c["start_s"] for c in report["clips"]] == [0.0, 2.0, 4.0]  # cuts unchanged, still on the beats
 
 
