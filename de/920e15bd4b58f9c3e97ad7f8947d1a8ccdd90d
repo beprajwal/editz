@@ -1,0 +1,29 @@
+editz/cli_reel.py
+  s_8592c3d57b3ccd::t_f7f45db2066d8f 5-6,14,16,21,25-27,31-44,63-66,70-71,75-83,108-109,112,114,118-121,124-128,132,141-145,153-154,156-157,160-161,165-166
+tests/test_cli_reel_formats.py
+  s_e84bd860941f2b::t_d2cc1195abea2d 1-57
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "de920e15bd4b58f9c3e97ad7f8947d1a8ccdd90d",
+  "prompts": {},
+  "sessions": {
+    "s_8592c3d57b3ccd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a14fef-db9d-7ee1-8034-0241fde77e49",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    },
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
