@@ -144,8 +144,9 @@ draft and records your answer with `editz checkpoint trip --approve | --edit | -
 then carries on with `editz run trip --resume` (same options, budget and runner) until the export is done.
 `editz agents pending trip` shows what is waiting. In Codex, start the session with `uv run editz agents codex`
 and follow `AGENTS.md`. Outside this repo (an installed editz or the standalone binary), run
-`editz agents export-defs` in the folder you open Claude Code in: it writes the subagents and merges the
-`editz_<agent>` servers into that folder's `.mcp.json`.
+`editz agents export-defs` in the folder you open Claude Code in: it writes the subagents and Codex roles, the
+`/editz-reel` skill, editz's section of `AGENTS.md`, and merges the `editz_<agent>` servers into that folder's
+`.mcp.json` (your other servers and instructions stay as they are).
 
 The runners work the same on macOS and Linux (x86_64 and arm64): `claude` and `codex` are found on PATH or in
 their installers' usual folders, the MCP server is editz itself (`editz mcp-serve`, standard library only, so the

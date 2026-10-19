@@ -38,7 +38,8 @@ def test_the_agent_definitions_are_generated_and_current():
 
     assert stale(REPO) == []  # else: uv run editz agents export-defs
     assert sorted(p.relative_to(REPO).as_posix() for p in export(REPO)) == sorted(
-        [".mcp.json"] + [f".claude/agents/editz-{a}.md" for a in AGENTS]
+        [".mcp.json", "AGENTS.md", ".claude/skills/editz-reel/SKILL.md"]
+        + [f".claude/agents/editz-{a}.md" for a in AGENTS]
         + [f".codex/agents/editz-{a}.toml" for a in AGENTS])
 
 
@@ -66,13 +67,13 @@ def test_each_codex_role_file(agent):
 
 
 def test_the_skill_and_agents_md():
-    fm = frontmatter(REPO / ".claude" / "skills" / "editz-reel" / "SKILL.md")
+    fm = frontmatter(REPO / "editz" / "agents" / "session" / "SKILL.md")
     assert fm["name"] == "editz-reel" and "--runner interactive" in fm["description"]
-    skill = (REPO / ".claude" / "skills" / "editz-reel" / "SKILL.md").read_text()
+    skill = (REPO / "editz" / "agents" / "session" / "SKILL.md").read_text()
     for a in AGENTS:
         assert f"editz-{a}" in skill
     assert "**10**" in skill and "**11**" in skill and "editz checkpoint" in skill
-    agents_md = (REPO / "AGENTS.md").read_text()
+    agents_md = (REPO / "editz" / "agents" / "session" / "AGENTS.md").read_text()
     assert "uv run editz agents codex" in agents_md and "include_instructions" in agents_md
     assert "agent type `editz-<agent>`" in agents_md and ".codex/agents/editz-<agent>.toml" in agents_md
 
