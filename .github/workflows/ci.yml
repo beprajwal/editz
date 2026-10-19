@@ -1,0 +1,33 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: tests (${{ matrix.extras == '' && 'core' || matrix.extras }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        extras: ["", "--extra agents"]
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - name: Install ffmpeg
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
+      - uses: astral-sh/setup-uv@v6.8.0
+        with:
+          enable-cache: true
+      - name: Sync
+        run: uv sync --locked ${{ matrix.extras }}
+      - name: Test
+        run: uv run pytest -q
