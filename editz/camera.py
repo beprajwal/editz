@@ -11,6 +11,15 @@ Checked against ffmpeg 9.0.1:
   timed (k - 0.5) / fps, half a frame early, so float rounding can never move them to the wrong frame.
 - Roll is applied last, in the camera: +roll turns the picture anticlockwise (a point right of centre moves up).
 
+Output formats (Plan 5). A keyframe's `fov` is the horizontal field of view of a 9:16 frame. Every other format
+keeps that frame's VERTICAL field of view (so a subject is as tall in the frame as in 9:16) and widens or narrows
+horizontally with its aspect: h_fov = 2 atan(tan(v_fov / 2) * W / H) (lens()). Wide formats would get very wide
+(16:9 at fov 70 -> 131 degrees, stretched at the edges), so h_fov is capped at MAX_H_FOV = 120 degrees, the
+widest 9:16 shot a keyframe may ask for; a capped frame keeps its aspect by zooming in (its vertical field
+narrows: 16:9 at fov 70 shows 88.5 instead of 102.4 degrees) and is counted and reported. One `d_fov` command
+still sets the zoom (v360 derives h_fov and v_fov from it and the output aspect; checked against renders with
+explicit h_fov/v_fov). A 9:16 frame takes exactly the pre-Plan-5 formulas, so 9:16 output is unchanged.
+
 Interpolation between keyframes follows each keyframe's `ease`: "linear"; "hold" (jump at the next keyframe);
 "ease" (smoothstep: stops at every keyframe); "smooth" (monotone cubic Hermite, Fritsch-Carlson slopes: passes
 through every keyframe without overshooting, so a pan never swings past its target). Yaw is unwrapped first so
@@ -28,13 +37,55 @@ from editz.edit import CameraPath
 from editz.views import View, angles_to_flat, wrap_yaw
 
 TARGET = "v360@cam"
+MAX_H_FOV = 120.0  # degrees: no format looks wider than the widest 9:16 shot (Keyframe.fov's maximum)
+
+
+@dataclass(frozen=True)
+class Lens:
+    """What a keyframe fov shows in one frame size: horizontal, vertical and diagonal fields of view."""
+
+    h_fov: float
+    v_fov: float
+    d_fov: float
+    capped: bool  # h_fov hit MAX_H_FOV (the vertical field narrowed to keep the aspect)
+
+
+def _is_9x16(width: int, height: int) -> bool:
+    return width * 16 == height * 9
+
+
+def lens(fov: float, width: int, height: int) -> Lens:
+    """Keep the vertical field of view of a 9:16 frame `fov` degrees wide; cap the horizontal one."""
+    if _is_9x16(width, height):  # the reference format: exactly the pre-Plan-5 maths
+        half = math.tan(math.radians(fov) / 2)
+        v = math.degrees(2 * math.atan(half * height / width))
+        d = math.degrees(2 * math.atan(half * math.hypot(1, height / width)))
+        return Lens(fov, v, d, False)
+    tv = math.tan(math.radians(fov) / 2) * 16 / 9
+    th = tv * width / height
+    cap = math.tan(math.radians(MAX_H_FOV) / 2)
+    capped = th > cap + 1e-12
+    if capped:
+        th, tv = cap, cap * height / width
+    deg = lambda x: math.degrees(2 * math.atan(x))  # noqa: E731
+    return Lens(deg(th), deg(tv), deg(math.hypot(th, tv)), capped)
+
+
+def path_for(path: CameraPath, aspect: str) -> CameraPath:
+    """The path one format follows: its `overrides` keyframes when it has some, else the shared ones."""
+    kfs = path.overrides.get(aspect)
+    return path if kfs is None else path.model_copy(update={"keyframes": kfs})
+
+
+def capped_frames(poses: Sequence["Pose"], width: int, height: int) -> int:
+    return sum(lens(p.fov, width, height).capped for p in poses)
 
 
 @dataclass(frozen=True)
 class Pose:
     yaw: float
     pitch: float
-    fov: float  # horizontal, degrees
+    fov: float  # horizontal, degrees, of a 9:16 frame (lens() gives what another format shows)
     roll: float = 0.0
 
 
@@ -139,8 +190,8 @@ def poses_for(path: CameraPath, times: Sequence[float], fps: float | None = None
 
 
 def d_fov(fov: float, width: int, height: int) -> float:
-    """The diagonal field of view of a flat view `fov` degrees wide (what v360's d_fov expects)."""
-    return math.degrees(2 * math.atan(math.tan(math.radians(fov) / 2) * math.hypot(1, height / width)))
+    """The diagonal field of view of a width x height frame at keyframe fov `fov` (what v360's d_fov expects)."""
+    return lens(fov, width, height).d_fov
 
 
 def v360_filter(pose: Pose, width: int, height: int, interp: str) -> str:
@@ -165,7 +216,7 @@ def sendcmd_script(poses: Sequence[Pose], fps: float, width: int, height: int) -
 
 def frame_point(pose: Pose, width: int, height: int, yaw: float, pitch: float) -> tuple[float, float] | None:
     """Where a direction (yaw, pitch) appears in the reframed frame, or None when it is behind the camera."""
-    p = angles_to_flat(View(pose.yaw, pose.pitch, pose.fov, width, height), yaw, pitch)
+    p = angles_to_flat(View(pose.yaw, pose.pitch, lens(pose.fov, width, height).h_fov, width, height), yaw, pitch)
     if p is None or pose.roll == 0:
         return p
     r = math.radians(pose.roll)
