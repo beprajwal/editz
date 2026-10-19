@@ -1,5 +1,6 @@
 # Formula for the tap https://github.com/beprajwal/homebrew-tap (Formula/editz.rb), rendered by
-# scripts/render-formula.sh from the release's three binary tarballs. Install: brew install beprajwal/tap/editz
+# scripts/render-formula.sh from the validated binary tarballs (platforms that were not built and smoke-tested are
+# left out of the rendered formula). Install: brew install beprajwal/tap/editz
 # The tarballs hold a standalone (Nuitka) build: Python and every library are bundled, only ffmpeg comes from Homebrew.
 class Editz < Formula
   desc "Agentic 360-degree footage to short-form vertical video pipeline"
@@ -7,6 +8,7 @@ class Editz < Formula
   version "@VERSION@"
   license :cannot_represent
 
+  # BEGIN macos
   on_macos do
     depends_on arch: :arm64
     on_arm do
@@ -14,17 +16,24 @@ class Editz < Formula
       sha256 "@SHA_MACOS_ARM64@"
     end
   end
+  # END macos
 
+  # BEGIN linux
   on_linux do
+    # BEGIN linux-arm64
     on_arm do
       url "@URL_LINUX_ARM64@"
       sha256 "@SHA_LINUX_ARM64@"
     end
+    # END linux-arm64
+    # BEGIN linux-x86_64
     on_intel do
       url "@URL_LINUX_X86_64@"
       sha256 "@SHA_LINUX_X86_64@"
     end
+    # END linux-x86_64
   end
+  # END linux
 
   depends_on "ffmpeg"
 

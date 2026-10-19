@@ -11,6 +11,8 @@ set -euo pipefail
 REPO="${EDITZ_REPO:-beprajwal/editz}"
 TAP="${EDITZ_TAP:-beprajwal/homebrew-tap}"      # public tap holding the release files (release tag editz-vX.Y.Z)
 RELEASE_URL="${EDITZ_RELEASE_URL:-}"   # base holding <tag>/<asset>; optional LATEST file names the newest tag
+# Platforms this release has validated binaries for (publish-tap.sh rewrites this line from the validation manifest).
+SUPPORTED_TARGETS="macos-arm64 linux-arm64 linux-x86_64"
 PREFIX="${EDITZ_PREFIX:-$HOME/.local}"
 MODE="binary"
 VERSION="latest"
@@ -40,8 +42,8 @@ Environment:
   EDITZ_RELEASE_URL   Download base: <url>/<tag>/<asset> (http(s):// or file://); <url>/LATEST holds the newest tag
   GITHUB_TOKEN / GH_TOKEN   Token for the private repo when the public tap is unreachable and gh is not logged in
 
-Downloads need no login: release files are public on the tap. Binaries exist for macOS arm64 and Linux x86_64/arm64;
-other platforms use --uv.
+Downloads need no login: release files are public on the tap. Binaries exist only for the platforms listed in
+SUPPORTED_TARGETS of this script; other platforms use --uv.
 EOF
 }
 
@@ -76,9 +78,9 @@ case "$OS" in Darwin) T_OS=macos ;; Linux) T_OS=linux ;; *) T_OS="" ;; esac
 case "$ARCH" in arm64|aarch64) T_ARCH=arm64 ;; x86_64|amd64) T_ARCH=x86_64 ;; *) T_ARCH="" ;; esac
 TARGET="${T_OS}-${T_ARCH}"
 if [ "$MODE" = binary ]; then
-  case "$TARGET" in
-    macos-arm64|linux-arm64|linux-x86_64) ;;
-    *) die "no prebuilt binary for ${OS}/${ARCH}; use --uv to install the Python wheel instead" ;;
+  case " ${SUPPORTED_TARGETS} " in
+    *" ${TARGET} "*) ;;
+    *) die "no binary for ${TARGET} yet (available: ${SUPPORTED_TARGETS}); use --uv (or --wheel <file>) to install the Python wheel instead" ;;
   esac
 fi
 
