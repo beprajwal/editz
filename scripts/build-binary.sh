@@ -12,7 +12,7 @@ main() {
 
   NUITKA_VERSION="4.3.1"
   out="dist"
-  numba_disable_jit="yes"
+  numba_disable_jit="no"
 
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -50,6 +50,9 @@ main() {
   uv venv -q --python 3.12 "$work/venv"
   uv pip install -q --python "$work/venv/bin/python" "$work"/wheel/editz-*.whl "nuitka==${NUITKA_VERSION}" ordered-set zstandard 2>&1 | tail -1 || true
 
+  # librosa's numba functions (guvectorize/jit with cache=True) need their .py source to JIT at run time.
+  site="$("$work/venv/bin/python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+
   printf 'from editz.cli import main\n\nmain()\n' > "$work/editz_entry.py"
 
   echo "==> nuitka (${name})"
@@ -60,6 +63,7 @@ main() {
       --include-package=editz --include-package-data=editz \
       --include-package=librosa --include-package-data=librosa \
       --include-package-data=pyarrow \
+      "--include-data-files=${site}/librosa/**/*.py=librosa/" \
       "--module-parameter=numba-disable-jit=${numba_disable_jit}" \
       --noinclude-pytest-mode=nofollow --noinclude-setuptools-mode=nofollow \
       editz_entry.py
