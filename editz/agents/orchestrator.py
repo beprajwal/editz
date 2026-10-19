@@ -78,7 +78,7 @@ class Stopped(Exception):
 
 
 def _probe(project: Project, cfg: Config, force: bool = False) -> bool:
-    result, probed = run_probe(project, cfg.sdk, force)
+    result, probed = run_probe(project, cfg.sdk, force, overrides={k: v.layout for k, v in cfg.sources.items()})
     bad = [p.id for p in result.sources.values() if not p.ok]
     if bad:
         raise ProbeError(f"probe failed for: {', '.join(bad)}")

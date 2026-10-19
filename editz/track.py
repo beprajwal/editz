@@ -162,9 +162,9 @@ def stitched_input(project: Project, key: str) -> TrackInput:
         raise TrackError(f"stitched entry {key} has no frames (empty frame_map); re-run `editz stitch-frames`")
     return TrackInput(**common, frames=frames, t0=frames[0][0], duration_s=frames[-1][0] - frames[0][0] + 1 / fps,
                       links_dir=str(source_dir(project.root, "tracks", sid) / "inputs" / key),
-                      stabilization={"by": "mediasdk", "stitch_type": params.get("stitch_type"),
+                      stabilization=_stab(result, params, {"by": "mediasdk", "stitch_type": params.get("stitch_type"),
                                      "flowstate": params.get("flowstate"),
-                                     "direction_lock": params.get("direction_lock")})
+                                     "direction_lock": params.get("direction_lock")}))
 
 
 def sample_frames(frames: list[tuple[float, str]], from_s: float, to_s: float, fps: float) -> list[tuple[float, str]]:
@@ -385,3 +385,11 @@ def run_track(
     path = track_path(project, inp, a, b)
     write_json(path, result.model_dump(mode="json"))
     return result, path
+
+
+def _stab(result: dict, params: dict, sdk: dict) -> dict:
+    """Pixels from MediaSDK carry its FlowState/direction-lock params; pre-stitched ffmpeg frames have none."""
+    if result.get("stabilization", {}).get("method") == "none":
+        return {"by": result.get("stitcher", "ffmpeg-v360"), "flowstate": False, "direction_lock": False,
+                **result["stabilization"]}
+    return sdk

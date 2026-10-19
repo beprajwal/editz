@@ -1,4 +1,5 @@
 import functools
+import sys
 import json
 import os
 import re
@@ -304,7 +305,7 @@ def probe(project_name: ProjectArg, force: ForceOpt = False) -> None:
     result = None
     try:
         with stage(project.root, "probe") as run:
-            result, probed = run_probe(project, cfg.sdk, force=force)
+            result, probed = run_probe(project, cfg.sdk, force=force, overrides={k: v.layout for k, v in cfg.sources.items()})
             if not probed:
                 run.skip("probe.json already covers every source")
             bad = [p.id for p in result.sources.values() if not p.ok]
@@ -318,7 +319,7 @@ def probe(project_name: ProjectArg, force: ForceOpt = False) -> None:
     for p in result.sources.values():
         mark = "*" if p.id in probed else " "
         typer.echo(f"{mark} {p.id}: {p.kind} {p.width}x{p.height} {p.fps:g} fps {p.duration_ms / 1000:g} s "
-                   f"({p.frame_count} frames)")
+                   f"({p.frame_count} frames{'' if p.layout == 'raw' else ', layout ' + p.layout})")
 
 
 @app.command()
@@ -371,8 +372,7 @@ def stitch_frames(
     cfg, project = _project(project_name)
     jobs = _read_jobs(job)
 
-    def progress(key: str, pct: int) -> None:
-        typer.echo(f"\rstitch {key}: {pct:3d}%", nl=pct >= 100, err=True)
+    progress = _progress("stitch")
 
     try:
         with stage(project.root, "stitch-frames"):
@@ -386,6 +386,8 @@ def stitch_frames(
             continue
         failed = [k for k, v in r.get("features", {}).items() if v == "failed"]
         warn = f"  (features failed: {', '.join(failed)})" if failed else ""
+        if r.get("stitcher") == "ffmpeg-v360":
+            warn += "  (pre-stitched by camera/app: ffmpeg v360, no FlowState)"
         typer.echo(f"{r['key']}: {state} {r['frames']} frame(s) of {r['source']}{warn}")
 
 
@@ -409,7 +411,16 @@ def import_stitched_cmd(
 
 
 def _progress(label: str) -> Callable[[str, int], None]:
+    last: dict[str, int] = {}
+    tty = sys.stderr.isatty()
+
     def show(item: str, pct: int) -> None:
+        if not tty:  # a log, not a terminal: one line per 10 %
+            if pct < 100 and pct // 10 <= last.get(item, -1):
+                return
+            last[item] = pct // 10
+            typer.echo(f"{label} {item}: {pct:3d}%", err=True)
+            return
         typer.echo(f"\r{label} {item}: {pct:3d}%", nl=pct >= 100, err=True)
 
     return show

@@ -162,9 +162,9 @@ def resolve_clip(project: Project, clip: ClipPlan, probe: ProbeFile) -> ClipInpu
                         "(a clip must sit inside one of the entry's ranges)")
     files = tuple(entry / "frames" / by_frame[f] for f in range(f0, f1))
     return ClipInput(**common, kind="frames", files=files, video=None, video_offset=0,
-                     stabilization={"by": "mediasdk", "stitch_type": params.get("stitch_type"),
+                     stabilization=_stab(result, params, {"by": "mediasdk", "stitch_type": params.get("stitch_type"),
                                     "flowstate": params.get("flowstate"),
-                                    "direction_lock": params.get("direction_lock")})
+                                    "direction_lock": params.get("direction_lock")}))
 
 
 def resolve_reel(project: Project, plan: ReelPlan, camera: CameraFile) -> list[ClipInput]:
@@ -184,3 +184,11 @@ def check_stabilization(clip_id: str, path: CameraPath, inp: ClipInput) -> None:
         if want is not None and have is not None and want != have:
             raise ReelError(f"camera path for clip {clip_id} was measured with {name}={want} but stitched/{inp.key} "
                             f"has {name}={have}: the angles don't carry over; track the stitched range again")
+
+
+def _stab(result: dict, params: dict, sdk: dict) -> dict:
+    """Pixels from MediaSDK carry its FlowState/direction-lock params; pre-stitched ffmpeg frames have none."""
+    if result.get("stabilization", {}).get("method") == "none":
+        return {"by": result.get("stitcher", "ffmpeg-v360"), "flowstate": False, "direction_lock": False,
+                **result["stabilization"]}
+    return sdk
