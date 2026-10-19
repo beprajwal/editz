@@ -1,4 +1,4 @@
-"""editz compose: reframed clips -> speed ramps -> one graded 9:16 video -> captions -> music -> draft.mp4.
+"""editz compose: reframed clips -> speed ramps -> one graded video -> captions -> music -> draft.mp4, per format.
 
 Pass A (plain ffmpeg) builds the textless video: every clip's speed pieces are trimmed by frame number,
 retimed with setpts, converted to the reel's frame rate (`fps` = repeat/drop, `framerate` = blend neighbouring
@@ -11,41 +11,48 @@ the bed: draft.mp4. Without cues (or with --no-text) pass B copies the video str
 Before anything is rendered, every cut must sit within [compose] beat_tolerance_frames of the track's beat grid
 (Plan 2b's beats, offset by the music start); --allow-off-beat downgrades that to a report.
 
-Outputs are a generation: reels/<n>/compose/current.json -> gen-<k>/{video.mp4, music.m4a, text.ass,
-draft.mp4, compose.json}. A run whose inputs are unchanged reuses the live generation.
+Outputs are a generation per output format (Plan 5): reels/<n>/compose/ (9:16) or compose-<slug>/, each
+current.json -> gen-<k>/{video.mp4, music.m4a, text.ass, draft.mp4, compose.json}. A format is composed from its
+own reframed clips, safe zone (its platforms' zones at that format) and subject boxes; its fingerprint leaves out
+the plan's other formats, so adding or changing one format reuses the others' drafts. For a format other than
+the plan's own, compose.json `framing` lists subjects its camera path loses (editz.framing). A run whose inputs
+are unchanged reuses the live generation.
 """
 import hashlib
 import json
 import os
 import tempfile
+from dataclasses import dataclass
 from fractions import Fraction
 from pathlib import Path
 
 from editz import generations
 from editz.audio import AudioError, loudness, render_bed
 from editz.beats import BeatsError, beats_for
+from editz.aspects import DEFAULT_ASPECT, slug
 from editz.camera import path_for
-from editz.captions import CaptionError, build_captions, subject_lookup
+from editz.captions import CaptionError, build_captions, load_tracks, subject_lookup
 from editz.config import Config, fonts_root, luts_root, music_root
 from editz.edit import EditError, Point, ReelPlan, load_plan, save_model
 from editz.fonts import catalog_path
+from editz.framing import lost_subjects
 from editz.fsutil import read_json, write_json
 from editz.grade import AppliedLook, look_filter
 from editz.library import LibraryError, cube_path, load_entry
 from editz.looks import look_seed
 from editz.mediainfo import MediaError, count_frames
 from editz.music import MusicError, cache_dir, resolve_plan_track
-from editz.platforms import PlatformError, safe_rect, safe_zone_for, select_platforms
+from editz.platforms import PlatformError, safe_rect, safe_zone_for, select_outputs
 from editz.project import Project
 from editz.rate import fps_json, fps_str
 from editz.raster import BytesRunner, RasterError, chain, ffmpeg_argv, filter_path, render_to, run_bytes
-from editz.reel import load_reel, plan_path, reel_dir, resolve_reel
+from editz.reel import ReelError, load_reel, plan_path, reel_dir, resolve_reel
+from editz.reframe import ReframeError, aspect_flag, check_formats, frame_times, load_reframed, plan_aspect
 from editz.reframe import fingerprint as reframe_fingerprint
-from editz.reframe import load_reframed
 from editz.textpreview import TextError, libass_ffmpeg
 from editz.timeline import ClipTiming, check_beats, cut_times, reel_timeline
 
-COMPOSE_VERSION = 1
+COMPOSE_VERSION = 2  # Plan 5: per-format generations
 TIMEOUT = 6 * 3600
 MIN_REEL_S = 0.4
 LOUDNESS_TOLERANCE = 1.0  # LU, the draft against [compose] loudness_lufs
@@ -126,15 +133,19 @@ def draft_cmd(binary: str, video: Path, bed: Path, out: Path, ass_file: Path | N
                        "-movflags", "+faststart", "-f", "mp4", str(out), binary=binary)
 
 
-def compose_base(project: Project, reel: int) -> Path:
-    return reel_dir(project, reel) / "compose"
+def compose_base(project: Project, reel: int, aspect: str = DEFAULT_ASPECT) -> Path:
+    """reels/<n>/compose (9:16, as before Plan 5) or reels/<n>/compose-<slug>."""
+    return reel_dir(project, reel) / ("compose" if aspect == DEFAULT_ASPECT else f"compose-{slug(aspect)}")
 
 
-def load_draft(project: Project, reel: int) -> tuple[Path, dict]:
-    """(live compose generation, its compose.json)."""
-    gen = generations.current(compose_base(project, reel))
+def load_draft(project: Project, reel: int, aspect: str | None = None) -> tuple[Path, dict]:
+    """(live compose generation, its compose.json) of one format (default: the plan's own)."""
+    aspect = aspect or plan_aspect(project, reel)
+    gen = generations.current(compose_base(project, reel, aspect))
     if gen is None or not (gen / "compose.json").is_file() or not (gen / "draft.mp4").is_file():
-        raise ComposeError(f"reel {reel} has no draft; run `editz compose {project.name} --reel {reel}`")
+        what = "draft" if aspect == DEFAULT_ASPECT else f"{aspect} draft"
+        raise ComposeError(f"reel {reel} has no {what}; run `editz compose {project.name} --reel {reel}"
+                           f"{aspect_flag(aspect)}`")
     return gen, read_json(gen / "compose.json")
 
 
@@ -164,9 +175,10 @@ def _look(project: Project, plan: ReelPlan, cfg: Config) -> tuple[AppliedLook | 
     return AppliedLook(plan.look, cube, entry.look.finish, seed), entry.cube_sha256
 
 
-def _write_back(project: Project, reel: int, composed: ReelPlan, placed: dict) -> None:
-    """Record auto placements in plan.json. The file is read again first, so an edit made while compose ran
-    survives: only the `placed` of cues that are still the same cue (role, text, times) are merged in."""
+def _write_back(project: Project, reel: int, composed: ReelPlan, placed: dict, aspect: str) -> None:
+    """Record one format's auto placements in plan.json (`placed` for the plan's own format, `placements` for
+    the others). The file is read again first, so an edit made while compose ran survives: only the placements
+    of cues that are still the same cue (role, text, times) are merged in."""
     try:
         fresh = load_plan(plan_path(project, reel))
     except EditError:
@@ -175,23 +187,93 @@ def _write_back(project: Project, reel: int, composed: ReelPlan, placed: dict) -
         old, new = composed.cues[idx], fresh.cues[idx] if idx < len(fresh.cues) else None
         if new is not None and (new.role, new.text, new.start_s, new.end_s) == (old.role, old.text, old.start_s,
                                                                                  old.end_s):
-            new.placed = spot
+            if aspect == fresh.aspect:
+                new.placed = spot
+            else:
+                new.placements = {**new.placements, aspect: spot}
     save_model(plan_path(project, reel), fresh)
 
 
-def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | None = None, replace_text: bool = False,
-                no_text: bool = False, allow_off_beat: bool = False, force: bool = False,
-                run: BytesRunner = run_bytes) -> dict:
+def run_compose_all(project: Project, reel: int, cfg: Config, aspects: list[str] | None = None,
+                    mode: str | Point | None = None, replace_text: bool = False, no_text: bool = False,
+                    allow_off_beat: bool = False, force: bool = False, run: BytesRunner = run_bytes) -> dict[str, dict]:
+    """Every format of the plan (or just `aspects`): {format: compose report}."""
+    plan, _ = load_reel(project, reel)
+    aspects = aspects or plan.outputs()
+    try:
+        check_formats(plan, reel, aspects)
+    except ReframeError as e:
+        raise ComposeError(str(e)) from e
+    return {a: run_compose(project, reel, cfg, mode, replace_text, no_text, allow_off_beat, force, run, aspect=a)
+            for a in aspects}
+
+
+def framing_report(project: Project, camera, inputs, plan: ReelPlan, cfg: Config, aspect: str,
+                   size: tuple[int, int]) -> list[dict]:
+    """Subjects the shared camera path keeps in the plan's own format but loses in this one (editz.framing)."""
+    if aspect == plan.aspect:
+        return []
+    out = []
+    for inp in inputs:
+        path = camera.clips[inp.clip.id]
+        tracks, track_fps = load_tracks(project, path)
+        if tracks:
+            out += [lost.as_dict() for lost in lost_subjects(
+                inp.clip.id, path, tracks, track_fps, frame_times(inp), float(inp.rate), plan.aspect,
+                cfg.output.size(plan.aspect), aspect, size, cfg.reframe.angle_step)]
+    return out
+
+
+@dataclass
+class Prepared:
+    """Everything a format's draft is made from, and its fingerprint: compose's cache key, and what a resumed
+    `editz run` compares (compose_current), so both use one definition."""
+
+    plan: ReelPlan
+    camera: object
+    aspect: str
+    inputs: list
+    rgen: Path
+    rmeta: dict
+    size: tuple[int, int]
+    fps: Fraction
+    timings: list[ClipTiming]
+    frames: int
+    duration: float
+    track: Path
+    info: object
+    names: list[str]
+    beats_ok: bool
+    cuts: list
+    rect: object
+    applied: AppliedLook | None
+    look: str
+    text: str
+    video_fp: str
+    track_shas: dict
+    fp: str
+
+
+def prepare(project: Project, reel: int, cfg: Config, mode: str | Point | None = None, no_text: bool = False,
+            allow_off_beat: bool = False, aspect: str | None = None) -> Prepared:
     plan, camera = load_reel(project, reel)
+    aspect = aspect or plan.aspect
+    try:
+        check_formats(plan, reel, [aspect])
+    except ReframeError as e:
+        raise ComposeError(str(e)) from e
     inputs = resolve_reel(project, plan, camera)
-    rgen, rmeta = load_reframed(project, reel, plan.aspect)
+    try:
+        rgen, rmeta = load_reframed(project, reel, aspect)
+    except ReframeError as e:
+        raise ComposeError(str(e)) from e
     for inp in inputs:
         cid = inp.clip.id
         meta = rmeta["clips"].get(cid)
-        if meta is None or meta["fingerprint"] != reframe_fingerprint(inp, path_for(camera.clips[cid], plan.aspect),
-                                                                  cfg.reframe, (rmeta["width"], rmeta["height"])):
+        if meta is None or meta["fingerprint"] != reframe_fingerprint(inp, path_for(camera.clips[cid], aspect),
+                                                                  cfg.reframe, cfg.output.size(aspect)):
             raise ComposeError(f"clip {cid} changed since it was reframed; run `editz reframe {project.name} "
-                               f"--reel {reel}`")
+                               f"--reel {reel}{aspect_flag(aspect)}`")
     size = (rmeta["width"], rmeta["height"])
     fps = reel_fps(plan, inputs)
     timings = reel_timeline([(i.clip, i.rate, i.f0, i.f1) for i in inputs], fps, cfg.compose.base_blend,
@@ -202,8 +284,10 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
         raise PlanProblem(f"reel too short: {duration:.2f} s ({frames} frames); the minimum is {MIN_REEL_S:g} s")
     try:
         track = resolve_plan_track(music_root(cfg), plan.music.track)
-        info = beats_for(track, cache_dir(music_root(cfg)), backend=cfg.music.beat_backend)
-        names = select_platforms(cfg, platforms=",".join(plan.platforms) or None, platform=plan.platform)
+        info = beats_for(track, cache_dir(music_root(cfg)),
+                         backend=cfg.music.beat_backend)
+        names = select_outputs(cfg, plan.outputs(), platforms=",".join(plan.platforms) or None,
+                               platform=plan.platform)[aspect]
     except (MusicError, BeatsError, PlatformError) as e:
         raise ComposeError(str(e)) from e
     beats_ok, cuts = check_beats(cut_times(timings), info.beats, plan.music.start_s, fps,
@@ -213,7 +297,7 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
                         for c in cuts if c.off_frames is None or abs(c.off_frames) > cfg.compose.beat_tolerance_frames)
         raise PlanProblem(f"cuts off the beat grid of {track.name} (start {plan.music.start_s:g}s, "
                            f"{info.bpm:g} BPM): {off}; fix the clip in/out points or pass --allow-off-beat")
-    rect = safe_rect(safe_zone_for(cfg, names), *size)
+    rect = safe_rect(safe_zone_for(cfg, names, aspect), *size)
     applied, cube_sha = _look(project, plan, cfg)
     look = look_filter(applied)
     text = "none" if not plan.cues else ("skipped" if no_text else "rendered")
@@ -223,12 +307,40 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
                      "compose": cfg.compose.model_dump(mode="json")})
     # subject track files steer caption placement: their content (not just their path) is part of the draft's identity
     track_shas = {cid: _file_sha(project.root / p.track) for cid, p in camera.clips.items() if p.track}
-    unplaced = plan.model_copy(update={"cues": [c.model_copy(update={"placed": None}) for c in plan.cues]})
+    # this format's view of the plan: not its other formats, nor any placement (those are what compose decides)
+    unplaced = plan.model_copy(update={"cues": [c.model_copy(update={"placed": None, "placements": {}})
+                                                for c in plan.cues], "formats": [], "aspect": aspect})
     fp = _sha({"video": video_fp, "plan": unplaced.model_dump(mode="json"), "music": info.sha256,
                "fonts": _file_sha(catalog_path(fonts_root(cfg))), "mode": mode.model_dump() if isinstance(mode, Point)
                else mode, "text": text, "platforms": names, "rect": [rect.x0, rect.y0, rect.x1, rect.y1],
                "placement": cfg.placement.model_dump(mode="json"), "tracks": track_shas, "min_contrast": cfg.text.min_contrast})
-    base = compose_base(project, reel)
+    return Prepared(plan, camera, aspect, inputs, rgen, rmeta, size, fps, timings, frames, duration, track, info, names, beats_ok, cuts, rect, applied, look, text, video_fp, track_shas, fp)
+
+
+def compose_current(project: Project, reel: int, cfg: Config, aspect: str, mode: str | Point | None = None) -> bool:
+    """The live draft of this format is the one compose would make now (same fingerprint, files there): a resumed
+    `editz run` skips compose only then. Any change that compose would notice (a safe zone, the font catalog,
+    [placement], the look, a resized format, ...) makes it run again."""
+    try:
+        fp = prepare(project, reel, cfg, mode, allow_off_beat=True, aspect=aspect).fp
+    except (ComposeError, EditError, ReelError, ReframeError, OSError, ValueError, KeyError):
+        return False
+    live = generations.current(compose_base(project, reel, aspect))
+    if live is None or not (live / "draft.mp4").is_file() or not (live / "compose.json").is_file():
+        return False
+    return read_json(live / "compose.json").get("fingerprint") == fp
+
+
+def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | None = None, replace_text: bool = False,
+                no_text: bool = False, allow_off_beat: bool = False, force: bool = False,
+                run: BytesRunner = run_bytes, aspect: str | None = None) -> dict:
+    """One format (default: the plan's own)."""
+    p = prepare(project, reel, cfg, mode, no_text, allow_off_beat, aspect)
+    plan, camera, aspect, inputs, rgen, rmeta = p.plan, p.camera, p.aspect, p.inputs, p.rgen, p.rmeta
+    size, fps, timings, frames, duration = p.size, p.fps, p.timings, p.frames, p.duration
+    track, info, names, beats_ok, cuts, rect = p.track, p.info, p.names, p.beats_ok, p.cuts, p.rect
+    look, text, video_fp, track_shas, fp = p.look, p.text, p.video_fp, p.track_shas, p.fp
+    base = compose_base(project, reel, aspect)
     live = generations.current(base)
     if live and not force and not replace_text and (live / "draft.mp4").is_file() and (live / "compose.json").is_file():
         old = read_json(live / "compose.json")
@@ -262,10 +374,10 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
             raise ComposeError(str(e)) from e
         captions = None
         if text == "rendered":
-            subjects = subject_lookup(project, camera, inputs, timings, size, cfg.reframe.angle_step)
+            subjects = subject_lookup(project, camera, inputs, timings, size, cfg.reframe.angle_step, aspect)
             try:
                 captions = build_captions(plan, cfg, fonts_root(cfg), video, video_fp, duration, rect, size,
-                                          subjects, mode, replace_text, run, track_shas=track_shas)
+                                          subjects, mode, replace_text, run, track_shas=track_shas, aspect=aspect)
             except CaptionError as e:
                 raise PlanProblem(str(e)) from e
             (gen / "text.ass").write_text(captions.ass)
@@ -292,8 +404,12 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
             raise PlanProblem(f"the draft's music measures {measured['lufs']:g} LUFS, more than {LOUDNESS_TOLERANCE:g} LU "
                                f"from the target {cfg.compose.loudness_lufs:g}; the track is too peaky or too short "
                                "for that loudness here (pick another passage or track)")
+        try:
+            framing = framing_report(project, camera, inputs, plan, cfg, aspect, size)
+        except CaptionError as e:
+            raise ComposeError(str(e)) from e
         report = {
-            "version": COMPOSE_VERSION, "reel": reel, "fingerprint": fp, "video_fingerprint": video_fp,
+            "version": COMPOSE_VERSION, "reel": reel, "aspect": aspect, "fingerprint": fp, "video_fingerprint": video_fp,
             "draft": str(draft), "fps": fps_json(fps), "fps_exact": fps_str(fps), "frames": frames, "duration_s": round(duration, 4),
             "size": list(size), "look": plan.look, "text": text, "renderer": binary,
             "clips": [{"id": t.clip_id, "start_s": round(t.start_s, 4), "end_s": round(t.end_s, 4),
@@ -307,6 +423,8 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
             "platforms": names, "safe_rect": [rect.x0, rect.y0, rect.x1, rect.y1],
             "fits": {n: duration <= cfg.platforms[n].max_duration_s for n in names},
             "captions": captions.items if captions else [],
+            "framing": framing,
+            "capped_frames": sum(m.get("capped_frames", 0) for m in rmeta["clips"].values()),
         }
         write_json(gen / "compose.json", report)
         generations.commit(base, gen)
@@ -314,5 +432,5 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
         generations.discard(gen)
         raise
     if captions is not None and captions.placed:
-        _write_back(project, reel, plan, captions.placed)
+        _write_back(project, reel, plan, captions.placed, aspect)
     return report
