@@ -14,7 +14,13 @@
 # Environment: EDITZ_UV (uv), EDITZ_CONTAINER (container CLI: container|docker|podman), EDITZ_SHELLCHECK.
 set -euo pipefail
 
+PY="${EDITZ_PYTHON:-python3}"   # the interpreter for the small JSON helpers (validated.py and friends)
+require_python() {
+  command -v "$PY" > /dev/null 2>&1 || { echo "error: python3 is required (put it on PATH or set EDITZ_PYTHON)" >&2; exit 1; }
+}
+
 main() {
+  require_python
   local do_macos=0 do_linux=0 do_bin=0 amd64=0 allow_dirty=0 explicit=0
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -194,7 +200,7 @@ host_binary() { # build + smoke the binary on this machine, from the frozen copy
 }
 
 summarize() { # summarize <out> <sha> <tree> <dirty> <os> <arch>
-  python3 - "$@" <<'PY'
+  "$PY" - "$@" <<'PY'
 import json, sys, datetime
 out, sha, tree, dirty, host_os, host_arch = sys.argv[1:7]
 rows = [line.rstrip("\n").split("\t") for line in open(f"{out}/steps.tsv") if line.strip()]

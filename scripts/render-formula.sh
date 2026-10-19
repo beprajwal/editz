@@ -4,9 +4,15 @@
 # (Without --manifest, --dist <dir> reads the .sha256 files of whichever tarballs are there: for manual use.)
 set -euo pipefail
 
+PY="${EDITZ_PYTHON:-python3}"   # the interpreter for the small JSON helpers (validated.py and friends)
+require_python() {
+  command -v "$PY" > /dev/null 2>&1 || { echo "error: python3 is required (put it on PATH or set EDITZ_PYTHON)" >&2; exit 1; }
+}
+
 usage() { echo "Usage: scripts/render-formula.sh vX.Y.Z (--manifest <validated.json> | --dist <dir>)" >&2; }
 
 main() {
+  require_python
   local tag="" dist="" manifest="" tap="${EDITZ_TAP:-beprajwal/homebrew-tap}"
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -27,8 +33,8 @@ main() {
   if [ -n "$manifest" ]; then
     while IFS= read -r target; do
       platforms+=("$target")
-      shas+=("$(python3 "$root/scripts/validated.py" sha256 "$manifest" "$target")")
-    done < <(python3 "$root/scripts/validated.py" platforms "$manifest")
+      shas+=("$("$PY" "$root/scripts/validated.py" sha256 "$manifest" "$target")")
+    done < <("$PY" "$root/scripts/validated.py" platforms "$manifest")
   else
     for target in macos-arm64 linux-arm64 linux-x86_64; do
       if [ -f "$dist/editz-${tag}-${target}.tar.gz.sha256" ]; then
@@ -39,7 +45,7 @@ main() {
   fi
   [ "${#platforms[@]}" -gt 0 ] || { echo "no validated platforms: nothing to render" >&2; exit 1; }
 
-  python3 - "$root/packaging/homebrew/editz.rb.tmpl" "$tag" "$tap" "${platforms[@]}" -- "${shas[@]}" <<'PY'
+  "$PY" - "$root/packaging/homebrew/editz.rb.tmpl" "$tag" "$tap" "${platforms[@]}" -- "${shas[@]}" <<'PY'
 import sys
 
 path, tag, tap = sys.argv[1:4]

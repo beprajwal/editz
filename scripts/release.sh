@@ -9,6 +9,11 @@
 # script), EDITZ_REQUIRE (comma-separated platforms that MUST have a validated binary, e.g. macos-arm64,linux-arm64).
 set -euo pipefail
 
+PY="${EDITZ_PYTHON:-python3}"   # the interpreter for the small JSON helpers (validated.py and friends)
+require_python() {
+  command -v "$PY" > /dev/null 2>&1 || { echo "error: python3 is required (put it on PATH or set EDITZ_PYTHON)" >&2; exit 1; }
+}
+
 usage() {
   cat <<'EOF'
 Usage: scripts/release.sh <major|minor|patch|X.Y.Z> [--push | --local-publish]
@@ -32,6 +37,7 @@ EOF
 die() { echo "error: $*" >&2; exit 1; }
 
 main() {
+  require_python
   local bump="" push=0 local_publish=0 arg
   for arg in "$@"; do
     case "$arg" in
@@ -143,7 +149,7 @@ assert_stable() { # assert_stable <release_sha> <release_tree> <results.json> <s
   local release_sha="$1" release_tree="$2" results="$3" step="$4" git="${EDITZ_GIT:-git}"
   [ "$("$git" rev-parse HEAD)" = "$release_sha" ] || die "HEAD moved from ${release_sha:0:7} before ${step}; nothing more was published (your changes are untouched)"
   [ -z "$("$git" status --porcelain)" ] || die "the working tree changed before ${step}; nothing more was published (your changes are untouched)"
-  python3 -c "
+  "$PY" -c "
 import json, sys
 r = json.load(open(sys.argv[1]))
 sys.exit(0 if r.get('sha') == sys.argv[2] and r.get('tree') == sys.argv[3] and r.get('ok') and not r.get('dirty') else 1)" \
@@ -160,7 +166,7 @@ local_publish_steps() { # local_publish_steps <root> <version> <tag> <created_co
 
   echo "==> 1/5 validate ${tag} (${release_sha:0:7})"
   local have=0
-  if [ -f "$results" ] && python3 -c "
+  if [ -f "$results" ] && "$PY" -c "
 import json, sys
 r = json.load(open(sys.argv[1]))
 sys.exit(0 if r.get('sha') == sys.argv[2] and r.get('tree') == sys.argv[3] and r.get('ok') and not r.get('dirty') else 1)" \
@@ -184,10 +190,10 @@ sys.exit(0 if r.get('sha') == sys.argv[2] and r.get('tree') == sys.argv[3] and r
   for f in "$root"/build/ci-local/bin/editz-"${tag}"-*; do
     if [ -f "$f" ]; then cp "$f" "$dist/"; fi
   done
-  python3 "$root/scripts/validated.py" make "$results" "$dist" "$tag" ${EDITZ_REQUIRE:+--require "$EDITZ_REQUIRE"} \
+  "$PY" "$root/scripts/validated.py" make "$results" "$dist" "$tag" ${EDITZ_REQUIRE:+--require "$EDITZ_REQUIRE"} \
     || abort_unreleased "$created" "$base" "$release_sha" "validation failed; nothing was tagged or published"
   local manifest="$dist/validated.json" platforms
-  platforms="$(python3 "$root/scripts/validated.py" platforms "$manifest" | tr '\n' ' ' | sed 's/ $//')"
+  platforms="$("$PY" "$root/scripts/validated.py" platforms "$manifest" | tr '\n' ' ' | sed 's/ $//')"
   cp "$root/install.sh" "$dist/install.sh"
   "$root/scripts/changelog-section.sh" "$new" > "$dist/release-notes.md"
   printf '\nValidated binaries (built and smoke-tested locally): %s.\n' "$platforms" >> "$dist/release-notes.md"
@@ -206,10 +212,10 @@ sys.exit(0 if r.get('sha') == sys.argv[2] and r.get('tree') == sys.argv[3] and r
   "$git" push origin "${release_sha}:refs/heads/main" "refs/tags/${tag}"
 
   echo "==> 4/5 private GitHub release"
-  python3 "$root/scripts/validated.py" verify "$manifest" "$tag" || die "the artifacts no longer match the validation manifest; nothing more was published"
+  "$PY" "$root/scripts/validated.py" verify "$manifest" "$tag" || die "the artifacts no longer match the validation manifest; nothing more was published"
   assert_stable "$release_sha" "$release_tree" "$results" "the private release"
-  local -a assets=("$dist/$(python3 "$root/scripts/validated.py" get "$manifest" wheel)"
-                   "$dist/$(python3 "$root/scripts/validated.py" get "$manifest" sdist)" "$dist/install.sh" "$manifest")
+  local -a assets=("$dist/$("$PY" "$root/scripts/validated.py" get "$manifest" wheel)"
+                   "$dist/$("$PY" "$root/scripts/validated.py" get "$manifest" sdist)" "$dist/install.sh" "$manifest")
   for f in "$dist"/editz-"${tag}"-*.tar.gz "$dist"/editz-"${tag}"-*.tar.gz.sha256; do
     if [ -f "$f" ]; then assets+=("$f"); fi
   done
