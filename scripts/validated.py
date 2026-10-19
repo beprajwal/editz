@@ -4,6 +4,8 @@
   validated.py make <ci-local results.json> <dist dir> <tag> [--require macos-arm64,linux-arm64]
       checks the results (clean tree, every step ok, wheel/sdist/tarballs/sha256 present and matching) and writes
       <dist>/validated.json; exits 1 with the reasons if anything is missing or failed.
+  validated.py verify <manifest> <tag>  re-check everything on disk against the manifest (identity, names, sha256 of
+                                        every artifact and its sidecar); the publishers run it before ANY upload
   validated.py platforms <manifest>     one validated platform per line
   validated.py get <manifest> <key>     a top-level key (version, tag, sha)
   validated.py sha256 <manifest> <platform>
@@ -82,7 +84,47 @@ def make(results_path: str, dist: str, tag: str, require: list[str]) -> int:
     return 0
 
 
+def verify(manifest_path: str, tag: str) -> int:
+    path = Path(manifest_path).resolve()
+    problems: list[str] = []
+    try:
+        manifest = json.loads(path.read_text())
+        artifacts = manifest["artifacts"]
+        dist = path.parent
+        version = tag.removeprefix("v")
+        if manifest.get("tag") != tag or manifest.get("version") != version:
+            problems.append(f"the manifest is for {manifest.get('tag')} ({manifest.get('version')}), not {tag}")
+        for key, expected in (("wheel", f"editz-{version}-py3-none-any.whl"), ("sdist", f"editz-{version}.tar.gz")):
+            if manifest.get(key) != expected or not (dist / expected).is_file():
+                problems.append(f"{key}: expected {expected} next to the manifest")
+        if not artifacts:
+            problems.append("the manifest lists no artifacts")
+        for a in artifacts:
+            platform, name, want = a["platform"], a["file"], a["sha256"]
+            if platform not in KNOWN or name != f"editz-{tag}-{platform}.tar.gz":
+                problems.append(f"{name}: not the canonical {tag} {platform} artifact name")
+                continue
+            tarball, sidecar = dist / name, dist / f"{name}.sha256"
+            if not tarball.is_file() or not sidecar.is_file():
+                problems.append(f"{name} or its .sha256 is missing")
+                continue
+            if sha256(tarball) != want:
+                problems.append(f"{name}: its bytes differ from the validated build (sha256 mismatch with the manifest)")
+            elif (sidecar.read_text().split() or [""])[0] != want:
+                problems.append(f"{name}.sha256 disagrees with the manifest")
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        problems.append(f"unreadable or malformed manifest: {e}")
+    if problems:
+        print("manifest verification FAILED:", file=sys.stderr)
+        for p in problems:
+            print(f"  - {p}", file=sys.stderr)
+        return 1
+    return 0
+
+
 def main(argv: list[str]) -> int:
+    if len(argv) == 3 and argv[0] == "verify":
+        return verify(argv[1], argv[2])
     if len(argv) >= 2 and argv[0] == "make" and len(argv) >= 4:
         require = argv[argv.index("--require") + 1].split(",") if "--require" in argv else []
         return make(argv[1], argv[2], argv[3], [r for r in require if r])

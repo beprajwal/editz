@@ -171,7 +171,8 @@ sys.exit(0 if r.get('sha') == sys.argv[2] and r.get('tree') == sys.argv[3] and r
   if [ "$have" = 0 ]; then
     "$ci" --binaries || abort_unreleased "$created" "$base" "$release_sha" "local CI failed; nothing was tagged or published"
   fi
-  assert_stable "$release_sha" "$release_tree" "$results" "building the artifacts" 2> /dev/null \
+  # the gate explains itself (stderr is kept); then the release commit, if it is ours and still intact, is taken back
+  (assert_stable "$release_sha" "$release_tree" "$results" "building the artifacts") \
     || abort_unreleased "$created" "$base" "$release_sha" "the checkout changed during local CI (or its results are for another commit); nothing was tagged or published"
 
   rm -rf "$dist"
@@ -187,7 +188,7 @@ sys.exit(0 if r.get('sha') == sys.argv[2] and r.get('tree') == sys.argv[3] and r
     || abort_unreleased "$created" "$base" "$release_sha" "validation failed; nothing was tagged or published"
   local manifest="$dist/validated.json" platforms
   platforms="$(python3 "$root/scripts/validated.py" platforms "$manifest" | tr '\n' ' ' | sed 's/ $//')"
-  sed "s/^SUPPORTED_TARGETS=.*/SUPPORTED_TARGETS=\"${platforms}\"/" "$root/install.sh" > "$dist/install.sh"
+  cp "$root/install.sh" "$dist/install.sh"
   "$root/scripts/changelog-section.sh" "$new" > "$dist/release-notes.md"
   printf '\nValidated binaries (built and smoke-tested locally): %s.\n' "$platforms" >> "$dist/release-notes.md"
 
@@ -197,14 +198,15 @@ sys.exit(0 if r.get('sha') == sys.argv[2] and r.get('tree') == sys.argv[3] and r
     [ "$("$git" rev-parse "${tag}^{commit}")" = "$release_sha" ] || die "tag ${tag} exists but is not at the tested commit"
     echo "tag ${tag} already at the tested commit"
   else
-    "$git" tag -a "$tag" -m "$tag"
+    "$git" tag -a "$tag" "$release_sha" -m "$tag"   # the tested commit by name, never an implicit HEAD
   fi
 
   echo "==> 3/5 push main and ${tag}"
   assert_stable "$release_sha" "$release_tree" "$results" "pushing"
-  "$git" push origin main "$tag"
+  "$git" push origin "${release_sha}:refs/heads/main" "refs/tags/${tag}"
 
   echo "==> 4/5 private GitHub release"
+  python3 "$root/scripts/validated.py" verify "$manifest" "$tag" || die "the artifacts no longer match the validation manifest; nothing more was published"
   assert_stable "$release_sha" "$release_tree" "$results" "the private release"
   local -a assets=("$dist/$(python3 "$root/scripts/validated.py" get "$manifest" wheel)"
                    "$dist/$(python3 "$root/scripts/validated.py" get "$manifest" sdist)" "$dist/install.sh" "$manifest")

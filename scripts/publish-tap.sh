@@ -29,8 +29,15 @@ main() {
   [ -n "$tag" ] || { usage; exit 2; }
   [ -n "$manifest" ] || [ -n "$dist" ] || { usage; exit 2; }
 
+  # Every path becomes absolute before anything is changed or entered (the tap checkout below changes directory).
   local root
   root="$(cd "$(dirname "$0")/.." && pwd)"
+  if [ -n "$manifest" ]; then manifest="$(cd "$(dirname "$manifest")" && pwd)/$(basename "$manifest")"; fi
+  if [ -n "$notes" ]; then notes="$(cd "$(dirname "$notes")" && pwd)/$(basename "$notes")"; fi
+  if [ -n "$manifest" ]; then
+    # nothing is uploaded unless the manifest, the requested tag and every artifact on disk agree
+    python3 "$root/scripts/validated.py" verify "$manifest" "$tag" || exit 1
+  fi
   local -a files=() platforms=() render_args=()
   local target f
   if [ -n "$manifest" ]; then
@@ -55,7 +62,7 @@ main() {
   work="$(mktemp -d)"
   trap 'rm -rf "${work:-}"' EXIT
   local supported="${platforms[*]}"
-  sed "s/^SUPPORTED_TARGETS=.*/SUPPORTED_TARGETS=\"${supported}\"/" "$root/install.sh" > "$work/install.sh"
+  cp "$root/install.sh" "$work/install.sh"
   chmod +x "$work/install.sh"
   files+=("$work/install.sh")
 

@@ -144,7 +144,7 @@ def test_happy_path_publishes_only_validated_platforms_in_order(repo):
     assert "on_macos" in formula and "on_linux" not in formula.split("def caveats")[0]
     sha = hashlib.sha256((work / "dist/editz-v0.1.1-macos-arm64.tar.gz").read_bytes()).hexdigest()
     assert sha in formula
-    assert 'SUPPORTED_TARGETS="macos-arm64"' in (tmp / "tap-install.sh").read_text()
+    assert (tmp / "tap-install.sh").read_text() == (work / "install.sh").read_text()  # the installer is not edited per release
     manifest = json.loads((work / "dist/validated.json").read_text())
     assert [a["platform"] for a in manifest["artifacts"]] == ["macos-arm64"] and manifest["tag"] == "v0.1.1"
 
@@ -174,7 +174,6 @@ def test_both_architectures_appear_when_both_were_validated(repo):
     assert r.returncode == 0, r.stdout + r.stderr
     formula = (tmp / "formula.rb").read_text()
     assert "linux-arm64.tar.gz" in formula and "on_intel" not in formula
-    assert 'SUPPORTED_TARGETS="macos-arm64 linux-arm64"' in (tmp / "tap-install.sh").read_text()
 
 
 def test_a_partial_failure_resumes_without_duplicating_releases(repo):
@@ -206,6 +205,7 @@ git commit -qm 'concurrent development'
 """)
     result = release(repo)
     assert result.returncode != 0, result.stdout + result.stderr
+    assert "HEAD moved" in result.stderr or "do not describe" in result.stderr, result.stderr  # not a silent abort
     assert repo[3]("tag").stdout.strip() == b""
     assert not [c for c in calls(repo) if c.startswith("gh ")]
 
