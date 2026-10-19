@@ -227,6 +227,8 @@ class PlacementConfig(BaseModel):
 
 
 Effort = Literal["low", "medium", "high", "xhigh", "max"]
+RunnerName = Literal["auto", "claude-code", "codex", "sdk", "interactive"]
+ModelId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9.-]{0,63}$")]
 
 
 class AgentConfig(BaseModel):
@@ -234,11 +236,14 @@ class AgentConfig(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    model: Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9.-]{0,63}$")]
+    model: ModelId  # the Claude model (sdk and claude-code runners)
     effort: Effort = "medium"
     max_turns: int = Field(8, ge=1, le=50)  # agent-loop turns per call (each tool round trip is one)
     max_images: int = Field(40, ge=0, le=100)  # images per call: prompt images + images returned by tools
     max_usd: float = Field(1.0, gt=0, le=50)  # per-call cap, passed to the SDK as max_budget_usd
+    max_tokens: int = Field(1_000_000, ge=1_000, le=50_000_000)  # per call, input + output + cache writes
+    runner: RunnerName | None = None  # this agent only; default: [agents] runner
+    codex_model: ModelId | None = None  # the model under the codex runner; default: Codex's own default
 
 
 class ModelPrice(BaseModel):
@@ -263,6 +268,8 @@ class AgentsConfig(BaseModel):
         "claude-sonnet-5-5": ModelPrice(input=2.0, output=10.0, cache_read=0.1, cache_write=2.5),
     }
     max_usd_per_run: float = Field(5.0, gt=0, le=500)  # hard stop for one `editz run` (all calls together)
+    max_tokens_per_run: int = Field(5_000_000, ge=10_000, le=100_000_000)  # also a hard stop (input + output)
+    runner: RunnerName = "auto"  # who runs the agents: see editz/agents/select.py (`editz run --runner`)
     timeout_s: int = Field(900, ge=30, le=7200)  # wall clock per call
     redo_limit: int = Field(2, ge=0, le=5)  # QA send-backs per stage per run (spec: at most 2)
     scout_keyframes: int = Field(4, ge=1, le=6)  # keyframes per candidate shown to Scout
