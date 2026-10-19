@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Literal
 
 from editz import ass
+from editz.aspects import DEFAULT_ASPECT, ratio
 from editz.config import Config, SafeZone
 from editz.contrast import pick
 from editz.fonts import FontFamily, font_path, pick_file
@@ -86,13 +87,14 @@ def build(specs: list[TextSpec], frame_rgb, rect: SafeRect, frame: tuple[int, in
           min_contrast: float, duration: float = 10.0) -> tuple[str, list[dict], list[Path]]:
     """(ass document, per-item report, font files used) for the specs on this frame."""
     height = frame[1]
+    text_height = ass.reference_height(frame)  # role sizes scale with the short side (Plan 5)
     styles: dict[str, tuple[str, float, bool, ass.TextStyle]] = {}
     events: list[ass.Event] = []
     report: list[dict] = []
     fonts: list[Path] = []
     for i, spec in enumerate(specs):
-        size = spec.size or ass.default_size(spec.role, height)
-        floor = ass.min_size(spec.role, height)
+        size = spec.size or ass.default_size(spec.role, text_height)
+        floor = ass.min_size(spec.role, text_height)
         if size < floor:
             raise TextError(f"{spec.role} text must be at least {floor} px at this frame height (got {size})")
         cap = round(MAX_SIZE_FRACTION * height)
@@ -166,6 +168,7 @@ def text_preview(
     ass_out: Path | None = None,
     render: bool = True,
     run: BytesRunner = run_bytes,
+    aspect: str = DEFAULT_ASPECT,
 ) -> dict:
     if not specs:
         raise TextError("nothing to render: give --hook, --caption and/or --cta")
@@ -176,9 +179,10 @@ def text_preview(
     if ass_out is not None:
         ass_out.parent.mkdir(parents=True, exist_ok=True)
         ass_out.write_text(doc)
-    warnings = [] if abs(w / h - 9 / 16) < 0.01 else [
-        f"frame {w}x{h} is not 9:16; safe-zone margins are applied as fractions of each dimension"]
-    report = {"warnings": warnings, "out": str(out) if render else None, "ass": str(ass_out) if ass_out else None, "size": [w, h],
+    warnings = [] if abs((w / h) / ratio(aspect) - 1) < 0.01 else [
+        f"frame {w}x{h} is not {aspect}; safe-zone margins are applied as fractions of each dimension"]
+    report = {"warnings": warnings, "out": str(out) if render else None, "ass": str(ass_out) if ass_out else None,
+              "aspect": aspect, "size": [w, h],
               "platforms": platforms, "safe_zone": zone.model_dump(),
               "safe_rect": [rect.x0, rect.y0, rect.x1, rect.y1], "items": items}
     if not render:
