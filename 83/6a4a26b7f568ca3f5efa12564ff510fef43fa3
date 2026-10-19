@@ -1,0 +1,21 @@
+editz/camera.py
+  s_e84bd860941f2b::t_9936f9625671e3 14-22,40-81,88,193-194,219
+tests/test_camera_formats.py
+  s_e84bd860941f2b::t_693869e9da4a90 1-100
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "836a4a26b7f568ca3f5efa12564ff510fef43fa3",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
