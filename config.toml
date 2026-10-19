@@ -114,9 +114,29 @@ gl = "xvfb"                # "xvfb" (GLX on a virtual X server) or "egl" (surfac
 #
 # The draft's frame rate is the plan's "fps" ("source" by default: the footage's own, e.g. 25 for the X5).
 
-# ---- Agents (Plan 3) ----------------------------------------------------------------------------------------
+# ---- Agents (Plans 3 and 4) ---------------------------------------------------------------------------------
 [agents]
-# max_usd_per_run = 5.0      # hard stop for one `editz run` (or --budget-usd); costs are the SDK's estimates
+# runner = "auto"            # who runs the agents (or `editz run --runner`):
+#                            #   auto: claude-code if `claude` is logged in, else codex if `codex` is logged in,
+#                            #         else sdk if ANTHROPIC_API_KEY is set
+#                            #   claude-code: headless `claude -p` on your Claude Code login
+#                            #   codex: `codex exec` on your Codex login
+#                            #   sdk: Claude Agent SDK + ANTHROPIC_API_KEY (uv sync --extra agents)
+#                            #   interactive: your Claude Code / Codex session does the agent work (/editz-reel)
+# max_usd_per_run = 5.0      # hard stop for one `editz run` (or --budget-usd); dollars are estimates: the SDK's
+#                            # (sdk), Claude Code's list-price figure (claude-code; not billed per call on a
+#                            # subscription), tokens x price or the call's cap (codex); interactive isn't counted
+# max_tokens_per_run = 5000000  # hard stop too: input + output + cache-write tokens of every call
+# Unknown cost is never free. A call whose runner reports tokens but no dollars (codex always; sdk or
+# claude-code if their figure is missing) is charged tokens x the model's [agents.prices] entry, or its full
+# max_usd when the model has none; usage.json says which (cost_source: sdk | subscription | estimated | cap).
+# The default table prices the two default Claude models. Setting [agents.prices] replaces that table, so list
+# the Claude models too, then add Codex models from OpenAI's current price list (USD per million tokens):
+# [agents.prices."gpt-6.1-sol"]
+# input = ...
+# output = ...
+# cache_read = ...
+# cache_write = ...
 # redo_limit = 2             # QA send-backs per stage per run
 # qa_fps = 2.0               # draft frames per second QA sees (lowered to fit [agents.qa] max_images)
 # length_tolerance_s = 5.0   # the Director's reels must be --length +- this
@@ -128,7 +148,11 @@ gl = "xvfb"                # "xvfb" (GLX on a virtual X server) or "egl" (surfac
 # effort = "high"            # low | medium | high | xhigh | max
 # max_turns = 16
 # max_images = 16            # prompt images + images returned by tools, per call
-# max_usd = 2.0              # per call (the SDK's max_budget_usd)
+# max_usd = 2.0              # per call (the SDK's max_budget_usd; claude-code's --max-budget-usd)
+# max_tokens = 1000000       # per call: claude-code kills the session past it; codex checks it when the turn ends
+# runner = "codex"           # this agent only (a table replaces the agent's defaults, so give model too)
+# codex_model = "gpt-6.1-sol"  # the model under the codex runner (default: Codex's own default); ids from
+#                            # Codex's model list, e.g. gpt-6.1-sol, gpt-6-astra, gpt-6-luna (fast, cheap)
 
 [run]
 # length_s = 30              # --length
