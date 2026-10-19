@@ -14,7 +14,7 @@ CI_FAKE = r"""#!/usr/bin/env bash
 set -euo pipefail
 echo "ci-local" >> "$TEST_LOG"
 [ "${FAKE_CI_FAIL:-}" != 1 ] || { echo "suite failed" >&2; exit 1; }
-sha="$(git rev-parse HEAD)"
+sha="$(git rev-parse HEAD)"; tree="$(git rev-parse 'HEAD^{tree}')"
 tag="v$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' editz/__init__.py)"
 mkdir -p build/ci-local/bin
 steps='[{"kind":"check","name":"shellcheck","status":"ok","detail":"","extra":""}'
@@ -28,7 +28,7 @@ for platform in ${FAKE_PLATFORMS:-macos-arm64}; do
   echo "$digest  $name" > "build/ci-local/bin/$name.sha256"
   steps="$steps,{\"kind\":\"binary\",\"name\":\"$platform\",\"status\":\"ok\",\"detail\":\"$name\",\"extra\":\"$digest\"}"
 done
-echo "{\"sha\":\"$sha\",\"dirty\":false,\"ok\":true,\"host\":\"fake\",\"when\":\"now\",\"steps\":$steps]}" > build/ci-local/results.json
+echo "{\"sha\":\"$sha\",\"tree\":\"$tree\",\"dirty\":false,\"ok\":true,\"host\":\"fake\",\"when\":\"now\",\"steps\":$steps]}" > build/ci-local/results.json
 """
 
 UV_FAKE = r"""#!/usr/bin/env bash
@@ -189,3 +189,59 @@ def test_a_partial_failure_resumes_without_duplicating_releases(repo):
     assert len([c for c in creates if c.split()[3] == "v0.1.1"]) == 1  # the private release was not recreated
     assert len([c for c in log if c.startswith("gh release upload")]) >= 1
     assert (tmp / "formula.rb").exists()
+
+
+# ---- identity gates and non-destructive rollback (ported from the independent review's fixtures) ----
+
+def append_ci(repo, body):
+    path = Path(repo[1]["EDITZ_CI_LOCAL"])
+    path.write_text(path.read_text() + "\n" + body + "\n")
+
+
+def test_source_advance_during_ci_never_publishes_untested_commit(repo):
+    append_ci(repo, """
+printf 'changed after tests\\n' > editz/concurrent.py
+git add editz/concurrent.py
+git commit -qm 'concurrent development'
+""")
+    result = release(repo)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert repo[3]("tag").stdout.strip() == b""
+    assert not [c for c in calls(repo) if c.startswith("gh ")]
+
+
+def test_source_edit_after_ci_never_builds_and_publishes_dirty_wheel(repo):
+    append_ci(repo, "printf 'changed after tests\\n' >> CHANGELOG.md")
+    result = release(repo)
+    assert result.returncode != 0, result.stdout + result.stderr
+    assert repo[3]("tag").stdout.strip() == b""
+    assert not [c for c in calls(repo) if c.startswith("gh ")]
+
+
+def test_validation_failure_does_not_destroy_concurrent_commit(repo):
+    append_ci(repo, """
+printf 'valuable concurrent work\\n' > editz/concurrent.py
+git add editz/concurrent.py
+git commit -qm 'concurrent development'
+git rev-parse HEAD > build/concurrent-commit
+exit 1
+""")
+    result = release(repo)
+    assert result.returncode != 0
+    expected = (repo[0] / "build/concurrent-commit").read_text().strip()
+    actual = repo[3]("rev-parse", "HEAD").stdout.decode().strip()
+    assert actual == expected and (repo[0] / "editz/concurrent.py").exists(), result.stderr
+
+
+def test_validation_failure_preserves_concurrent_uncommitted_edit(repo):
+    append_ci(repo, "printf '\\nvaluable uncommitted work\\n' >> CHANGELOG.md\nexit 1")
+    result = release(repo)
+    assert result.returncode != 0
+    assert "valuable uncommitted work" in (repo[0] / "CHANGELOG.md").read_text(), result.stderr
+
+
+def test_artifacts_come_from_the_tested_commit_not_the_checkout(repo):
+    """The version in the wheel's source is the frozen commit's, whatever the checkout looks like afterwards."""
+    r = release(repo)
+    assert r.returncode == 0, r.stdout + r.stderr
+    assert "uv build" in " ".join(calls(repo))

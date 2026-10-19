@@ -5,6 +5,12 @@ name: Binaries
 on:
   workflow_dispatch:
   workflow_call:
+    inputs:
+      ref:
+        description: "Tag to build (the release workflow passes its tag so every job uses one ref)"
+        type: string
+        required: false
+        default: ""
 
 permissions:
   contents: read
@@ -27,6 +33,14 @@ jobs:
           - { target: linux-arm64, runner: ubuntu-22.04-arm }
     steps:
       - uses: actions/checkout@v4.2.2
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-tags: true
+      - name: Assert the checkout is the requested tag
+        if: inputs.ref != ''
+        env:
+          REF: ${{ inputs.ref }}
+        run: '[ "$(git rev-parse HEAD)" = "$(git rev-parse "refs/tags/${REF}^{commit}")" ]'
       - name: Install build tools and ffmpeg (Linux)
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential patchelf ccache ffmpeg
