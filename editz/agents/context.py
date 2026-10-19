@@ -60,7 +60,7 @@ def select_sources(project: Project, globs: list[str], since: str | None = None,
     ids = [s.id for s in project.manifest.sources if s.kind == "video"]
     keep = ids if not globs else [s.id for s in project.manifest.sources if s.kind == "video" and any(
         fnmatch.fnmatch(s.id, g) or any(fnmatch.fnmatch(f, g) for f in s.files) for g in globs)]
-    if not keep:
+    if globs and not keep:
         raise OptionsError(f"--use {' '.join(globs)} matches no video source in {project.name}")
     try:
         window = TimeRange.parse(since, until)
