@@ -13,7 +13,7 @@ from reelfix import frames_entry
 from editz.agents.runner import FakeRunner, FakeStep, submit
 from editz.beats import beats_for
 from editz.candidates import load_candidates, run_candidates
-from editz.config import AgentsConfig, Config, PathsConfig, PlacementConfig, ReframeConfig
+from editz.config import AgentsConfig, Config, OutputConfig, PathsConfig, PlacementConfig, ReframeConfig
 from editz.fonts import add_font
 from editz.fsutil import write_json
 from editz.music import cache_dir, scan
@@ -26,10 +26,11 @@ TRACK_ID = "click"
 def config(root: Path, **agents) -> Config:
     return Config(
         paths=PathsConfig(music_dir=root / "music", luts_dir=root / "luts", fonts_dir=root / "fonts"),
-        reframe=ReframeConfig(width=216, height=384, interp="line", preset="ultrafast"),
+        output=OutputConfig(sizes={"9:16": "216x384"}),
+        reframe=ReframeConfig(interp="line", preset="ultrafast"),
         placement=PlacementConfig(analysis_width=108),
         agents=AgentsConfig(length_tolerance_s=1.5, **agents),
-        platforms={"reels": {"width": 216, "height": 384, "video_kbps": 600}},
+        platforms={"reels": {"video_kbps": 600}},
     )
 
 
@@ -41,9 +42,9 @@ projects_dir = "{root / 'projects'}"
 music_dir = "{root / 'music'}"
 luts_dir = "{root / 'luts'}"
 fonts_dir = "{root / 'fonts'}"
+[output.sizes]
+"9:16" = "216x384"
 [reframe]
-width = 216
-height = 384
 interp = "line"
 preset = "ultrafast"
 [placement]
@@ -52,8 +53,6 @@ analysis_width = 108
 length_tolerance_s = 1.5
 runner = "sdk"
 [platforms.reels]
-width = 216
-height = 384
 video_kbps = 600
 ''')
     return path

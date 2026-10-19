@@ -9,7 +9,7 @@ def test_select_platforms():
     assert select_platforms(cfg) == ["reels", "shorts", "tiktok"]
     assert select_platforms(cfg, platforms="tiktok, reels,tiktok") == ["tiktok", "reels"]
     assert select_platforms(cfg, platform="shorts") == ["shorts"]
-    with pytest.raises(PlatformError, match="unknown platform.*snapchat.*configured: reels, shorts, tiktok"):
+    with pytest.raises(PlatformError, match="unknown platform.*snapchat.*configured: feed, master, reels, shorts, tiktok, youtube"):
         select_platforms(cfg, platforms="snapchat")
     with pytest.raises(PlatformError, match="not both"):
         select_platforms(cfg, platforms="reels", platform="reels")

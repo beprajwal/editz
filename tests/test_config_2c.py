@@ -23,7 +23,7 @@ def test_library_dirs_from_config(tmp_path: Path):
 
 def test_platform_defaults():
     zones = {name: p.safe_zone for name, p in Config().platforms.items()}
-    assert sorted(zones) == ["reels", "shorts", "tiktok"]
+    assert sorted(zones) == ["feed", "master", "reels", "shorts", "tiktok", "youtube"]  # Plan 5 added three
     assert zones["tiktok"].bottom == 0.22
     assert Config().looks.dedupe_threshold == 1.0
     assert Config().text.min_contrast == 4.5

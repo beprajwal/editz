@@ -48,7 +48,7 @@ def test_reframe_compose_export_through_the_cli(tmp_path: Path, monkeypatch):
     root = cli_new(tmp_path)
     config_mod.REPO_ROOT.joinpath("config.toml").write_text(
         f'[paths]\nmusic_dir = "{tmp_path / "music"}"\nfonts_dir = "{tmp_path / "fonts"}"\n'
-        '[reframe]\nwidth = 216\nheight = 384\ninterp = "line"\npreset = "ultrafast"\n')
+        '[output.sizes]\n"9:16" = "216x384"\n[reframe]\ninterp = "line"\npreset = "ultrafast"\n')
     project = load_project(root.parent, "trip")
     write_probe(project, fps=10.0, duration_s=12.0)
     frames_entry(project, KEY_A, equirect_clip(tmp_path / "eq.mp4"), [(0, 120)])

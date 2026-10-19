@@ -9,13 +9,13 @@ from reelfix import KEY_A, camera_dict, dot_clip, frames_entry, plan_dict, proje
 
 from editz import generations
 from editz.camera import Pose, frame_point, poses_for
-from editz.config import Config, ReframeConfig
+from editz.config import Config, OutputConfig, ReframeConfig
 from editz.edit import CameraPath
 from editz.raster import run_bytes
 from editz.reel import ClipInput
 from editz.reframe import ReframeError, frame_times, load_reframed, reframe_cmd, run_reframe
 
-CFG = Config(reframe=ReframeConfig(width=216, height=384, interp="line", preset="ultrafast"))
+CFG = Config(output=OutputConfig(sizes={"9:16": "216x384"}), reframe=ReframeConfig(interp="line", preset="ultrafast"))
 PAN = [{"t": 0.5, "yaw": -20.0, "pitch": 0.0, "fov": 60.0, "ease": "linear"},
        {"t": 2.4, "yaw": 20.0, "pitch": 0.0, "fov": 60.0}]
 
@@ -30,13 +30,14 @@ def _inp(kind: str) -> ClipInput:
 
 def test_reframe_cmd_shapes():
     pose = Pose(-20, 0, 60, 0)
-    cmd = reframe_cmd(_inp("frames"), pose, CFG.reframe, Path("/o/a.mp4"), Path("/t/camera.cmd"), Path("/t/frames"))
+    cmd = reframe_cmd(_inp("frames"), pose, CFG.reframe, (216, 384), Path("/o/a.mp4"), Path("/t/camera.cmd"),
+                      Path("/t/frames"))
     assert cmd[cmd.index("-framerate") + 1] == "10" and cmd[cmd.index("-i") + 1] == "/t/frames/%06d.jpg"
     vf = cmd[cmd.index("-vf") + 1]
     assert vf.startswith("sendcmd=f=/t/camera.cmd,v360@cam=e:flat:yaw=-20:pitch=0:roll=0:")
     assert vf.endswith(":w=216:h=384:reset_rot=1:interp=line,scale=out_range=tv,format=yuv420p")
     assert cmd[cmd.index("-frames:v") + 1] == "20" and "-an" in cmd
-    cmd = reframe_cmd(_inp("video"), pose, CFG.reframe, Path("/o/a.mp4"), None, None)
+    cmd = reframe_cmd(_inp("video"), pose, CFG.reframe, (216, 384), Path("/o/a.mp4"), None, None)
     vf = cmd[cmd.index("-vf") + 1]
     assert vf.startswith("trim=start_frame=3:end_frame=23,setpts=N/(10*TB),v360@cam=") and "sendcmd" not in vf
 
@@ -137,4 +138,4 @@ def test_mixed_image_types_are_refused(tmp_path: Path):
     path = CameraPath.model_validate_json(json.dumps(camera_dict({"a": PAN})["clips"]["a"]))
     from editz.reframe import render_clip
     with pytest.raises(ReframeError, match=r"mix image types \(\.jpg, \.png\)"):
-        render_clip(inp, path, CFG.reframe, tmp_path / "a.mp4")
+        render_clip(inp, path, CFG.reframe, (216, 384), tmp_path / "a.mp4")

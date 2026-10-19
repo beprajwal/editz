@@ -5,6 +5,10 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, StringConstraints, field_validator, model_validator
 
+from editz.aspects import (DEFAULT_ASPECT, DEFAULT_SIZES, Aspect, Size, check_aspect, check_size_matches,
+                           derived_size)
+
+
 def _find_root() -> Path:
     """The git checkout (or sdist tree) this file lives in; for an installed wheel, the directory it was started from."""
     here = Path(__file__).resolve().parent.parent
@@ -151,14 +155,15 @@ class SafeZone(BaseModel):
 
 
 class PlatformConfig(BaseModel):
-    """One target platform: its UI safe zone (Plan 2c) and its export preset (Plan 2d)."""
+    """One target platform: the formats it takes, its UI safe zone per format (Plan 2c, Plan 5) and its export
+    preset (Plan 2d). The file's size is its format's [output.sizes] entry."""
 
     model_config = ConfigDict(extra="forbid")
 
-    safe_zone: SafeZone
-    max_duration_s: float = Field(180.0, gt=0, le=3600)  # longest upload the platform treats as short-form
-    width: int = Field(1080, ge=16, multiple_of=2)
-    height: int = Field(1920, ge=16, multiple_of=2)
+    aspects: Annotated[list[Aspect], Field(min_length=1, max_length=8)] | Literal["any"] = [DEFAULT_ASPECT]
+    safe_zone: SafeZone  # at aspects[0], the platform's native format ("any": at every format)
+    safe_zones: dict[Aspect, SafeZone] = {}  # at the platform's other formats (aspects[1:])
+    max_duration_s: float = Field(180.0, gt=0, le=3600)  # longest upload the platform takes in this preset
     fps: Annotated[int, Field(ge=1, le=120)] | Literal["source"] = "source"  # "source": keep the footage frame rate
     video_kbps: int = Field(12000, ge=500, le=100000)  # x264 target bitrate; maxrate 1.5x, VBV buffer 2x
     level: Literal["4.0", "4.1", "4.2"] = "4.1"  # H.264 High profile at this level
@@ -168,25 +173,103 @@ class PlatformConfig(BaseModel):
     true_peak_db: float = Field(-1.0, ge=-9, le=0)
     filename: Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,63}$")] | None = None  # default: the name
 
+    @model_validator(mode="after")
+    def _zones(self) -> "PlatformConfig":
+        if self.aspects == "any":
+            if self.safe_zones:
+                raise ValueError('aspects = "any" uses safe_zone for every format; drop safe_zones')
+            return self
+        if len(set(self.aspects)) != len(self.aspects):
+            raise ValueError("aspects must not repeat")
+        missing = [a for a in self.aspects[1:] if a not in self.safe_zones]
+        extra = [a for a in self.safe_zones if a not in self.aspects[1:]]
+        if missing or extra:
+            others = ", ".join(self.aspects[1:]) or "none"
+            raise ValueError(f"safe_zones must have exactly the formats after the first ({others}); "
+                             f"missing: {missing or 'none'}; not in aspects: {extra or 'none'}")
+        return self
 
-# Export presets (Plan 2d) keep the spec's defaults (1080x1920, source fps, H.264 High, 12 Mbps, AAC 48 kHz,
-# +faststart, -14 LUFS). Duration caps: Reels 3 min (Instagram, Jan 2025), Shorts 3 min (YouTube, Oct 2024),
-# TikTok 10 min (Feb 2022). Shorts audio is 384 kbps, YouTube's upload recommendation; the others publish none.
+    def supports(self, aspect: str) -> bool:
+        return self.aspects == "any" or aspect in self.aspects
+
+    def native(self, aspect: str) -> bool:
+        """The platform's own format: its files keep the plain name (reels.mp4); others get a suffix."""
+        return self.aspects != "any" and aspect == self.aspects[0]
+
+    def zone(self, aspect: str) -> SafeZone:
+        if not self.supports(aspect):
+            raise ValueError(f"this platform takes {', '.join(self.aspects)}, not {aspect}")
+        if self.aspects == "any" or aspect == self.aspects[0]:
+            return self.safe_zone
+        return self.safe_zones[aspect]
+
+
+# Export presets (Plan 2d) keep the spec's defaults (source fps, H.264 High, 12 Mbps, AAC 48 kHz, +faststart,
+# -14 LUFS). Duration caps: Reels 3 min (Instagram, Jan 2025), Shorts 3 min (YouTube, Oct 2024), TikTok 10 min
+# (Feb 2022). Shorts audio is 384 kbps, YouTube's upload recommendation; the others publish none.
+# Plan 5 adds three platform-neutral presets (checked 2026-10-19):
+# - youtube (16:9): YouTube's recommended upload settings (support.google.com/youtube/answer/1722171: H.264 High,
+#   closed GOP of half the frame rate, 2 B-frames, 1080p SDR 8 Mbps at 24-30 fps / 12 Mbps at 48-60, AAC-LC
+#   384 kbps stereo 48 kHz, moov first); 15 min, the default limit for unverified accounts (answer/71673).
+# - feed (4:5, 1:1): feed posts (Instagram, Facebook, LinkedIn, X); 1080x1350 / 1080x1080. 140 s, X's limit for
+#   accounts without Premium (third-party guides; help.x.com refused automated reads), the shortest of these.
+# - master (any format): a generic upload master; 60 min.
+# Safe zones outside 9:16 are ESTIMATES, built from SMPTE ST 2046-1's safe title area (90% of width and height,
+# i.e. 5% margins): youtube adds 7% at the bottom for the player's progress bar and controls; feed 4:5 adds 3%
+# left and right for the profile grid's 3:4 crop (Instagram, Jan 2025); 1:1 and master use the 5% margins.
 DEFAULT_PLATFORMS: dict[str, dict] = {
     "reels": {"safe_zone": {"top": 0.12, "bottom": 0.20, "left": 0.05, "right": 0.12}, "max_duration_s": 180.0},
     "shorts": {"safe_zone": {"top": 0.12, "bottom": 0.20, "left": 0.05, "right": 0.15}, "max_duration_s": 180.0,
                "audio_kbps": 384},
     "tiktok": {"safe_zone": {"top": 0.14, "bottom": 0.22, "left": 0.06, "right": 0.15}, "max_duration_s": 600.0},
+    "youtube": {"aspects": ["16:9"], "safe_zone": {"top": 0.05, "bottom": 0.12, "left": 0.05, "right": 0.05},
+                "max_duration_s": 900.0, "audio_kbps": 384},
+    "feed": {"aspects": ["4:5", "1:1"], "safe_zone": {"top": 0.05, "bottom": 0.05, "left": 0.08, "right": 0.08},
+             "safe_zones": {"1:1": {"top": 0.05, "bottom": 0.05, "left": 0.05, "right": 0.05}},
+             "max_duration_s": 140.0},
+    "master": {"aspects": "any", "safe_zone": {"top": 0.05, "bottom": 0.05, "left": 0.05, "right": 0.05},
+               "max_duration_s": 3600.0},
 }
 PlatformName = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_-]{0,31}$")]
 Blend = Literal["none", "blend", "mci"]
 
 
+class OutputConfig(BaseModel):
+    """Output formats (Plan 5): the default for new plans, and each format's frame size."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    default_aspect: Aspect = DEFAULT_ASPECT  # what `editz run` plans for without --aspects (a plan file says its own)
+    short_side: int = Field(1080, ge=64, le=4096, multiple_of=2)  # formats without a sizes entry: this short side
+    sizes: dict[Aspect, Size] = Field(default_factory=dict, validate_default=True)  # "16:9" = "1920x1080"
+
+    @field_validator("sizes", mode="before")
+    @classmethod
+    def _merge_sizes(cls, value):
+        """[output.sizes] "16:9" = "1280x720" changes that format only; the others keep their defaults."""
+        if not isinstance(value, dict):
+            return value
+        given: dict = {}
+        for key, size in value.items():
+            name = check_aspect(key)
+            if name in given:
+                raise ValueError(f"[output.sizes] gives {name} twice ({key!r} is {name})")
+            given[name] = size
+        return {**DEFAULT_SIZES, **given}
+
+    @model_validator(mode="after")
+    def _sizes_match(self) -> "OutputConfig":
+        for aspect, size in self.sizes.items():
+            check_size_matches(aspect, size)
+        return self
+
+    def size(self, aspect: str) -> tuple[int, int]:
+        return self.sizes.get(aspect) or derived_size(aspect, self.short_side)
+
+
 class ReframeConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    width: int = Field(1080, ge=16, multiple_of=2)
-    height: int = Field(1920, ge=16, multiple_of=2)
     interp: Literal["line", "cubic", "lanczos"] = "cubic"  # v360 interpolation
     angle_step: float = Field(0.05, ge=0.01, le=1.0)  # degrees: camera poses snap to this, so tiny drifts send no
     # v360 command (each costs a remap rebuild)
@@ -321,6 +404,7 @@ class Config(BaseModel):
     track: TrackConfig = TrackConfig()
     looks: LooksConfig = LooksConfig()
     text: TextConfig = TextConfig()
+    output: OutputConfig = OutputConfig()
     reframe: ReframeConfig = ReframeConfig()
     compose: ComposeConfig = ComposeConfig()
     placement: PlacementConfig = PlacementConfig()
@@ -328,13 +412,29 @@ class Config(BaseModel):
     run: RunConfig = RunConfig()
     platforms: dict[PlatformName, PlatformConfig] = Field(default_factory=dict, validate_default=True)
 
+    @model_validator(mode="before")
+    @classmethod
+    def _moved_sizes(cls, data):
+        """Frame sizes moved to [output.sizes] in Plan 5: say so instead of 'extra inputs are not permitted'."""
+        if not isinstance(data, dict):
+            return data
+        tables = [("[reframe]", data.get("reframe"))] + [(f"[platforms.{n}]", p) for n, p in
+                                                          (data.get("platforms") or {}).items()]
+        for where, table in tables:
+            if isinstance(table, dict) and ({"width", "height"} & set(table)):
+                raise ValueError(f"{where} width/height moved to [output.sizes] (one size per format, e.g. "
+                                 '"9:16" = "1080x1920"); an export\'s size is its format\'s size')
+        return data
+
     @field_validator("platforms", mode="before")
     @classmethod
     def _merge_platform_defaults(cls, value):
         """[platforms.reels.safe_zone] top = 0.1 changes only that key; other platforms keep their defaults."""
         if not isinstance(value, dict):
             return value
-        merged = {name: {**p, "safe_zone": dict(p["safe_zone"])} for name, p in DEFAULT_PLATFORMS.items()}
+        merged = {name: {**p, "safe_zone": dict(p["safe_zone"]),
+                         "safe_zones": {a: dict(z) for a, z in p.get("safe_zones", {}).items()}}
+                  for name, p in DEFAULT_PLATFORMS.items()}
         for name, p in value.items():
             if isinstance(p, PlatformConfig):
                 p = p.model_dump()
@@ -343,7 +443,13 @@ class Config(BaseModel):
                 continue
             base = merged.get(name, {})
             zone = {**base.get("safe_zone", {}), **(p.get("safe_zone") or {})}
-            merged[name] = {**base, **p, "safe_zone": zone}
+            zones = {a: dict(z) for a, z in base.get("safe_zones", {}).items()}
+            for a, z in (p.get("safe_zones") or {}).items():
+                zones[a] = {**zones.get(a, {}), **(z.model_dump() if isinstance(z, SafeZone) else z)}
+            if "aspects" in p:  # a platform's own format list drops the default zones of formats it no longer has
+                keep = p["aspects"][1:] if isinstance(p["aspects"], list) else []
+                zones = {a: z for a, z in zones.items() if a in keep}
+            merged[name] = {**base, **p, "safe_zone": zone, "safe_zones": zones}
         return merged
 
 
