@@ -83,6 +83,7 @@ if [ "$MODE" = binary ]; then
 fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/editz-install.XXXXXX")"
+STAGING=""
 trap 'rm -rf "$TMP"' EXIT
 
 # --- uv -------------------------------------------------------------------------------------------
@@ -196,7 +197,7 @@ sha256_of() {
 install_binary() { # install_binary <tag>
   local tag="$1" ver="${1#v}"
   local base="editz-${tag}-${TARGET}"
-  local dest="${PREFIX}/share/editz/${ver}" link="${PREFIX}/bin/editz"
+  local dest="${PREFIX}/share/editz/${ver}-<id>" link="${PREFIX}/bin/editz"
   if [ "$DRY_RUN" = 1 ]; then
     printf '[dry-run] download %s.tar.gz (+ .sha256) for %s\n' "$base" "$tag"
     printf '[dry-run] verify sha256, unpack to %s, link %s -> %s/editz-bin\n' "$dest" "$link" "$dest"
@@ -207,43 +208,41 @@ install_binary() { # install_binary <tag>
   local want got
   want="$(cut -d' ' -f1 "$TMP/${base}.tar.gz.sha256")"
   got="$(sha256_of "$TMP/${base}.tar.gz")"
-  [ -n "$want" ] && [ "$want" = "$got" ] || die "sha256 mismatch for ${base}.tar.gz (expected ${want:-<none>}, got ${got})"
+  if [ -z "$want" ] || [ "$want" != "$got" ]; then
+    die "sha256 mismatch for ${base}.tar.gz (expected ${want:-<none>}, got ${got})"
+  fi
   log "sha256 ok"
   mkdir -p "$TMP/unpack" "${PREFIX}/share/editz" "${PREFIX}/bin"
   tar -xzf "$TMP/${base}.tar.gz" -C "$TMP/unpack"
   [ -x "$TMP/unpack/${base}/editz-bin" ] || die "tarball has no ${base}/editz-bin"
-  # Stage next to the destination and prove the candidate runs BEFORE touching the installed version or launcher,
-  # so a failed (up)grade or reinstall leaves the working install exactly as it was.
-  local staging="${PREFIX}/share/editz/.staging-${ver}.$$" status=0 out
-  rm -rf "$staging"
-  mv "$TMP/unpack/${base}" "$staging"
-  if [ "$OS" = "Darwin" ]; then xattr -dr com.apple.quarantine "$staging" 2>/dev/null || true; fi
-  out="$("$staging/editz-bin" --version 2>&1)" || status=$?
+  # Every attempt gets its own immutable directory; a live install dir is never renamed or deleted. The only
+  # change to the installed state is one atomic rename of the launcher symlink, after the candidate has run.
+  local uniq final status=0 out previous=""
+  uniq="$(date +%Y%m%d%H%M%S).$$"
+  STAGING="${PREFIX}/share/editz/.staging-${uniq}"
+  trap 'rm -rf "$TMP" "${STAGING:-}"' EXIT   # cleans up only this run's own directories
+  mv "$TMP/unpack/${base}" "$STAGING"
+  if [ "$OS" = "Darwin" ]; then xattr -dr com.apple.quarantine "$STAGING" 2>/dev/null || true; fi
+  out="$("$STAGING/editz-bin" --version 2>&1)" || status=$?
   if [ "$status" != 0 ]; then
-    rm -rf "$staging"
     die "the downloaded editz failed to run (exit ${status}): ${out}. Your existing install was left untouched."
   fi
-  local previous=""
-  [ -L "$link" ] && previous="$(readlink "$link")"
-  rm -rf "${dest}.old"
-  [ -e "$dest" ] && mv "$dest" "${dest}.old"
-  mv "$staging" "$dest"
-  ln -sfn "${dest}/editz-bin" "${link}.new.$$"
-  mv -f "${link}.new.$$" "$link"   # rename(2): the launcher switches atomically
+  final="${PREFIX}/share/editz/${ver}-${uniq}"
+  mv "$STAGING" "$final"
+  STAGING=""
+  if [ -L "$link" ]; then previous="$(readlink "$link")"; fi
+  ln -s "${final}/editz-bin" "${link}.new.${uniq}"
+  mv -f "${link}.new.${uniq}" "$link"
   if [ ! -x "$link" ]; then
-    rm -rf "$dest"
-    [ -e "${dest}.old" ] && mv "${dest}.old" "$dest"
-    [ -n "$previous" ] && ln -sfn "$previous" "$link"
-    die "installed link ${link} does not resolve to an executable; rolled back"
+    if [ -n "$previous" ]; then ln -sfn "$previous" "$link"; fi
+    die "installed link ${link} does not resolve to an executable; restored the previous launcher"
   fi
-  rm -rf "${dest}.old"
-  case "$previous" in
-    "${PREFIX}/share/editz/"*/editz-bin)
-      old_dir="$(dirname "$previous")"
-      [ "$old_dir" = "$dest" ] || rm -rf "$old_dir" ;;
-    *) ;;
-  esac
-  log "installed ${dest} (linked ${link})"
+  # best effort, after success: drop version dirs the launcher no longer points at
+  local d
+  for d in "${PREFIX}"/share/editz/*; do
+    if [ -d "$d" ] && [ "$d" != "$final" ]; then rm -rf "$d" || true; fi
+  done
+  log "installed ${final} (linked ${link})"
   case ":$PATH:" in *":${PREFIX}/bin:"*) ;; *) warn "${PREFIX}/bin is not on PATH; add it to your shell profile" ;; esac
 }
 
