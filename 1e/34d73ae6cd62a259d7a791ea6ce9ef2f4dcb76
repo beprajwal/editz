@@ -1,0 +1,19 @@
+tests/test_agents_binding.py
+  s_8592c3d57b3ccd::t_61e9db7f907727 113-145
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1e34d73ae6cd62a259d7a791ea6ce9ef2f4dcb76",
+  "prompts": {},
+  "sessions": {
+    "s_8592c3d57b3ccd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a14fef-db9d-7ee1-8034-0241fde77e49",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}

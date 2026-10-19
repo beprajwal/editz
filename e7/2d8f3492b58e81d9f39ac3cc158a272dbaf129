@@ -1,0 +1,25 @@
+tests/test_agents_review_installed_paths.py
+  s_e84bd860941f2b::t_ca88d654ce6a17 11
+tests/test_agents_review_process.py
+  s_e84bd860941f2b::t_2783362d7e2064 2
+tests/test_agents_subscription_cost.py
+  s_e84bd860941f2b::t_436c1a5083614d 89-91,94-101
+tests/test_hermetic_tests.py
+  s_e84bd860941f2b::t_c1a2c7cb37105d 1-17
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e72d8f3492b58e81d9f39ac3cc158a272dbaf129",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
