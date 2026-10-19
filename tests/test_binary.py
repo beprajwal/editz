@@ -11,6 +11,7 @@ import pytest
 from media import click_track, equirect_clip, install_proxy, needs_ffmpeg, new_project, write_telemetry
 
 import editz
+import editz.beats as beats_mod
 from editz.candidates import load_candidates
 from editz.config import Config
 
@@ -39,7 +40,7 @@ def cli(tmp_path: Path):
     work = tmp_path / "run"
     work.mkdir()
     cfg = work / "config.toml"
-    cfg.write_text(f'[paths]\nprojects_dir = "{tmp_path / "projects"}"\nluts_dir = "{work / "luts"}"\n'
+    cfg.write_text(f'[music]\nbeat_backend = "editz"\n[paths]\nprojects_dir = "{tmp_path / "projects"}"\nluts_dir = "{work / "luts"}"\n'
                    f'music_dir = "{work / "music"}"\nmodels_dir = "{work / "models"}"\nfonts_dir = "{work / "fonts"}"\n')
     env = {**os.environ, "EDITZ_CONFIG": str(cfg), "NO_COLOR": "1", "COLUMNS": "200"}
 
@@ -79,21 +80,26 @@ def test_packaged_assets_are_bundled(cli):
 
 
 @needs_ffmpeg
-def test_beats_librosa_in_the_binary_match_the_python_install(cli, tmp_path: Path):
-    """librosa/numba inside the binary must give the same grid as the normal Python install."""
+def test_beats_in_the_binary_match_the_python_install(cli, tmp_path: Path):
+    """The binary and the Python install run the same numpy backend: same backend, analysis version and grid."""
     import sys
 
     track = click_track(tmp_path / "click.wav", bpm=120.0, seconds=16.0, drop_at=8.0)
     data = json.loads(cli("beats", str(track)).stdout)
     assert abs(data["bpm"] - 120.0) <= 0.5 and len(data["beats"]) > 25
-    ref_dir = tmp_path / "ref"
-    ref_dir.mkdir()
-    ref = subprocess.run([sys.executable, "-m", "editz", "beats", str(track)], cwd=ref_dir, capture_output=True, text=True,
-                         env={**os.environ, "EDITZ_CONFIG": ""}, check=True)
-    expected = json.loads(ref.stdout)
+
+    ref = tmp_path / "ref"  # a separate, explicit config and fresh dirs: nothing shared with the checkout or the binary
+    ref.mkdir()
+    cfg = ref / "config.toml"
+    cfg.write_text(f'[music]\nbeat_backend = "editz"\n[paths]\nmusic_dir = "{ref / "music"}"\n'
+                   f'projects_dir = "{ref / "projects"}"\nluts_dir = "{ref / "luts"}"\nmodels_dir = "{ref / "models"}"\n'
+                   f'fonts_dir = "{ref / "fonts"}"\n')
+    r = subprocess.run([sys.executable, "-m", "editz", "beats", str(track)], cwd=ref,
+                       env={**os.environ, "EDITZ_CONFIG": str(cfg)}, capture_output=True, text=True, check=True)
+    expected = json.loads(r.stdout)
+    assert (data["backend"], data["version"]) == (expected["backend"], expected["version"]) == ("editz", beats_mod.ANALYSIS_VERSION)
     for key in ("bpm", "beats", "downbeats", "drops"):
-        if key in expected:
-            assert data[key] == pytest.approx(expected[key], abs=0.02), key
+        assert data[key] == pytest.approx(expected[key], abs=0.005), key
 
 
 @needs_ffmpeg
