@@ -1,5 +1,5 @@
 """Independent non-network regressions for Plan 4's CLI subprocess supervisor.
-Run with PYTHONPATH=<editz-wt-4> <venv>/python -m pytest thisfile -q.
+Run with `uv run pytest tests/test_agents_review_process.py -q`.
 Every spawned process has a bounded external watchdog and is cleaned up in finally.
 """
 import json

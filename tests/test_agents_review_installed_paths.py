@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-SOURCE = Path('/Users/prajwalrajbasnet/projects/mine/editz-wt-4/editz')
+SOURCE = Path(__file__).resolve().parents[1] / "editz"
 
 @pytest.fixture
 def installed(tmp_path):
