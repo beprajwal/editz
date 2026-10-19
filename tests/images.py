@@ -15,7 +15,7 @@ SOURCES = {
     "testsrc2": "testsrc2=s={w}x{h}",
     "bars": "smptehdbars=s={w}x{h}",
     # explicit colours, endpoints and speed=0: with only a seed, `gradients` differs run to run
-    "gradient": "gradients=s={w}x{h}:c0=0x1b2a49:c1=0xf2c38b:c2=0xd1495b:c3=0x00798c:n=4:x0=0:y0=0:x1={w}:y1={h}:speed=0",
+    "gradient": "gradients=s={w}x{h}:c0=0x1b2a49:c1=0xf2c38b:c2=0xd1495b:c3=0x00798c:n=4:x0=0:y0=0:x1={w}:y1={h}:speed=0.00001",
     "noise": "color=c=gray:s={w}x{h},noise=alls=100:allf=u",
 }
 
