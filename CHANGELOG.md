@@ -28,6 +28,7 @@ First tagged release.
 
 ### Fixed
 
+- Peak picking treats a run of equal scores as one plateau, so float noise at the end of a flat descending tail no longer adds a spurious highlight window (differed between FFmpeg builds); candidates are recomputed on resume (`CANDIDATES_VERSION` 3).
 - Linux portability: `gradients speed=0` is out of range on ffmpeg 6.1; source-extension detection no longer depends on `Path.suffix` semantics of dotted names (changed in Python 3.14).
 - Stage completion is verified against artifacts; untrusted retry notes and tool results; unknown cost is never free.
 - Forced scout rescoring, send-back hygiene, budget hard stop, scout cache, compose send-back and resume hints.

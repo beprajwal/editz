@@ -56,6 +56,25 @@ def engine_name(cli: str, run: Runner) -> str:
     return ", ".join(parts)
 
 
+def _bytes(size: str) -> int:
+    return int(size[:-1]) * {"k": 1 << 10, "m": 1 << 20, "g": 1 << 30}[size[-1].lower()]
+
+
+def resource_check(cli: str, cfg: SdkConfig, run: Runner) -> Check:
+    """docker/podman reject --cpus above the VM's CPU count; --memory above the VM's RAM gets OOM-killed."""
+    code, out = run([cli, "info", "--format", "{{.NCPU}} {{.MemTotal}}"], PROBE_TIMEOUT)
+    parts = out.split()
+    if code != 0 or len(parts) != 2 or not all(p.isdigit() for p in parts):
+        return Check("engine resources", True, "could not read the engine's CPU/memory")
+    ncpu, mem = int(parts[0]), int(parts[1])
+    problems = []
+    if cfg.cpus > ncpu:
+        problems.append(f"[sdk] cpus = {cfg.cpus} but the engine has {ncpu}: set cpus = {ncpu} or give the VM more")
+    if _bytes(cfg.memory) > mem:
+        problems.append(f"[sdk] memory = {cfg.memory} but the engine has {mem >> 30}g: lower it or give the VM more")
+    return Check("engine resources", not problems, "; ".join(problems) or f"{ncpu} CPUs, {mem >> 30}g")
+
+
 def engine_unreachable_hint(cli: str, system: str) -> str:
     if system == "Darwin":
         return f"`{cli} info` failed: start Docker Desktop, `colima start`, or OrbStack"
@@ -118,6 +137,7 @@ def run_checks(
             detail = engine_name(cli, run)
             context = detail.lower()
             checks.append(Check(f"{cli} engine", True, detail))
+            checks.append(resource_check(cli, cfg, run))
         else:
             checks.append(Check(f"{cli} engine", False, engine_unreachable_hint(cli, system)))
 
