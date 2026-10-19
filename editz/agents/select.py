@@ -18,10 +18,36 @@ from pathlib import Path
 from editz.agents.binding import AGENTS
 from editz.agents.external import find_cli
 from editz.agents.runner import AgentCall, AgentFailed, RunOutcome
-from editz.config import Config
+from editz.config import Config, configured_prices
 
 RUNNERS = ("auto", "claude-code", "codex", "sdk", "interactive")
 PROBE_TIMEOUT = 20
+
+
+def claude_auth(ok: bool, data: dict, environ: dict[str, str]) -> str:
+    """`claude auth status --json`: a claude.ai (OAuth) login on Anthropic's own API is a subscription; any other
+    named method is billed per call; a third-party provider or a token/key in the environment is not trusted."""
+    if not ok:
+        return "unknown"
+    if any(environ.get(k) for k in ("ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN", "CLAUDE_CODE_USE_BEDROCK",
+                                    "CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_USE_FOUNDRY")):
+        return "unknown"
+    method, provider = data.get("authMethod"), data.get("apiProvider")
+    if not method:
+        return "unknown"
+    return "subscription" if method == "claude.ai" and provider in (None, "firstParty") else "api_key"
+
+
+def codex_auth(ok: bool, out: str, environ: dict[str, str]) -> str:
+    """`codex login status`: "Logged in using ChatGPT" is a subscription, "... using an API key" is billed."""
+    low = out.lower()
+    if not ok:
+        return "unknown"
+    if "api key" in low:
+        return "api_key"
+    if "chatgpt" in low and not any(environ.get(k) for k in ("CODEX_API_KEY", "OPENAI_API_KEY")):
+        return "subscription"
+    return "unknown"
 
 
 @dataclass
@@ -32,6 +58,7 @@ class Probe:
     run: Callable[[list[str]], tuple[int, str]] | None = None
     environ: dict[str, str] = field(default_factory=lambda: dict(os.environ))
     _cache: dict[str, tuple[bool, str]] = field(default_factory=dict)
+    _auth: dict[str, str] = field(default_factory=dict)
 
     def _run(self, argv: list[str]) -> tuple[int, str]:
         if self.run is not None:
@@ -55,6 +82,7 @@ class Probe:
                     data = {}
                 ok = code == 0 and data.get("loggedIn") is True
                 how = data.get("authMethod") or "unknown"
+                self._auth["claude"] = claude_auth(ok, data, self.environ)
                 self._cache["claude"] = (ok, f"logged in ({how})" if ok else "not logged in: run `claude auth login`")
         return self._cache["claude"]
 
@@ -66,9 +94,17 @@ class Probe:
             else:
                 code, out = self._run([exe, "login", "status"])
                 ok = code == 0 and "logged in" in out.lower() and "not logged in" not in out.lower()
+                self._auth["codex"] = codex_auth(ok, out, self.environ)
                 self._cache["codex"] = (ok, out.strip().splitlines()[-1] if ok and out.strip() else
                                         "not logged in: run `codex login`")
         return self._cache["codex"]
+
+    def auth(self, name: str) -> str:
+        """How `claude` or `codex` is logged in, detected now (a Probe is built per run, nothing is cached across
+        runs): "subscription" only when positively confirmed, "api_key" when it is an API-key/console login,
+        else "unknown". Only "subscription" makes a call $0 (editz/agents/pricing.py)."""
+        (self.claude if name == "claude" else self.codex)()
+        return self._auth.get(name, "unknown")
 
     def api_key(self) -> tuple[bool, str]:
         ok = bool(self.environ.get("ANTHROPIC_API_KEY"))
@@ -125,8 +161,9 @@ class RoutedRunner:
         return self.runner_for(call.agent).run(call, workdir)
 
 
-def make_runner(name: str, cfg: Config, project_root: Path | None = None):
-    """The runner object for a name; raises AgentFailed with an install/login hint when it can't run."""
+def make_runner(name: str, cfg: Config, project_root: Path | None = None, probe: Probe | None = None):
+    """The runner object for a name; raises AgentFailed with an install/login hint when it can't run. The login's
+    billing (subscription or API key) is detected here, so once per run, and decides how calls are charged."""
     if name == "sdk":
         from editz.agents.sdk import SdkRunner
 
@@ -134,11 +171,15 @@ def make_runner(name: str, cfg: Config, project_root: Path | None = None):
     if name == "claude-code":
         from editz.agents.claudecode import ClaudeCodeRunner
 
-        return ClaudeCodeRunner(prices=cfg.agents.prices)
+        auth = (probe or SYSTEM_PROBE()).auth("claude")
+        return ClaudeCodeRunner(prices=configured_prices(cfg) if auth == "subscription" else cfg.agents.prices,
+                                auth=auth)
     if name == "codex":
         from editz.agents.codex import CodexRunner
 
-        return CodexRunner({a: getattr(cfg.agents, a).codex_model for a in AGENTS}, prices=cfg.agents.prices)
+        auth = (probe or SYSTEM_PROBE()).auth("codex")
+        return CodexRunner({a: getattr(cfg.agents, a).codex_model for a in AGENTS},
+                          prices=configured_prices(cfg) if auth == "subscription" else cfg.agents.prices, auth=auth)
     if name == "interactive":
         from editz.agents.interactive import InteractiveRunner
 

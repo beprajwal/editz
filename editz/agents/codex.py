@@ -20,9 +20,12 @@ model reaches tools through Codex's code-mode host; apply_patch and the MCP reso
 switch turns them off): the read-only sandbox and approval "never" block apply_patch, and editz serves no
 resources. Network stays off in the read-only sandbox.
 
-Costs: a Codex login reports tokens, not dollars. Unknown cost is never free: each call is charged tokens x
-[agents.prices][model] (cost_source "estimated") or, when the model has no price, the call's cap ("cap"), so
-the run's dollar budget always advances. Tokens count against [agents] max_tokens_per_run; per call, time and
+Costs: Codex reports tokens, never dollars. Only a login detected as ChatGPT (`codex login status`, run by
+editz.agents.select when the run starts) is a SUBSCRIPTION, not billed per call; with an API-key login, or when the
+login can't be identified, every call is billed in dollars: tokens x [agents.prices], else the call's cap (never
+$0). On a ChatGPT login unless the user priced the model in [agents.prices] a call is $0 billed (cost_source "subscription") and the
+dollar budget does not move; with a price it is tokens x price ("estimated") and the dollar budget applies (a
+call that timed out or died without usage is then charged the call's cap). Tokens count against [agents] max_tokens_per_run; per call, time and
 tool turns are capped (the MCP server refuses tools after max_turns - 1 calls, keeping the last for
 submit_result) and [agents.<name>] max_tokens is checked when the turn ends (Codex reports usage only then).
 """
@@ -32,7 +35,7 @@ from pathlib import Path
 
 from editz.agents.external import (find_cli, finish_session, grace_note, prepare, run_process, server_command,
                                   server_env, tokens)
-from editz.agents.pricing import charge_unreported
+from editz.agents.pricing import charge
 from editz.agents.served import close_session, mark_grace
 from editz.agents.runner import SUBMIT, AgentCall, AgentFailed, CallUsage, ImageBlock, RunOutcome, scrub
 
@@ -43,7 +46,7 @@ DISABLED = ("shell_tool", "unified_exec", "view_image", "multi_agent", "apps", "
             "browser_use", "computer_use", "in_app_browser", "sleep_tool", "goals", "tool_suggest", "skill_search",
             "hooks", "memories")
 ALLOWED_ITEMS = ("agent_message", "reasoning", "mcp_tool_call", "error", "todo_list")
-NOTE = "Codex login: tokens only; cost {how}"
+NOTE = "Codex login: tokens only; {how}"
 
 
 def _toml_str(text: str) -> str:
@@ -156,13 +159,14 @@ class CodexRunner:
     name = "codex"
 
     def __init__(self, models: dict[str, str | None] | None = None, exe: str | None = None,
-                 environ: dict[str, str] | None = None, prices: dict | None = None):
+                 environ: dict[str, str] | None = None, prices: dict | None = None, auth: str = "unknown"):
         self.exe = exe or find_cli(CODEX)
         if self.exe is None:
             raise AgentFailed("the codex runner needs the Codex CLI: `codex` is not on PATH")
         self.models = models or {}
         self.environ = environ
         self.prices = prices or {}
+        self.auth = auth  # subscription | api_key | unknown (only subscription is $0)
 
     def run(self, call: AgentCall, workdir: Path) -> RunOutcome:
         import os
@@ -182,14 +186,10 @@ class CodexRunner:
         text = "\n".join(events.texts)
         model = self.models.get(call.agent) or "codex-default"
         u = events.usage
-        if proc.timed_out or not events.completed:  # usage unknown: charge the cap
-            u.cost_usd, u.cost_source = call.max_usd, "cap"
-        else:
-            charge_unreported(u, model, self.prices, call.max_usd)
-            if u.cost_source == "sdk":  # no tokens at all: nothing was spent
-                u.cost_source = "estimated"
-        how = {"cap": "unknown, charged the call's cap", "estimated": "estimated from [agents.prices]"}[u.cost_source]
-        common = dict(note=NOTE.format(how=how), runner=self.name, model=model)
+        charge(u, self.auth, model, self.prices, call.max_usd, lost=proc.timed_out or not events.completed)
+        how = {"cap": "usage unknown: charged the call's cap", "estimated": "cost estimated from [agents.prices]",
+               "subscription": "not billed per call (subscription)"}[u.cost_source]
+        common = dict(note=NOTE.format(how=how), runner=self.name, model=model, auth=self.auth)
         if proc.timed_out:
             grace = grace_note(call, workdir)
             return RunOutcome("error_timeout", u, tools, text, f"no result within {call.timeout_s}s", is_error=True,

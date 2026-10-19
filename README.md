@@ -152,11 +152,21 @@ their installers' usual folders, the MCP server is editz itself (`editz mcp-serv
 standalone binary needs nothing extra), and `editz agents check` runs `editz mcp-serve --selftest`.
 
 Budgets are hard stops per run (`[agents] max_usd_per_run`, `max_tokens_per_run`) and per call (`max_usd`,
-`max_tokens`, `max_turns`, `timeout_s`). The dollars are estimates: the SDK's (sdk), Claude Code's list-price
-figure (claude-code; a subscription isn't billed per call), or, for calls that report tokens but no cost
-(codex), tokens × `[agents.prices]`, else the call's whole `max_usd`: unknown cost is never free.
-`usage.json` records each call's `cost_source`. Interactive sessions report nothing to editz; their own
-limits apply. `editz agents check` prints all of this for your config. Using a consumer subscription or login through automated, headless CLI calls may be
+`max_tokens`, `max_turns`, `timeout_s`). What they mean depends on the runner:
+
+| Runner | Dollars | Hard limits |
+| --- | --- | --- |
+| `sdk` (API key, billed per call) | the SDK's estimate; if missing, tokens × `[agents.prices]`, else the call's whole `max_usd`: unknown cost is never free | dollars, tokens, turns, time |
+| `claude-code`, `codex` with a login **confirmed as a subscription** (claude.ai / ChatGPT) | `$0` billed per call (`cost_source: "subscription"`) unless you price the model in `[agents.prices]`: then tokens × price (`"estimated"`) also counts against the dollar budget | tokens (`max_tokens`, `max_tokens_per_run`), turns, time; plus dollars if priced |
+| `claude-code`, `codex` with an API-key or unidentified login | billed like `sdk`: the CLI's figure, else tokens × `[agents.prices]`, else the call's whole `max_usd`; `cost_source` is `estimated` or `cap`, never `$0` | dollars, tokens, turns, time |
+| `interactive` | not counted: editz can't see the session | the session's own limits |
+
+editz detects each run, from `claude auth status` and `codex login status`, whether the login is a subscription,
+an API key (`api_key`) or unknown; only a positively confirmed subscription is `$0` (it never charges the
+per-call dollar cap for an unpriced model, which would stop a run early for no real cost). `usage.json` records
+each call's `cost_source` and `auth` (`subscription`, `api_key`, `unknown`), and `editz agents check` shows both
+the billing of each login and these semantics. Only prices you write in `[agents.prices]` count as yours for a
+subscription. `editz agents check` prints all of this for your config. Using a consumer subscription or login through automated, headless CLI calls may be
 governed by the provider's terms of use and plan limits; check Anthropic's and OpenAI's current terms for your
 plan before relying on it.
 

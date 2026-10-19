@@ -38,10 +38,16 @@ def _libass() -> bool:
         return False
 
 
+STATUS = {("claude-code", "subscription"): '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty"}',
+          ("claude-code", "api_key"): '{"loggedIn": true, "authMethod": "console", "apiProvider": "firstParty"}',
+          ("codex", "subscription"): "Logged in using ChatGPT",
+          ("codex", "api_key"): "Logged in using an API key"}
+
+
 @pytest.mark.libass
 @pytest.mark.skipif(not _libass(), reason="needs an ffmpeg with libass (brew install ffmpeg-full)")
-@pytest.mark.parametrize("cli", ["claude-code", "codex"])
-def test_editz_run_end_to_end_through_a_fake_cli(cli, tmp_path: Path, built: Path, fake, monkeypatch):
+@pytest.mark.parametrize("cli,auth", list(STATUS))
+def test_editz_run_end_to_end_through_a_fake_cli(cli, auth, tmp_path: Path, built: Path, fake, monkeypatch):
     import os
 
     from agentfix import fake_engines, write_config
@@ -59,7 +65,12 @@ def test_editz_run_end_to_end_through_a_fake_cli(cli, tmp_path: Path, built: Pat
     monkeypatch.setenv("PATH", str(Path(exe).parent) + os.pathsep + os.environ["PATH"])
     monkeypatch.setenv("EDITZ_CONFIG", str(write_config(tmp_path / "w")))
     monkeypatch.setattr(cli_agents, "ENGINES", fake_engines(tmp_path / "w"))
-    # codex reports no cost and the test config prices no codex model: each call is charged its cap
+    import editz.agents.select as select
+
+    status = STATUS[(cli, auth)]  # what `claude auth status --json` / `codex login status` print, detected per run
+    monkeypatch.setattr(select, "SYSTEM_PROBE", lambda: select.Probe(
+        which=lambda n: f"/bin/{n}", run=lambda argv: (0, status), environ={}))
+    # the test config prices no model
     r = CliRunner().invoke(app, ["run", "trip", "--runner", cli, "--auto", "--length", "6", "--platforms", "reels",
                                  "--budget-usd", "20"])
     assert r.exit_code == 0, r.output
@@ -67,7 +78,10 @@ def test_editz_run_end_to_end_through_a_fake_cli(cli, tmp_path: Path, built: Pat
     usage = json.loads(next((project.root / "runs").glob("*/usage.json")).read_text())
     assert [c["agent"] for c in usage["calls"]] == ["scout", "director", "colorist", "cameraman", "colorist", "qa"]
     assert {c["runner"] for c in usage["calls"]} == {cli} and all(c["accepted"] for c in usage["calls"])
-    assert {c["cost_source"] for c in usage["calls"]} == {"subscription" if cli == "claude-code" else "cap"}
-    assert usage["total_usd"] > 0  # never free
+    assert {c["auth"] for c in usage["calls"]} == {auth} and usage["total_tokens"] > 0
+    if auth == "subscription":  # confirmed: $0 billed, tokens are the limit
+        assert {c["cost_source"] for c in usage["calls"]} == {"subscription"} and usage["total_usd"] == 0.0
+    else:  # an API-key login is billed: never $0
+        assert "subscription" not in {c["cost_source"] for c in usage["calls"]} and usage["total_usd"] > 0
     assert usage["calls"][1]["tool_calls"] == ["beats", "check_plan", "submit_result"]
     assert next((project.root / "reels/1/final").glob("gen-*/export.json")).is_file()

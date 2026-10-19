@@ -1,9 +1,10 @@
 """Token and cost accounting per agent call -> runs/<ts>/usage.json, with hard per-run budgets.
 
-Costs are client-side estimates, not billing data: the Agent SDK's and Claude Code's total_cost_usd (on a Claude
-subscription nothing is billed per call). Unknown cost is never free: a call that used tokens but reported no
-cost (always for Codex) is charged tokens x [agents.prices] or its cap (editz/agents/pricing.py; each call's
-cost_source says which). The dollar cap is
+Costs are client-side estimates, not billing data. The API-key sdk runner never treats unknown cost as free: a
+call that used tokens but reported no cost is charged tokens x [agents.prices] or its cap (editz/agents/pricing.py;
+each call's cost_source says which). Subscription runners (claude-code, codex) are $0 per call
+(cost_source "subscription") unless the user priced the model, then tokens x price ("estimated"); their hard
+limits are tokens, turns and time. The dollar cap is
 enforced twice: no call starts once the run has spent its budget, and every call gets max_budget_usd =
 min(the agent's per-call cap, what is left), so a call stops itself near the remaining budget. The token cap
 ([agents] max_tokens_per_run, input + output + cache writes) stops new calls for every runner.
@@ -40,12 +41,13 @@ class CallRecord(BaseModel):
     cache_read_tokens: int
     cache_write_tokens: int
     turns: int
-    cost_source: str = "sdk"  # sdk | subscription | estimated | cap: never "free" when tokens were used
+    cost_source: str = "sdk"  # sdk | subscription ($0, tokens are the limit) | estimated | cap (sdk: never free)
     images: int
     tool_calls: list[str]
     is_error: bool = False  # the SDK reported an error result (or the session died before one)
     note: str | None = None  # e.g. "cost not reported: charged the call's cap"
     runner: str | None = None  # sdk, claude-code, codex or interactive (None: a test runner)
+    auth: str | None = None  # subscription | api_key | unknown: the login's billing, detected for this run
     duration_s: float
     started_at: datetime
 
@@ -81,6 +83,14 @@ class Ledger:
         may overshoot; keeping RESERVE of the run's budget out of the cap makes the run total overshoot less."""
         reserve = self.data.max_usd * RESERVE
         return round(min(per_call, max(0.01, self.remaining() - reserve)), 4)
+
+    def tokens_cap(self, per_call: int) -> int:
+        """A call's token cap: its own, and never more than the run has left (so a subscription run, whose dollars
+        stay at $0, still stops at [agents] max_tokens_per_run during a call, not only before the next one)."""
+        if self.data.max_tokens is None:
+            return per_call
+        left = max(1, self.data.max_tokens - self.data.total_tokens)
+        return min(per_call, left) if per_call else left
 
     def check(self, agent: str) -> None:
         """Refuse to start a call once the run's budget (dollars, or tokens) is spent."""

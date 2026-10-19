@@ -123,15 +123,21 @@ gl = "xvfb"                # "xvfb" (GLX on a virtual X server) or "egl" (surfac
 #                            #   codex: `codex exec` on your Codex login
 #                            #   sdk: Claude Agent SDK + ANTHROPIC_API_KEY (uv sync --extra agents)
 #                            #   interactive: your Claude Code / Codex session does the agent work (/editz-reel)
-# max_usd_per_run = 5.0      # hard stop for one `editz run` (or --budget-usd); dollars are estimates: the SDK's
-#                            # (sdk), Claude Code's list-price figure (claude-code; not billed per call on a
-#                            # subscription), tokens x price or the call's cap (codex); interactive isn't counted
+# max_usd_per_run = 5.0      # hard stop for one `editz run` (or --budget-usd). Dollars: the SDK's estimate (sdk;
+#                            # else tokens x price, else the call's cap); claude-code and codex are subscriptions:
+#                            # $0 unless the model is in [agents.prices]; interactive isn't counted
 # max_tokens_per_run = 5000000  # hard stop too: input + output + cache-write tokens of every call
-# Unknown cost is never free. A call whose runner reports tokens but no dollars (codex always; sdk or
-# claude-code if their figure is missing) is charged tokens x the model's [agents.prices] entry, or its full
-# max_usd when the model has none; usage.json says which (cost_source: sdk | subscription | estimated | cap).
-# The default table prices the two default Claude models. Setting [agents.prices] replaces that table, so list
-# the Claude models too, then add Codex models from OpenAI's current price list (USD per million tokens):
+# Unknown cost is never free on the API-key sdk runner: a call that reports tokens but no dollars is charged
+# tokens x the model's [agents.prices] entry, else its full max_usd. claude-code (Claude login) and codex
+# (ChatGPT login) are subscriptions, not billed per call: unless YOU list the model in [agents.prices] a call is
+# $0 (cost_source "subscription") and tokens (max_tokens, max_tokens_per_run), turns and time are the hard
+# limits; if you list it, the call is tokens x price ("estimated") and the dollar budget applies too (do this if
+# your login bills per call). editz detects per run whether the login is a subscription; an API-key or unknown
+# login is billed in dollars like sdk, never $0. usage.json says which (cost_source: sdk | subscription |
+# estimated | cap; auth: subscription | api_key | unknown).
+# The default table prices the two default Claude models for the sdk runner only (it is not "your" price for
+# the subscription runners). Setting [agents.prices] replaces that table, so list the Claude models too, then add
+# models from the providers' current price lists (USD per million tokens):
 # [agents.prices."gpt-6.1-sol"]
 # input = ...
 # output = ...

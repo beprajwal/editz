@@ -84,6 +84,7 @@ def test_agents_check_reports_without_calling(monkeypatch):
     assert "claude-code: `claude` is not on PATH" in r.output and "codex: `codex` is not on PATH" in r.output
     pytest.importorskip("claude_agent_sdk")
     assert r.exit_code == 0 and "claude-agent-sdk 0.2.163" in r.output
+    assert "budget semantics per runner:" in r.output and "$0 billed per call" in " ".join(r.output.split())
     monkeypatch.delenv("ANTHROPIC_API_KEY")
     assert runner.invoke(app, ["agents", "check"]).exit_code == 1
 
@@ -127,3 +128,19 @@ def test_agents_check_without_the_sdk_is_a_clean_failure(monkeypatch):
     result = runner.invoke(app, ["agents", "check"])
     assert "claude-agent-sdk" in result.output and "Traceback" not in result.output
     assert result.exit_code == 1
+
+
+def test_agents_check_shows_the_billing_of_each_login(monkeypatch):
+    import editz.agents.select as select
+
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-not-printed")
+    status = {"claude": (0, '{"loggedIn": true, "authMethod": "claude.ai", "apiProvider": "firstParty"}'),
+              "codex": (0, "Logged in using an API key")}
+    monkeypatch.setattr(select, "SYSTEM_PROBE", lambda: select.Probe(
+        which=lambda n: f"/bin/{n}", run=lambda argv: status[argv[0].rsplit("/", 1)[-1]], environ={}))
+    out = " ".join(runner.invoke(app, ["agents", "check"]).output.split())
+    assert "claude-code: logged in (claude.ai); billing: subscription" in out
+    assert "codex: Logged in using an API key; billing: api_key (not confirmed as a subscription" in out
+    assert "claude-code runner" in out  # auto picked it: its agents are shown as a subscription login
+    assert "subscription login" in out and "has no price in [agents.prices]: $0 billed per call" in out
+    assert "ONLY when the login is confirmed as a subscription" in out
