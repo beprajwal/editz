@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the standalone (Nuitka) editz binary for this OS/arch:
-#   scripts/build-binary.sh [--out dist] [--numba-disable-jit yes|no]
+#   scripts/build-binary.sh [--out dist]
 # Output: <out>/editz-vX.Y.Z-<macos|linux>-<arm64|x86_64>.tar.gz and a .sha256 next to it. The tarball unpacks to
 # editz-vX.Y.Z-<os>-<arch>/ holding the `editz-bin` executable (not `editz`: the package-data dir has that name)
 # plus its libraries. Install it with install.sh, Homebrew, or symlink editz-bin as `editz`.
@@ -12,14 +12,12 @@ main() {
 
   NUITKA_VERSION="4.3.1"
   out="dist"
-  numba_disable_jit="no"
-
+  
   while [ $# -gt 0 ]; do
     case "$1" in
       -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
       --out) out="${2:?--out needs a dir}"; shift 2 ;;
-      --numba-disable-jit) numba_disable_jit="${2:?}"; shift 2 ;;
-      *) echo "unknown option: $1" >&2; exit 2 ;;
+        *) echo "unknown option: $1" >&2; exit 2 ;;
     esac
   done
 
@@ -48,10 +46,7 @@ main() {
   uv build --wheel --out-dir "$work/wheel" "$root" >/dev/null
   echo "==> build env"
   uv venv -q --python 3.12 "$work/venv"
-  uv pip install -q --python "$work/venv/bin/python" "$work"/wheel/editz-*.whl "nuitka==${NUITKA_VERSION}" ordered-set zstandard 2>&1 | tail -1 || true
-
-  # librosa's numba functions (guvectorize/jit with cache=True) need their .py source to JIT at run time.
-  site="$("$work/venv/bin/python" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+  uv pip install -q --python "$work/venv/bin/python" "$work"/wheel/editz-*.whl "nuitka==${NUITKA_VERSION}" ordered-set zstandard
 
   printf 'from editz.cli import main\n\nmain()\n' > "$work/editz_entry.py"
 
@@ -61,10 +56,8 @@ main() {
     "$work/venv/bin/python" -m nuitka --standalone --assume-yes-for-downloads \
       --output-dir=build --output-filename=editz-bin \
       --include-package=editz --include-package-data=editz \
-      --include-package=librosa --include-package-data=librosa \
+      --nofollow-import-to=librosa,numba,scipy,sklearn,llvmlite \
       --include-package-data=pyarrow \
-      "--include-data-files=${site}/librosa/**/*.py=librosa/" \
-      "--module-parameter=numba-disable-jit=${numba_disable_jit}" \
       --noinclude-pytest-mode=nofollow --noinclude-setuptools-mode=nofollow \
       editz_entry.py
   )
