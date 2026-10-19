@@ -172,4 +172,52 @@ def test_successful_upgrade_switches_the_launcher_and_removes_the_old_version(sa
     assert result.returncode == 0, result.stdout + result.stderr
     assert subprocess.run([str(link), "--version"], capture_output=True, text=True).stdout.strip() == "0.1.1"
     assert not (prefix / "share/editz/0.1.0").exists()
-    assert sorted(p.name for p in (prefix / "share/editz").iterdir()) == ["0.1.1"]  # no staging leftovers
+    (current,) = (prefix / "share/editz").iterdir()  # the old version dir was garbage-collected; no staging leftovers
+    assert current.name.startswith("0.1.1-")
+
+
+def test_failed_same_version_directory_switch_preserves_launcher(sandbox):
+    """A filesystem error after candidate validation must not strand the live symlink."""
+    tmp_path, fakebin, env = sandbox
+    old = Path(env["EDITZ_PREFIX"]) / "share/editz/0.1.1/editz-bin"
+    old.parent.mkdir(parents=True)
+    executable(old, "echo OLD-WORKING")
+    link = Path(env["EDITZ_PREFIX"]) / "bin/editz"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(old)
+    executable(fakebin / "mv", """
+case "$1" in
+  */.staging-*) echo "simulated final rename failure" >&2; exit 73 ;;
+esac
+exec /bin/mv "$@"
+""")
+    result = run_installer(sandbox, "--version", TAG, url=local_release(tmp_path))
+    assert result.returncode != 0, result.stdout + result.stderr
+    still = subprocess.run([str(link), "--version"], capture_output=True, text=True)
+    assert link.exists() and still.returncode == 0 and still.stdout.strip() == "OLD-WORKING"
+    assert not [p for p in (Path(env["EDITZ_PREFIX"]) / "share/editz").iterdir() if p.name.startswith(".staging-")]
+
+
+@pytest.mark.parametrize("fail_at", [1, 2, 3, 4])
+@pytest.mark.parametrize("command", ["tar", "mv", "ln", "mkdir", "rm", "readlink", "date", "cut", "rmdir"])
+def test_installer_fault_injection_never_breaks_a_working_install(sandbox, command, fail_at):
+    """Make the Nth call of one command fail: whatever the installer does next, `editz --version` keeps working
+    (the old version, or the new one if the launcher switch completed)."""
+    tmp_path, fakebin, env = sandbox
+    prefix = Path(env["EDITZ_PREFIX"])
+    old = prefix / "share/editz/0.1.0/editz-bin"
+    old.parent.mkdir(parents=True)
+    executable(old, "echo 0.1.0")
+    link = prefix / "bin/editz"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(old)
+    real = subprocess.run(["which", command], capture_output=True, text=True, env={"PATH": "/usr/bin:/bin"}).stdout.strip()
+    counter = tmp_path / f"{command}.count"
+    executable(fakebin / command, f'''
+n=$(cat "{counter}" 2>/dev/null || echo 0); n=$((n + 1)); echo $n > "{counter}"
+if [ "$n" = "{fail_at}" ]; then echo "injected failure: {command} call {fail_at}" >&2; exit 74; fi
+exec {real} "$@"
+''')
+    run_installer(sandbox, "--version", TAG, url=local_release(tmp_path))
+    out = subprocess.run([str(link), "--version"], capture_output=True, text=True)
+    assert out.returncode == 0 and out.stdout.strip() in ("0.1.0", "0.1.1"), out.stdout + out.stderr

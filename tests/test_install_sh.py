@@ -181,7 +181,9 @@ def test_binary_install_into_prefix_is_idempotent(env):
         assert r.returncode == 0, r.stderr
         assert "sha256 ok" in r.stdout and "installed: 0.1.1" in r.stdout
     link = prefix / "bin" / "editz"
-    assert link.is_symlink() and link.resolve() == (prefix / "share/editz/0.1.1/editz-bin").resolve()
+    target = link.resolve()
+    assert link.is_symlink() and target.name == "editz-bin" and target.parent.name.startswith("0.1.1-")
+    assert [p.name for p in (prefix / "share/editz").iterdir()] == [target.parent.name]  # one install, no leftovers
     assert _uv_calls(env) == ""  # no uv in binary mode
 
 
