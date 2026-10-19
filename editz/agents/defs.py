@@ -9,7 +9,8 @@ editz/agents/prompts/ and each agent's tools (its binding kinds, editz/agents/bi
   `editz agents codex` declares them with `-c agents.editz-<agent>.config_file=...`; Codex roles inherit the
   parent session's tools, so the instructions name the agent's MCP server.
 
-`editz agents export-defs` writes both (and the repo's .mcp.json) into a workspace: the current folder or
+`editz agents export-defs` writes both, .mcp.json, the /editz-reel skill and AGENTS.md's editz section (all
+from package resources under editz/agents/prompts and editz/agents/session) into a workspace: the current folder or
 `--root`, never the installed package; `--check` fails when the files there differ (a test runs it on the repo).
 Everything is generated from package resources (importlib.resources), so it works the same from a wheel or the
 standalone binary. `editz agents codex` materializes the role files into a user cache instead (codex_roles()).
@@ -107,10 +108,39 @@ def server_command(root: Path) -> list[str] | None:
     return REPO_MCP_JSON if checkout() is not None and root.resolve() == checkout() else None
 
 
+SECTION = "## editz agents in a Codex session (interactive mode)"
+
+
+def session_text(name: str) -> str:
+    """editz/agents/session/<name>: the /editz-reel skill and the AGENTS.md section (package resources, so they
+    ship in the wheel and the standalone binary)."""
+    from importlib import resources
+
+    return (resources.files("editz.agents") / "session" / name).read_text(encoding="utf-8")
+
+
+def merged_agents_md(path: Path) -> str:
+    """AGENTS.md for a workspace: the packaged one when there is none; otherwise the existing file with only
+    editz's own section added or replaced (the user's other instructions stay untouched)."""
+    ours = session_text("AGENTS.md")
+    if not path.is_file():
+        return ours
+    have = path.read_text(encoding="utf-8")
+    section = ours[ours.index(SECTION):]
+    if SECTION in have:
+        start = have.index(SECTION)
+        end = have.find("\n## ", start + len(SECTION))
+        return have[:start] + section.rstrip("\n") + ("\n" + have[end:] if end != -1 else "\n")
+    return have.rstrip("\n") + "\n\n" + section
+
+
 def export(root: Path) -> dict[Path, str]:
     """The files for a workspace (a repo checkout or any folder you run Claude Code / Codex in). .mcp.json is
-    merged into whatever is there: only the editz_<agent> servers are added or replaced."""
-    out = {root / ".mcp.json": merged_mcp_json(root / ".mcp.json", server_command(root))}
+    merged into whatever is there: only the editz_<agent> servers are added or replaced; AGENTS.md likewise
+    only gets editz's section."""
+    out = {root / ".mcp.json": merged_mcp_json(root / ".mcp.json", server_command(root)),
+           root / ".claude" / "skills" / "editz-reel" / "SKILL.md": session_text("SKILL.md"),
+           root / "AGENTS.md": merged_agents_md(root / "AGENTS.md")}
     for a in AGENTS:
         out[root / ".claude" / "agents" / f"editz-{a}.md"] = claude_def(a)
         out[root / ".codex" / "agents" / f"editz-{a}.toml"] = codex_def(a)
