@@ -139,3 +139,37 @@ exit 0
     assert not formula.exists() or 'version "0.2.0-rc1"' not in formula.read_text(), (
         "RC was written into the stable Formula/editz.rb"
     )
+@pytest.mark.parametrize("old_version", ["0.1.0", "0.1.1"])
+def test_failed_upgrade_keeps_the_previously_working_launcher(sandbox, old_version):
+    tmp_path, _, env = sandbox
+    prefix = Path(env['EDITZ_PREFIX'])
+    old = prefix / f'share/editz/{old_version}/editz-bin'
+    old.parent.mkdir(parents=True)
+    executable(old, f'echo {old_version}')
+    link = prefix / 'bin/editz'
+    link.parent.mkdir(parents=True)
+    link.symlink_to(old)
+    url = local_release(tmp_path, 'echo "simulated dynamic-loader failure" >&2; exit 42')
+    result = run_installer(sandbox, '--version', TAG, url=url)
+    assert result.returncode != 0, result.stdout + result.stderr
+    still = subprocess.run([str(link), '--version'], capture_output=True, text=True)
+    assert still.returncode == 0 and still.stdout.strip() == old_version, (
+        'failed upgrade replaced the working launcher with the broken candidate: '
+        + str(link.resolve()) + '\n' + still.stdout + still.stderr
+    )
+
+
+def test_successful_upgrade_switches_the_launcher_and_removes_the_old_version(sandbox):
+    tmp_path, _, env = sandbox
+    prefix = Path(env["EDITZ_PREFIX"])
+    old = prefix / "share/editz/0.1.0/editz-bin"
+    old.parent.mkdir(parents=True)
+    executable(old, "echo 0.1.0")
+    link = prefix / "bin/editz"
+    link.parent.mkdir(parents=True)
+    link.symlink_to(old)
+    result = run_installer(sandbox, "--version", TAG, url=local_release(tmp_path))
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert subprocess.run([str(link), "--version"], capture_output=True, text=True).stdout.strip() == "0.1.1"
+    assert not (prefix / "share/editz/0.1.0").exists()
+    assert sorted(p.name for p in (prefix / "share/editz").iterdir()) == ["0.1.1"]  # no staging leftovers
