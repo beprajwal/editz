@@ -313,8 +313,9 @@ DOCS = {
                       "stitch-time result).",
     "look_preview": "Show a still in a library look (by name) or in a new look (LUT colour part + grain + "
                      "vignette), as compose will render it.",
-    "stitched_view": "Render the 9:16 view a keyframe would show: clip id, source time t, yaw, pitch and "
-                      "horizontal fov (stitched space).",
+    "stitched_view": "Render the view a keyframe would show: clip id, source time t, yaw, pitch and fov (the "
+                      "horizontal fov of a 9:16 frame, stitched space), in one of the reel's output formats (aspect, "
+                      "default: the reel's own).",
     "track_query": "Tracked subjects of a clip in stitched space: per track id, samples of [t, yaw, pitch, "
                     "width_deg, height_deg] (source seconds, degrees).",
     "check_plan": "Dry-run one ReelPlan: snaps its cuts to the beat grid and lists every problem submit_result "

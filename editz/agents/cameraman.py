@@ -3,7 +3,12 @@
 Coordinate contract (Plan 2b/2d): the agent only ever sees stitched space: an equirect overview of each
 clip's stitched frames, stitched_view renders and the track measured with `editz track --stitched`. The
 Scout hint is shown labelled as proxy space. editz, not the agent, fills each path's space, source,
-measured_on, stabilization and track fields from the stitched entry and its track file."""
+measured_on, stabilization and track fields from the stitched entry and its track file.
+
+Output formats (Plan 5): one path frames every format of the reel (editz.camera.lens adapts it). The binder's
+check refuses a path that loses a tracked subject in another format for more than framing.LOST_LIMIT of a clip
+(editz.framing) until the clip gives that format `overrides` keyframes. The reel's own format and its other
+formats travel in the binding params, so `editz mcp-serve` rebuilds the same tools and checks."""
 from dataclasses import dataclass
 
 from pydantic import ValidationError
@@ -17,11 +22,13 @@ from editz.agents.scout import hint_for
 from editz.agents.stills import StitchedClip, stitched_overview
 from editz.agents.tools import stitched_view_tool, summarise_track, track_query_tool
 from editz.edit import CameraFile, CameraPath, ReelPlan
+from editz.framing import LOST_LIMIT, lost_subjects
 from editz.fsutil import read_json
 from editz.reel import reel_dir
 from editz.track import TrackFile
 
-HELP = "Submit one camera path per clip: {clips: [{clip, keyframes, smoothing_s, subjects, reason}], notes}."
+HELP = ("Submit one camera path per clip: {clips: [{clip, keyframes, smoothing_s, subjects, overrides, reason}], "
+        "notes}.")
 SCALARS = (str, bool, int, float, type(None))
 
 
@@ -46,8 +53,12 @@ def run_cameraman(ctx: RunContext, reel: int, plan: ReelPlan, stitched: dict[str
         mid = (c.in_s + c.out_s) / 2
         images.append(image(stitched_overview(ctx.project, stitched[c.id], mid, out_dir / f"{c.id}-overview.png"),
                             f"{c.id} stitched overview at {mid:.2f}s"))
+    formats = plan.outputs()
+    others = (f" The reel is made in {plan.aspect} (frame for it) and also in {', '.join(formats[1:])}: editz adapts "
+              "your path to them; check them with stitched_view and give `overrides` only for a format that "
+              "loses the subject.") if len(formats) > 1 else ""
     content = [task(f"Frame the {len(plan.clips)} clips of reel {reel}. Each clip has an equirect overview of its "
-                    "stitched frames at mid-clip."), untrusted("clips", clips_data)]
+                    "stitched frames at mid-clip." + others), untrusted("clips", clips_data)]
     if feedback:
         content.append(feedback_block(feedback))
     content += images
@@ -56,7 +67,8 @@ def run_cameraman(ctx: RunContext, reel: int, plan: ReelPlan, stitched: dict[str
               "stitched": {k: {"key": v.key, "fps": v.fps, "f0": v.f0, "f1": v.f1} for k, v in stitched.items()},
               "tracks": {k: v.rel for k, v in tracks.items()},
               "stabilization": {k: {a: b for a, b in v.items() if isinstance(b, SCALARS)}
-                                for k, v in stabilization.items()}}
+                                for k, v in stabilization.items()},
+              "formats": formats}  # Plan 5: the reel's own format first
     req, bound = ctx.bound("cameraman", "cameraman", "cameraman", reel, content, Binding("cameraman", params), HELP)
     out = ctx.call(req)
     make_path = bound.state
@@ -72,6 +84,8 @@ def bind_cameraman(ctx: RunContext, tctx, params: dict) -> Bound:
     tracks = {k: ClipTrack(TrackFile.model_validate(read_json(ctx.project.root / rel)), rel)
               for k, rel in params["tracks"].items()}
     stabilization = params["stabilization"]
+    formats = params.get("formats") or [ctx.cfg.output.default_aspect]
+    tctx.aspect = formats[0]  # stitched_view's default format: the one this reel is composed for
 
     def make_path(x) -> CameraPath:
         c, tr = by_id[x.clip], tracks.get(x.clip)
@@ -79,7 +93,8 @@ def bind_cameraman(ctx: RunContext, tctx, params: dict) -> Bound:
                 if isinstance(v, SCALARS)}
         return CameraPath(space="stitched", source=c["source"], measured_on=stitched[x.clip].key,
                           stabilization=stab or None, keyframes=x.keyframes, smoothing_s=x.smoothing_s,
-                          track=tr.rel if tr else None, subjects=x.subjects if tr else None)
+                          track=tr.rel if tr else None, subjects=x.subjects if tr else None,
+                          overrides=x.overrides)
 
     def check(out: CameramanOutput) -> list[str]:
         errors = []
@@ -101,10 +116,21 @@ def bind_cameraman(ctx: RunContext, tctx, params: dict) -> Bound:
                 known = {t.id for t in tracks[x.clip].file.tracks}
                 if unknown := sorted(set(x.subjects) - known):
                     errors.append(f"clip {x.clip}: subjects {unknown} are not track ids ({sorted(known)})")
+            if extra := sorted(set(x.overrides) - set(formats[1:])):
+                errors.append(f"clip {x.clip}: overrides {extra} are not other formats of this reel ({formats[1:]})")
             try:  # the exact model that gets saved: its own rules (increasing t, ...) are the agent's to fix
-                make_path(x)
+                path = make_path(x)
             except ValidationError as e:
                 errors += [f"clip {x.clip}: {m}" for m in errors_of(e)]
+                continue
+            if x.clip in tracks and len(formats) > 1:
+                sc, tr = stitched[x.clip], tracks[x.clip].file
+                chosen = [t for t in tr.tracks if path.subjects is None or t.id in path.subjects]
+                times = [(sc.f0 + k) / sc.fps for k in range(sc.f1 - sc.f0)]
+                for fmt in formats[1:]:
+                    errors += [lost.message() for lost in lost_subjects(
+                        x.clip, path, chosen, tr.fps, times, sc.fps, formats[0], ctx.cfg.output.size(formats[0]), fmt,
+                        ctx.cfg.output.size(fmt), ctx.cfg.reframe.angle_step) if lost.share > LOST_LIMIT]
         if not errors:
             try:
                 CameraFile(version=1, reel=reel, clips={x.clip: make_path(x) for x in out.clips})
@@ -112,5 +138,6 @@ def bind_cameraman(ctx: RunContext, tctx, params: dict) -> Bound:
                 errors += errors_of(e)
         return errors
 
-    tools = [stitched_view_tool(tctx, stitched), track_query_tool(tctx, {k: v.file for k, v in tracks.items()})]
+    tools = [stitched_view_tool(tctx, stitched, formats),
+             track_query_tool(tctx, {k: v.file for k, v in tracks.items()})]
     return Bound(CameramanOutput, tools, check, make_path)
