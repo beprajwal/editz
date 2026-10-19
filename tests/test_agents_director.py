@@ -96,3 +96,16 @@ def test_director_needs_catalogs_and_candidates(tmp_path: Path, built: Path):
     (tmp_path / "music" / "music.json").write_text('{"version": 1, "tracks": []}')
     with pytest.raises(MusicError, match="music catalog is empty"):
         director.run_director(ctx, empty, [1], {})
+
+
+def test_a_brief_may_ask_for_a_reel_without_text(tmp_path: Path, built: Path):
+    project, cfg = copy_template(built, tmp_path)
+    plain = context(project, cfg, FakeRunner({}))
+    _, errs = checker(plain).one(_plan(project, cfg, cues=[], fonts=None), 1)
+    assert any("needs a hook cue" in e for e in errs)  # without a brief a reel still opens on a hook
+    briefed = context(project, cfg, FakeRunner({}), brief="No text at all, just the ride.")
+    _, errs = checker(briefed).one(_plan(project, cfg, cues=[], fonts=None), 1)
+    assert not any("hook" in e for e in errs), errs
+    _, errs = checker(briefed).one(_plan(project, cfg, cues=[{"role": "caption", "text": "hi", "start_s": 0,
+                                                              "end_s": 1}]), 1)
+    assert any("needs a hook cue" in e for e in errs)  # text, but no hook: still refused

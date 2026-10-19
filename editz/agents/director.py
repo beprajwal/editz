@@ -158,7 +158,8 @@ class PlanChecker:
             errors.append(f"the reel is {rc.length_s:.2f}s; it must be {opts.length_s - tol:g}-{opts.length_s + tol:g}s")
         if not rc.fits_cap:
             errors.append(f"the reel is {rc.length_s:.2f}s, over the shortest platform cap ({self.ctx.cap_s:g}s)")
-        if not rc.hook_ok:
+        # a text-free reel is the brief's choice (#59: "no text"), not a missing hook: no cues at all is fine then
+        if not rc.hook_ok and not (opts.brief and not plan.cues):
             errors.append(f"needs a hook cue starting at 0 and ending by {cfg.agents.hook_max_s:g}s")
         if not rc.cuts_ok:
             errors.append(f"cuts are off the beat grid by {rc.cut_offsets} frames")

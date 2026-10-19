@@ -71,7 +71,7 @@ The brief:
   asks for none), the music mood or genre (or the track it names, if it is in the catalog), the fonts and the
   clip choice (moments it asks for are in, moments it rules out are out). Where it conflicts with the rules
   above (hook energy, length, beats), the rules win: meet them in the way that stays closest to the brief, and
-  say how in `notes`.
+  say how in `notes`. A brief that asks for no text gets a reel with empty `cues` (no hook cue then).
 
 Before submitting, call `check_plan` with each plan: it snaps cuts to the beat grid and lists every problem.
 Fix what it reports, then submit all plans together with submit_result.
