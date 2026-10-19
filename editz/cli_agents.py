@@ -1,5 +1,5 @@
 """CLI for the agents (Plans 3 and 4): `editz run`, `editz checkpoint`, `editz mcp-serve` and `editz agents
-eval|check|pending`. Registered on editz.cli's app."""
+eval|check|pending|codex|export-defs`. Registered on editz.cli's app."""
 import json
 from typing import Annotated
 
@@ -384,3 +384,66 @@ def checkpoint_cmd(
         raise _fail(str(e)) from e
     typer.echo(f"recorded: {action}" + (f" ({d.get('stage')})" if d.get("stage") else "")
                + (f"; now run: {' '.join(d['resume'])}" if d.get("resume") else ""))
+
+
+@agents_app.command("codex", context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
+def codex_cmd(ctx: typer.Context) -> None:
+    """Start an interactive Codex session with the editz MCP servers (extra arguments go to codex)."""
+    import os
+
+    from editz.agents.external import find_cli
+
+    exe = find_cli("codex")
+    if exe is None:
+        raise _fail("`codex` is not on PATH (or in the usual install folders)")
+    os.execv(exe, codex_session_argv(exe) + list(ctx.args))
+
+
+def codex_session_argv(exe: str, roles_dir=None) -> list[str]:
+    """codex with one editz_<agent> MCP server per agent (started like this install: binary or interpreter; tools
+    pre-approved) and the editz-<agent> agent roles declared with `agents.<name>.config_file` pointing at role
+    files written into the user cache (or roles_dir) from the packaged prompts."""
+    from editz.agents.defs import WHAT, codex_roles
+    from editz.agents.external import mcp_server_argv
+
+    roles = codex_roles(roles_dir)
+    a = [exe]
+    for agent in AGENTS:
+        key = f"mcp_servers.editz_{agent}"
+        role = f"agents.editz-{agent}"
+        server = mcp_server_argv("--interactive", "--agent", agent)
+        a += ["-c", f'{key}.command={json.dumps(server[0])}',
+              "-c", f'{key}.args={json.dumps(server[1:])}',
+              "-c", f'{key}.default_tools_approval_mode="approve"',
+              "-c", f'{role}.description={json.dumps(f"editz {agent}: {WHAT[agent]}", ensure_ascii=True)}',
+              "-c", f'{role}.config_file={json.dumps(str(roles[agent]))}']
+    return a
+
+
+@agents_app.command("export-defs")
+def export_defs_cmd(
+    root: Annotated[str, typer.Option("--root", help="The workspace to write into (default: this folder).")] = ".",
+    check: Annotated[bool, typer.Option("--check", help="Only report files that differ; exit 1 if any.")] = False,
+    mcp_json: Annotated[str | None, typer.Option("--mcp-json", help="Also write an .mcp.json for THIS install "
+                                                 "(e.g. the standalone binary) to this path.")] = None,
+) -> None:
+    """Write .claude/agents/editz-*.md, .codex/agents/editz-*.toml and .mcp.json into a workspace, generated from
+    the packaged prompts."""
+    from pathlib import Path
+
+    from editz.agents.defs import export, merged_mcp_json, stale
+    from editz.fsutil import write_text_atomic
+
+    if check:
+        bad = stale(Path(root))
+        for p in bad:
+            typer.echo(f"stale: {p}")
+        raise typer.Exit(1 if bad else 0)
+    files = export(Path(root))
+    if mcp_json:  # one writer per file: --mcp-json is this install's config, merged into that file
+        target = Path(mcp_json)
+        files = {p: t for p, t in files.items() if p.resolve() != target.resolve()}
+        files[target] = merged_mcp_json(target, None)
+    for path, text in files.items():
+        write_text_atomic(path, text)
+        typer.echo(f"wrote {path}")

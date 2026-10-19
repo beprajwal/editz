@@ -1,0 +1,69 @@
+{
+  "mcpServers": {
+    "editz_scout": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "run",
+        "--quiet",
+        "editz",
+        "mcp-serve",
+        "--interactive",
+        "--agent",
+        "scout"
+      ]
+    },
+    "editz_director": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "run",
+        "--quiet",
+        "editz",
+        "mcp-serve",
+        "--interactive",
+        "--agent",
+        "director"
+      ]
+    },
+    "editz_colorist": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "run",
+        "--quiet",
+        "editz",
+        "mcp-serve",
+        "--interactive",
+        "--agent",
+        "colorist"
+      ]
+    },
+    "editz_cameraman": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "run",
+        "--quiet",
+        "editz",
+        "mcp-serve",
+        "--interactive",
+        "--agent",
+        "cameraman"
+      ]
+    },
+    "editz_qa": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "run",
+        "--quiet",
+        "editz",
+        "mcp-serve",
+        "--interactive",
+        "--agent",
+        "qa"
+      ]
+    }
+  }
+}
