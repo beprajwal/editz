@@ -1,0 +1,45 @@
+tests/test_agents_review_api_login_budget.py
+  s_8592c3d57b3ccd::t_feebf76986182f 1-49
+tests/test_agents_review_cap_order.py
+  s_8592c3d57b3ccd::t_ddc84b61f4d65d 1-55
+tests/test_agents_review_changed_images.py
+  s_8592c3d57b3ccd::t_ad30fab9d02b8f 1-55
+tests/test_agents_review_closure_commit_race.py
+  s_e84bd860941f2b::t_06d3cf258aede7 1-69
+tests/test_agents_review_installed_paths.py
+  s_8592c3d57b3ccd::t_55888f7d98236a 1-78
+tests/test_agents_review_interrupt_stop_entry.py
+  s_8592c3d57b3ccd::t_3d946a6fbf588a 1-47
+tests/test_agents_review_process.py
+  s_8592c3d57b3ccd::t_62f3fa8d25e189 1-105
+tests/test_agents_review_session_closure.py
+  s_8592c3d57b3ccd::t_9c71ce7e3ade57 1-137
+tests/test_agents_review_timeout_grace_submit.py
+  s_e84bd860941f2b::t_54733ef504b392 1-45
+tests/test_agents_review_timeout_lock.py
+  s_8592c3d57b3ccd::t_01eeadebc2f767 1-45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d30c9f7397bd6d553828e3d2e2494b7a4ac11e07",
+  "prompts": {},
+  "sessions": {
+    "s_8592c3d57b3ccd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a14fef-db9d-7ee1-8034-0241fde77e49",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    },
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
