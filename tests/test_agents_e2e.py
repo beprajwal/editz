@@ -241,3 +241,90 @@ def test_compose_errors_reach_the_director_as_untrusted_data(tmp_path: Path, bui
     second = [c for c in runner.calls if c.agent == "director"][1]
     text = " ".join(b for b in second.content if isinstance(b, str))
     assert '<untrusted_data name="compose_error">' in text and "<user_feedback>" not in text
+
+
+# ---- artifact-verified completion: delete an artifact and the stage runs again -----------------------------------
+
+
+def _first_run(tmp_path: Path, built: Path):
+    project, cfg = copy_template(built, tmp_path)
+    Pipeline(context(project, cfg, agents(project, cfg)), ScriptedConsole([]), fake_engines(tmp_path)).run()
+    return project, cfg
+
+
+def _stage_done(project, cfg, tmp_path, name):
+    pipe = Pipeline(context(project, cfg, agents(project, cfg)), ScriptedConsole([]), fake_engines(tmp_path))
+    return pipe.done(1, name)
+
+
+def test_resume_regenerates_deleted_final_video(tmp_path: Path, built: Path):
+    project, cfg = _first_run(tmp_path, built)
+    final = project.root / "reels/1/final"
+    outputs = list(final.rglob("*.mp4"))
+    assert outputs
+    for output in outputs:
+        output.unlink()
+    assert not _stage_done(project, cfg, tmp_path, "export")
+    again = Pipeline(context(project, cfg, agents(project, cfg)), ScriptedConsole([]), fake_engines(tmp_path))
+    assert again.run() == [1]
+    assert list(final.rglob("*.mp4"))
+
+
+@pytest.mark.parametrize("victim", ["reels/1/final/gen-*/*_silent.mp4", "reels/1/final/gen-*/audio_cue.txt"])
+def test_export_needs_every_file_nonempty(tmp_path: Path, built: Path, victim: str):
+    project, cfg = _first_run(tmp_path, built)
+    assert _stage_done(project, cfg, tmp_path, "export")
+    target = next(project.root.glob(victim))
+    target.write_bytes(b"")  # emptied, not deleted
+    assert not _stage_done(project, cfg, tmp_path, "export")
+    target.unlink()
+    assert not _stage_done(project, cfg, tmp_path, "export")
+
+
+def test_export_is_not_done_for_other_platforms(tmp_path: Path, built: Path):
+    project, cfg = _first_run(tmp_path, built)  # exported for "reels" only
+    ctx = context(project, cfg, agents(project, cfg), platforms="reels,shorts")
+    assert not Pipeline(ctx, ScriptedConsole([]), fake_engines(tmp_path)).done(1, "export")
+
+
+def _remove(project, rel_glob):
+    import shutil
+
+    for p in list(project.root.glob(rel_glob)):
+        shutil.rmtree(p) if p.is_dir() else p.unlink()
+
+
+@pytest.mark.parametrize("name, glob", [
+    ("track", "tracks/*/stitched-*.json"),
+    ("track", "reels/1/tracks.json"),
+    ("cameraman", "reels/1/camera.json"),
+    ("colorist-base", "reels/1/grade.json"),
+    ("reframe", "reels/1/reframe/gen-*/*.mp4"),
+    ("compose", "reels/1/compose/gen-*/draft.mp4"),
+    ("qa", "reels/1/qa.json"),
+    ("stitch-frames", "projects-stitched-entries"),
+])
+def test_deleting_a_stage_artifact_makes_the_stage_run_again(tmp_path: Path, built: Path, name: str, glob: str):
+    project, cfg = _first_run(tmp_path, built)
+    assert _stage_done(project, cfg, tmp_path, name)
+    if name == "stitch-frames":
+        from editz.stitch import source_dir
+
+        plan = load_plan(project.root / "reels/1/plan.json")
+        _remove(project, str(source_dir(project.root, "stitched", plan.clips[0].stitched).relative_to(project.root)))
+    else:
+        assert list(project.root.glob(glob)), glob
+        _remove(project, glob)
+    assert not _stage_done(project, cfg, tmp_path, name)
+
+
+def test_a_draft_from_another_plan_is_not_done(tmp_path: Path, built: Path):
+    from editz.edit import save_model
+
+    project, cfg = _first_run(tmp_path, built)
+    plan = load_plan(project.root / "reels/1/plan.json")
+    first = plan.clips[0]
+    save_model(project.root / "reels/1/plan.json", plan.model_copy(update={"clips": [
+        first.model_copy(update={"out_s": first.out_s - 0.04}), *plan.clips[1:]]}))
+    assert not _stage_done(project, cfg, tmp_path, "compose")
+    assert not _stage_done(project, cfg, tmp_path, "export")

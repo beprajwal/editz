@@ -21,6 +21,7 @@ from pathlib import Path
 
 from editz.agents.prompting import untrusted
 from editz.agents.runner import AgentCall, AgentFailed, CallUsage, ImageBlock, RunOutcome, ToolSpec
+from editz.config import Config
 
 SERVER = "editz"
 SDK_VERSION = "0.2.163"
@@ -116,25 +117,39 @@ def options(call: AgentCall, workdir: Path, sdk=None):
     )
 
 
-def usage_of(result) -> CallUsage:
+def usage_of(result, call: AgentCall | None = None, prices: dict | None = None) -> CallUsage:
+    """Tokens and cost of a finished session. A missing cost (None or 0 with tokens used) is never free: it is
+    estimated from the model's list price when the table has it, else the call's cap is charged."""
     u = (result.usage or {}) if result is not None else {}
-    cost = float(result.total_cost_usd or 0.0) if result is not None else 0.0
-    if result is not None and cost <= 0 and (u.get("input_tokens") or u.get("output_tokens")):
-        warnings.warn("the SDK reported tokens but no cost for this call; the run's budget may be under-counted",
-                      stacklevel=2)
-    return CallUsage(cost_usd=cost,
-                     input_tokens=int(u.get("input_tokens", 0)), output_tokens=int(u.get("output_tokens", 0)),
-                     cache_read_tokens=int(u.get("cache_read_input_tokens", 0)),
-                     cache_write_tokens=int(u.get("cache_creation_input_tokens", 0)),
-                     turns=int(result.num_turns) if result is not None else 0)
+    usage = CallUsage(cost_usd=float(result.total_cost_usd or 0.0) if result is not None else 0.0,
+                      input_tokens=int(u.get("input_tokens", 0)), output_tokens=int(u.get("output_tokens", 0)),
+                      cache_read_tokens=int(u.get("cache_read_input_tokens", 0)),
+                      cache_write_tokens=int(u.get("cache_creation_input_tokens", 0)),
+                      turns=int(result.num_turns) if result is not None else 0)
+    used = usage.input_tokens + usage.output_tokens + usage.cache_read_tokens + usage.cache_write_tokens
+    if result is not None and usage.cost_usd <= 0 and used > 0:
+        warnings.warn("the SDK reported tokens but no cost for this call; charging an estimate so the run's "
+                      "budget still advances", stacklevel=2)
+        price = (prices or {}).get(call.model) if call is not None else None
+        if price is not None:
+            usage.cost_usd = round((usage.input_tokens * price.input + usage.output_tokens * price.output
+                                    + usage.cache_read_tokens * price.cache_read
+                                    + usage.cache_write_tokens * price.cache_write) / 1e6, 6)
+            usage.cost_source = "estimated"
+        else:
+            usage.cost_usd = call.max_usd if call is not None else 0.0
+            usage.cost_source = "cap"
+        usage.cost_usd = max(usage.cost_usd, 1e-6)
+    return usage
 
 
 class SdkRunner:
-    def __init__(self, environ: dict[str, str] | None = None):
+    def __init__(self, environ: dict[str, str] | None = None, prices: dict | None = None):
         env = os.environ if environ is None else environ
         if not env.get("ANTHROPIC_API_KEY"):
             raise AgentFailed(KEY_HINT)
         self.sdk = _sdk()
+        self.prices = Config().agents.prices if prices is None else prices
 
     async def _session(self, call: AgentCall, workdir: Path) -> RunOutcome:
         sdk = self.sdk
@@ -161,14 +176,14 @@ class SdkRunner:
                 return self.lost(call, "error_during_execution", calls, texts, str(e))
         if result is None:
             return self.lost(call, "error_during_execution", calls, texts, "no result message")
-        return RunOutcome(result.subtype, usage_of(result), calls, "\n".join(texts),
+        return RunOutcome(result.subtype, usage_of(result, call, self.prices), calls, "\n".join(texts),
                           "; ".join(result.errors or []) or None, is_error=bool(result.is_error))
 
     @staticmethod
     def lost(call: AgentCall, subtype: str, calls: list[str], texts: list[str], error: str) -> RunOutcome:
         """No result message (timeout, crash): the real cost is unknown, so the call's cap is charged. That is
         the most it could have spent (max_budget_usd), and it keeps the run budget a hard stop."""
-        return RunOutcome(subtype, CallUsage(cost_usd=call.max_usd), calls, "\n".join(texts), error,
+        return RunOutcome(subtype, CallUsage(cost_usd=call.max_usd, cost_source="cap"), calls, "\n".join(texts), error,
                           is_error=True, note="no result message: charged the call's cap")
 
     def run(self, call: AgentCall, workdir: Path) -> RunOutcome:

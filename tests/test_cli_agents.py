@@ -55,7 +55,7 @@ def test_budget_stops_the_run(tmp_path: Path, built: Path, monkeypatch):
     fake = agents(project, cfg)
     fake.cost_usd = 0.4
     monkeypatch.setenv("EDITZ_CONFIG", str(write_config(tmp_path)))
-    monkeypatch.setattr(cli_agents, "SdkRunner", lambda: fake)
+    monkeypatch.setattr(cli_agents, "SdkRunner", lambda **kw: fake)
     monkeypatch.setattr(cli_agents, "ENGINES", fake_engines(tmp_path))
     r = runner.invoke(app, ["run", str(project.root), "--auto", "--budget-usd", "0.5", "--length", "6",
                             "--platforms", "reels"])
@@ -68,7 +68,7 @@ def test_run_end_to_end_through_the_cli(tmp_path: Path, built: Path, monkeypatch
     project, cfg = copy_template(built, tmp_path)
     fake = agents(project, cfg)
     monkeypatch.setenv("EDITZ_CONFIG", str(write_config(tmp_path)))
-    monkeypatch.setattr(cli_agents, "SdkRunner", lambda: fake)
+    monkeypatch.setattr(cli_agents, "SdkRunner", lambda **kw: fake)
     monkeypatch.setattr(cli_agents, "ENGINES", fake_engines(tmp_path))
     r = runner.invoke(app, ["run", "trip", "--auto", "--length", "6", "--platforms", "reels", "--captions", "top"])
     assert r.exit_code == 0, r.output
@@ -90,7 +90,7 @@ def test_agents_check_reports_without_calling(monkeypatch):
 def test_options_are_validated_before_any_agent_runs(tmp_path: Path, built: Path, monkeypatch):
     project, cfg = copy_template(built, tmp_path)
     monkeypatch.setenv("EDITZ_CONFIG", str(write_config(tmp_path)))
-    boom = lambda: (_ for _ in ()).throw(AssertionError("no agent may start"))  # noqa: E731
+    boom = lambda **kw: (_ for _ in ()).throw(AssertionError("no agent may start"))  # noqa: E731
     monkeypatch.setattr(cli_agents, "SdkRunner", boom)
     r = runner.invoke(app, ["run", "trip", "--look", "no-such-look"])
     assert r.exit_code == 1 and "no look 'no-such-look'" in r.output
@@ -99,3 +99,21 @@ def test_options_are_validated_before_any_agent_runs(tmp_path: Path, built: Path
     monkeypatch.setattr(cli_agents, "select_sources", lambda p, u: ["OTHER"])
     r = runner.invoke(app, ["run", "trip", "--must", f"{SID}@1-2", "--use", "X*"])
     assert r.exit_code == 1 and "not among the sources --use selects" in r.output
+
+
+def test_cli_hands_the_configured_prices_to_the_runner(tmp_path: Path, built: Path, monkeypatch):
+    project, cfg = copy_template(built, tmp_path)
+    cfg_file = write_config(tmp_path)
+    cfg_file.write_text(cfg_file.read_text() + "\n[agents.prices.claude-sonnet-5-5]\ninput = 9.0\noutput = 9.0\n"
+                        "cache_read = 9.0\ncache_write = 9.0\n")
+    monkeypatch.setenv("EDITZ_CONFIG", str(cfg_file))
+    seen = []
+
+    def make(**kw):
+        seen.append(kw)
+        raise cli_agents.AgentFailed("stop here")
+
+    monkeypatch.setattr(cli_agents, "SdkRunner", make)
+    runner.invoke(app, ["run", "trip", "--auto"])
+    runner.invoke(app, ["agents", "eval", "trip"])
+    assert len(seen) == 2 and all(kw["prices"]["claude-sonnet-5-5"].input == 9.0 for kw in seen)

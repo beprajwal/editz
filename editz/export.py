@@ -30,7 +30,8 @@ from editz.platforms import PlatformError, select_platforms
 from editz.project import Project
 from editz.rate import exact_fps, fps_str
 from editz.raster import BytesRunner, RasterError, chain, ffmpeg_argv, render_to, run_bytes
-from editz.reel import load_reel, reel_dir
+from editz.edit import EditError
+from editz.reel import ReelError, load_reel, reel_dir
 
 EXPORT_VERSION = 1
 TIMEOUT = 6 * 3600
@@ -175,6 +176,50 @@ def final_base(project: Project, reel: int) -> Path:
     return reel_dir(project, reel) / "final"
 
 
+def export_fingerprint(cfg: Config, names: list[str], report: dict) -> str:
+    presets = {n: cfg.platforms[n].model_dump(mode="json") for n in names}
+    blob = json.dumps({"v": EXPORT_VERSION, "draft": report["fingerprint"], "presets": presets,
+                       "music": [report["music"]["track_id"], report["music"]["start_s"]]}, sort_keys=True)
+    return hashlib.sha256(blob.encode()).hexdigest()[:16]
+
+
+def _nonempty(path: Path) -> bool:
+    return path.is_file() and path.stat().st_size > 0
+
+
+def _complete(live: Path, fp: str) -> dict | None:
+    """The live generation's export.json when it is for this fingerprint and every file it lists (each
+    platform's video and silent twin, audio_cue.txt) exists and is not empty."""
+    try:
+        old = json.loads((live / "export.json").read_text())
+    except (OSError, ValueError):
+        return None
+    if not isinstance(old, dict) or old.get("fingerprint") != fp or not old.get("platforms"):
+        return None
+    files = [f for e in old["platforms"].values() for f in (e.get("file"), e.get("silent"))]
+    files.append(old.get("audio_cue") or "audio_cue.txt")
+    return old if all(f and _nonempty(live / f) for f in files) else None
+
+
+def export_current(project: Project, reel: int, cfg: Config, platforms: str | None = None,
+                   platform: str | None = None) -> dict | None:
+    """The finished export of this reel for these platforms (None when it has to be made again): the files are
+    all there and non-empty, and the export is of the live draft and the selected platforms' presets."""
+    try:
+        plan, _ = load_reel(project, reel)
+        _, report = load_draft(project, reel)
+        if platforms or platform:
+            names = select_platforms(cfg, platforms=platforms, platform=platform)
+        else:
+            names = select_platforms(cfg, platforms=",".join(plan.platforms) or None, platform=plan.platform)
+        live = generations.current(final_base(project, reel))
+        if live is None or report.get("plan_digest") != plan_digest(plan):
+            return None
+        return _complete(live, export_fingerprint(cfg, names, report))
+    except (ComposeError, EditError, ReelError, PlatformError, OSError, ValueError, KeyError):
+        return None
+
+
 def run_export(project: Project, reel: int, cfg: Config, platforms: str | None = None, platform: str | None = None,
                force: bool = False, run: BytesRunner = run_bytes) -> dict:
     plan, _ = load_reel(project, reel)
@@ -201,16 +246,12 @@ def run_export(project: Project, reel: int, cfg: Config, platforms: str | None =
     stems = {n: cfg.platforms[n].filename or n for n in names}
     if len(set(stems.values())) != len(stems):
         raise ExportError(f"two platforms would write the same file name: {stems}")
-    presets = {n: cfg.platforms[n].model_dump(mode="json") for n in names}
-    blob = json.dumps({"v": EXPORT_VERSION, "draft": report["fingerprint"], "presets": presets,
-                       "music": [report["music"]["track_id"], report["music"]["start_s"]]}, sort_keys=True)
-    fp = hashlib.sha256(blob.encode()).hexdigest()[:16]
+    fp = export_fingerprint(cfg, names, report)
     base = final_base(project, reel)
     live = generations.current(base)
-    if live and not force and (live / "export.json").is_file():
-        old = json.loads((live / "export.json").read_text())
-        if old.get("fingerprint") == fp and all((live / f).is_file() for e in old["platforms"].values()
-                                                for f in (e["file"], e["silent"])):
+    if live and not force:
+        old = _complete(live, fp)
+        if old is not None:
             return {**old, "cached": True}
     gen = generations.new(base)
     try:

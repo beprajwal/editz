@@ -157,3 +157,49 @@ def test_tool_calls_do_not_overlap(tmp_path: Path):
 
     asyncio.run(both())
     assert peak[0] == 1 and threading.active_count() >= 1
+
+
+def _no_cost_query(monkeypatch):
+    async def response(prompt, options):
+        yield sdk.ResultMessage(subtype="error_max_turns", duration_ms=1, duration_api_ms=1, is_error=True,
+                                num_turns=3, session_id="s", total_cost_usd=None,
+                                usage={"input_tokens": 500_000, "output_tokens": 10_000,
+                                       "cache_read_input_tokens": 1_000_000})
+
+    monkeypatch.setattr(sdk, "query", response)
+
+
+def test_unknown_cost_is_estimated_from_the_price_table(tmp_path: Path, monkeypatch):
+    _no_cost_query(monkeypatch)
+    with pytest.warns(UserWarning, match="no cost"):
+        out = runner_sdk.SdkRunner(environ={"ANTHROPIC_API_KEY": "t"}).run(call(tmp_path), tmp_path)
+    # sonnet 5.5: 0.5M x $2 + 10k x $10/M + 1M cache reads x $0.10
+    assert out.usage.cost_source == "estimated" and out.usage.cost_usd == pytest.approx(1.0 + 0.1 + 0.1)
+
+
+def test_unknown_cost_and_unknown_model_is_charged_the_cap(tmp_path: Path, monkeypatch):
+    _no_cost_query(monkeypatch)
+    with pytest.warns(UserWarning, match="no cost"):
+        out = runner_sdk.SdkRunner(environ={"ANTHROPIC_API_KEY": "t"}).run(call(tmp_path, model="mystery-model"),
+                                                                           tmp_path)
+    assert out.usage.cost_source == "cap" and out.usage.cost_usd == 0.4
+
+
+def test_reported_cost_is_kept_as_is(tmp_path: Path, monkeypatch):
+    async def ok(prompt, options):
+        yield sdk.ResultMessage(subtype="success", duration_ms=1, duration_api_ms=1, is_error=False, num_turns=1,
+                                session_id="s", total_cost_usd=0.01, usage={"input_tokens": 5})
+
+    monkeypatch.setattr(sdk, "query", ok)
+    out = runner_sdk.SdkRunner(environ={"ANTHROPIC_API_KEY": "t"}).run(call(tmp_path), tmp_path)
+    assert out.usage.cost_source == "sdk" and out.usage.cost_usd == 0.01
+
+
+def test_price_overrides_change_the_estimate(tmp_path: Path, monkeypatch):
+    from editz.config import ModelPrice
+
+    _no_cost_query(monkeypatch)
+    dear = {"claude-sonnet-5-5": ModelPrice(input=20.0, output=100.0, cache_read=1.0, cache_write=25.0)}
+    with pytest.warns(UserWarning, match="no cost"):
+        out = runner_sdk.SdkRunner(environ={"ANTHROPIC_API_KEY": "t"}, prices=dear).run(call(tmp_path), tmp_path)
+    assert out.usage.cost_usd == pytest.approx(10.0 + 1.0 + 1.0)

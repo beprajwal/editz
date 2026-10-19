@@ -29,16 +29,16 @@ from editz.agents.stills import StitchedClip, proxy_still
 from editz.agents.usage import BudgetExceeded
 from editz.beats import BeatsError
 from editz.candidates import CandidatesError, current_candidates, load_candidates, run_candidates
-from editz.compose import ComposeError, PlanProblem, load_draft, run_compose
-from editz.config import Config, fonts_root, music_root
-from editz.edit import EditError, ReelPlan, load_plan, save_model
-from editz.export import ExportError, run_export
+from editz.compose import ComposeError, PlanProblem, load_draft, plan_digest, run_compose
+from editz.config import Config, fonts_root, luts_root, music_root
+from editz.edit import EditError, ReelPlan, load_camera, load_plan, save_model
+from editz.export import ExportError, export_current, run_export
 from editz.ff import FFmpegError
 from editz.fonts import FontError, find_family
 from editz.fonts import load_catalog as load_font_catalog
 from editz.fsutil import read_json, write_json
 from editz.grade import GradeError
-from editz.library import LibraryError
+from editz.library import LibraryError, cube_path
 from editz.music import MusicError, load_catalog
 from editz.platforms import PlatformError, safe_zone_for
 from editz.preview import PreviewError
@@ -343,26 +343,59 @@ class Pipeline:
                 i = REEL_STAGES.index(target)
 
     def done(self, n: int, name: str) -> bool:
+        """A stage is done when its status is ok/skipped AND the artifacts it produced are still there and
+        match the current plan: deleting or corrupting one makes the stage run again."""
         if not self.ok(name, n):
             return False
         try:
             plan = self.plan(n)
+            ids = {c.id for c in plan.clips}
             if name == "colorist-base":
-                return set(colorist.load_grade(self.ctx, n).base) == {c.id for c in plan.clips}
+                return set(colorist.load_grade(self.ctx, n).base) == ids
             if name == "stitch-frames":
                 return all(c.stitched and cached_result(self.project, c.stitched) for c in plan.clips)
+            if name == "track":
+                return self.tracks_done(n, plan)
             if name == "cameraman":
-                return camera_path(self.project, n).is_file()
+                camera = load_camera(camera_path(self.project, n))
+                return set(camera.clips) == ids and all(camera.clips[c.id].measured_on == c.stitched
+                                                        for c in plan.clips)
             if name == "reframe":
-                load_reframed(self.project, n)
+                gen, meta = load_reframed(self.project, n)
+                return set(meta["clips"]) == ids and all(_nonempty(gen / m["file"]) for m in meta["clips"].values())
             if name == "colorist-look":
-                return plan.look is not None
+                if plan.look is None:
+                    return False
+                return _nonempty(cube_path(luts_root(self.cfg), plan.look))  # verifies the library entry too
             if name in ("compose", "qa", "checkpoint-2", "export"):
-                load_draft(self.project, n)
+                gen, report = load_draft(self.project, n)
+                if not _nonempty(gen / "draft.mp4") or report.get("plan_digest") != plan_digest(plan):
+                    return False  # no draft, or one made from another plan
             if name == "qa":
-                return qa.qa_path(self.ctx, n).is_file()
-        except (EditError, ReframeError, ComposeError, ReelError, OSError, ValueError):
+                return QAOutput.model_validate_json(qa.qa_path(self.ctx, n).read_bytes()) is not None
+            if name == "export":
+                return export_current(self.project, n, self.cfg, self.opts.platforms, self.opts.platform) is not None
+        except (EditError, ReframeError, ComposeError, ReelError, LibraryError, OSError, ValueError, KeyError):
             return False
+        return True
+
+    def tracks_done(self, n: int, plan: ReelPlan) -> bool:
+        """tracks.json exists and every file it names is a readable track file; an empty map is only right
+        when the stage recorded that tracking was skipped (no vision extra)."""
+        p = self.tracks_path(n)
+        if not p.is_file():
+            return False
+        rels = read_json(p)
+        if not rels:
+            s = read_status(self.project.root, "track", n)
+            return s is not None and s.status == "skipped"
+        if set(rels) != {c.id for c in plan.clips}:
+            return False
+        for rel in rels.values():
+            f = self.project.root / rel
+            if not _nonempty(f):
+                return False
+            TrackFile.model_validate(read_json(f))
         return True
 
     def redo_director(self, n: int, text: str) -> None:
@@ -530,6 +563,10 @@ class Pipeline:
             return None
 
         self.step("export", n, go)
+
+
+def _nonempty(path: Path) -> bool:
+    return path.is_file() and path.stat().st_size > 0
 
 
 def _jsonable(opts) -> dict:
