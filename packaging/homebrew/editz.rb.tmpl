@@ -20,6 +20,13 @@ class Editz < Formula
 
   # BEGIN linux
   on_linux do
+    # A Linux arch without a validated binary in this release is refused by brew instead of installing nothing.
+    # BEGIN without-linux-x86_64
+    depends_on arch: :arm64
+    # END without-linux-x86_64
+    # BEGIN without-linux-arm64
+    depends_on arch: :x86_64
+    # END without-linux-arm64
     # BEGIN linux-arm64
     on_arm do
       url "@URL_LINUX_ARM64@"

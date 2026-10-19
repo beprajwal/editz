@@ -174,6 +174,18 @@ def test_both_architectures_appear_when_both_were_validated(repo):
     assert r.returncode == 0, r.stdout + r.stderr
     formula = (tmp / "formula.rb").read_text()
     assert "linux-arm64.tar.gz" in formula and "on_intel" not in formula
+    linux = formula.split("on_linux do")[1].split("depends_on \"ffmpeg\"")[0]
+    assert "depends_on arch: :arm64" in linux and ":x86_64" not in linux  # brew refuses linux-x86_64 cleanly
+    assert "BEGIN" not in formula and "without-" not in formula
+
+
+def test_all_three_platforms_need_no_arch_guard_on_linux(repo):
+    _, _, tmp, _ = repo
+    r = release(repo, FAKE_PLATFORMS="macos-arm64 linux-arm64 linux-x86_64")
+    assert r.returncode == 0, r.stdout + r.stderr
+    formula = (tmp / "formula.rb").read_text()
+    linux = formula.split("on_linux do")[1].split("depends_on \"ffmpeg\"")[0]
+    assert "on_intel" in linux and "on_arm" in linux and "depends_on arch" not in linux
 
 
 def test_a_partial_failure_resumes_without_duplicating_releases(repo):

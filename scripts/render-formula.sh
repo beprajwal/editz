@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Render packaging/homebrew/editz.rb.tmpl: scripts/render-formula.sh vX.Y.Z --manifest dist/validated.json > Formula/editz.rb
-# Only platforms listed in the validation manifest (built AND smoke-tested) appear in the formula.
+# Only platforms listed in the validation manifest (built AND smoke-tested) appear in the formula; a platform without
+# a binary gets a `depends_on arch:` (the `without-<platform>` blocks) so brew refuses it cleanly.
 # (Without --manifest, --dist <dir> reads the .sha256 files of whichever tarballs are there: for manual use.)
 set -euo pipefail
 
@@ -61,7 +62,9 @@ out, stack = [], []  # stack of "this block is dropped" flags (blocks nest)
 for line in open(path).read().splitlines():
     stripped = line.strip()
     if stripped.startswith("# BEGIN "):
-        stack.append(stripped[8:] not in keep)
+        name = stripped[8:]
+        # "without-<platform>" blocks are kept only when that platform has NO validated binary
+        stack.append(name[8:] in keep if name.startswith("without-") else name not in keep)
         continue
     if stripped.startswith("# END "):
         stack.pop()

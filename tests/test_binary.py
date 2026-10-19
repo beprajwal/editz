@@ -69,6 +69,15 @@ def test_doctor_does_not_crash(cli):
     assert r.returncode in (0, 1) and "config:" in r.stdout
 
 
+def test_graphics_renderer_is_bundled(cli):
+    # resvg-py is a native extension: the binary must import it and render with it (doctor renders a probe SVG)
+    out = cli("doctor", ok=False).stdout
+    assert "[ok  ] SVG renderer (resvg)" in out, out
+    assert "[ok  ] graphic templates" in out, out
+    listing = cli("graphics", "list").stdout
+    assert "lower-third" in listing and "[built-in]" in listing, listing
+
+
 def test_schema_plan(cli):
     assert "ClipPlan" in cli("schema", "plan").stdout
 
