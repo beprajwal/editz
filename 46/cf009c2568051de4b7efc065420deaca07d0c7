@@ -1,0 +1,39 @@
+editz/agents/orchestrator.py
+  s_e84bd860941f2b::t_303e0831dfdf8c 81
+editz/cli.py
+  s_e84bd860941f2b::t_0f3e8661a7cda4 2,308,322,375,389-390,414-416,418-423
+editz/config.py
+  s_e84bd860941f2b::t_f14b43efd0edb0 297-304,308
+editz/probe.py
+  s_e84bd860941f2b::t_81b67ed306be79 10,24-39,56-58,117-118,126,137-148
+editz/reel.py
+  s_e84bd860941f2b::t_df2c96ee25d058 165,167,187-194
+editz/stitch.py
+  s_e84bd860941f2b::t_1af8bbd34e6143 182-186,192-193,239-240,242,322-324,358,362,382-478
+editz/track.py
+  s_e84bd860941f2b::t_399047af771011 165,167,388-395
+tests/media.py
+  s_e84bd860941f2b::t_6f6f9fb3ab4fda 219-225
+tests/test_cli_stages.py
+  s_e84bd860941f2b::t_677ac69e8883eb 32,41,48,59
+tests/test_prestitched.py
+  s_e84bd860941f2b::t_c2586d365b3be6 1-113
+tests/test_stitch_run.py
+  s_e84bd860941f2b::t_4cf4b3e8379d5b 172-191
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "46cf009c2568051de4b7efc065420deaca07d0c7",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
