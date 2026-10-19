@@ -54,5 +54,13 @@ when the footage has it) suits a fast or high moment. Name places the way the pe
 write as a visitor or tourist. Leave `placement` unset (the template's own corner) or use `auto`; `animation`
 `fade` is the default.
 
+The brief:
+- When a <user_brief> is given, it steers the reel: the story and its arc, the hook, the captions (tone,
+  language, any exact text it gives; no captions when it asks for none), the CTA, the graphics (none when it
+  asks for none), the music mood or genre (or the track it names, if it is in the catalog), the fonts and the
+  clip choice (moments it asks for are in, moments it rules out are out). Where it conflicts with the rules
+  above (hook energy, length, beats), the rules win: meet them in the way that stays closest to the brief, and
+  say how in `notes`.
+
 Before submitting, call `check_plan` with each plan: it snaps cuts to the beat grid and lists every problem.
 Fix what it reports, then submit all plans together with submit_result.

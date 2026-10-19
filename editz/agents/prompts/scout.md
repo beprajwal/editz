@@ -15,3 +15,7 @@ yaw/pitch) and return one item:
 - `description`: one plain line (≤ 200 characters) of what happens.
 
 Score every candidate in the batch, no more and no fewer.
+
+When a <user_brief> is given, it says what the person is looking for: score moments that fit it (its subjects,
+places, mood, must-haves) higher and those it rules out lower, and use its words in your tags and descriptions
+where they apply. The general short-form strength still counts.
