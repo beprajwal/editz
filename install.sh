@@ -64,6 +64,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+case "$PREFIX" in /*) ;; *) PREFIX="${PWD}/${PREFIX#./}" ;; esac
+
 if [ -n "$EXTRAS" ] && ! [[ "$EXTRAS" =~ ^[a-z][a-z0-9_,-]*$ ]]; then
   die "invalid --extras '$EXTRAS' (use e.g. agents,vision)"
 fi
@@ -119,9 +121,14 @@ api() { # api <path> [extra curl args...]
   curl -fsSL -H "Authorization: Bearer $(token)" -H "X-GitHub-Api-Version: 2022-11-28" "$@" "https://api.github.com/repos/${REPO}/${path}"
 }
 
-tap_latest() { # newest editz-vX.Y.Z release on the public tap, as vX.Y.Z (the API lists newest first)
+tap_latest() { # newest stable (non-draft, non-prerelease) editz-vX.Y.Z release on the public tap, as vX.Y.Z
   curl -fsSL "https://api.github.com/repos/${TAP}/releases?per_page=30" 2>/dev/null \
-    | sed -n 's/.*"tag_name": *"editz-\(v[^"]*\)".*/\1/p' | head -1
+    | tr '\n' ' ' \
+    | sed 's/"tag_name"/\
+@@/g' \
+    | sed -n 's/^@@ *: *"editz-\(v[^"]*\)"\(.*\)$/\1|\2/p' \
+    | grep -E '"prerelease": *false' | grep -E '"draft": *false' \
+    | head -1 | cut -d'|' -f1
 }
 
 private_hint() {
@@ -210,6 +217,7 @@ install_binary() { # install_binary <tag>
   mv "${dest}.new" "$dest"
   if [ "$OS" = "Darwin" ]; then xattr -dr com.apple.quarantine "$dest" 2>/dev/null || true; fi
   ln -sfn "${dest}/editz-bin" "$link"
+  [ -x "$link" ] || die "installed link ${link} does not resolve to an executable"
   log "installed ${dest} (linked ${link})"
   case ":$PATH:" in *":${PREFIX}/bin:"*) ;; *) warn "${PREFIX}/bin is not on PATH; add it to your shell profile" ;; esac
 }
@@ -310,9 +318,12 @@ fi
 if [ "$MODE" = uv ]; then
   tool_bin="$(uv tool dir --bin 2>/dev/null || true)"
   case ":$PATH:" in *":${tool_bin}:"*) ;; *) [ -z "$tool_bin" ] || warn "${tool_bin} is not on PATH; run \`uv tool update-shell\` or add it yourself" ;; esac
-  PATH="${tool_bin:+$tool_bin:}$PATH"
-  log "installed: $(editz --version)"
+  BIN="${tool_bin:+$tool_bin/}editz"
 else
-  log "installed: $("${PREFIX}/bin/editz" --version)"
+  BIN="${PREFIX}/bin/editz"
 fi
+status=0
+version_out="$("$BIN" --version 2>&1)" || status=$?
+[ "$status" = 0 ] || die "the installed editz failed to run (exit ${status}): ${version_out}"
+log "installed: ${version_out}"
 echo "Next: run \`editz doctor\` to check your setup."

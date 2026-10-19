@@ -35,8 +35,10 @@ if [ "$os" = linux ] && ! command -v patchelf >/dev/null 2>&1; then
   echo "patchelf is required on Linux (apt-get install patchelf)" >&2; exit 1
 fi
 
-work="$(mktemp -d "${TMPDIR:-/tmp}/editz-build.XXXXXX")"
-trap 'rm -rf "$work"' EXIT
+# A stable path (not mktemp) so Nuitka's ccache keeps hitting between runs; wiped at the start of each build.
+work="${EDITZ_BUILD_DIR:-$root/build/binary}"
+rm -rf "$work"
+mkdir -p "$work"
 mkdir -p "$out"
 out="$(cd "$out" && pwd)"
 

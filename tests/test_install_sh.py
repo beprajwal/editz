@@ -25,7 +25,7 @@ def env(tmp_path: Path):
     bin_.mkdir()
     log = tmp_path / "uv.log"
     _exe(bin_ / "uv", f'''
-if [ "$1 $2" = "tool dir" ]; then echo {tmp_path}/toolbin; exit 0; fi
+if [ "$1 $2" = "tool dir" ]; then echo {bin_}; exit 0; fi
 echo "uv $*" >> {log}
 ''')
     _exe(bin_ / "editz", 'echo "editz v0.1.0"\n')
