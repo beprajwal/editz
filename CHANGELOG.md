@@ -9,6 +9,7 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
 - Standalone binaries (Nuitka) for macOS arm64 and Linux (`scripts/build-binary.sh`; `editz-bin`, ~60 MB tarball), published with a sha256 to the public tap `beprajwal/homebrew-tap`; `install.sh` installs them by default (sha256-verified, unique install dir, atomic launcher switch, no uv) and `brew install beprajwal/tap/editz` uses the same files. `install.sh --uv/--wheel/--extras` keeps the Python wheel path.
 - `scripts/ci-local.sh`: local CI (shellcheck, macOS and Linux-container suites, optional binary builds and smoke tests) with a summary block and `results.json`.
 - `scripts/release.sh --local-publish`: validate, tag, push, private release, public tap release and formula from this machine; only validated platforms are advertised.
+- `scripts/release.sh --notes-only`: tag, push and a GitHub release with the changelog notes and no files (artifacts come only with the full release); `docs/RELEASING.md` documents the procedure, timings and gotchas.
 - `editz agents check` explains that the standalone binary has no SDK runner.
 
 ### Changed
