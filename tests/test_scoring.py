@@ -98,3 +98,20 @@ def test_robust_scale_and_combine_survive_non_finite():
     assert robust_scale([np.array([np.nan, np.inf])]) == 1.0
     out = combine({"a": np.array([1.0, np.nan, np.inf])}, {"a": 1.0})
     assert out.tolist() == [1.0, 0.0, 0.0]
+
+
+def test_local_maxima_plateaus():
+    assert local_maxima(np.array([0, 1, 2, 2, 1, 0.0])) == [3]            # interior plateau: last index
+    assert local_maxima(np.array([2, 1, 1.0])) == [0]                      # flat DESCENDING tail is not a peak
+    assert local_maxima(np.array([0, 1, 1.0])) == [2]                      # flat ascending tail at the end is
+    assert local_maxima(np.array([1, 1, 0.5])) == [1]                      # plateau at the start
+    assert local_maxima(np.array([0, 2, 1, 1 + 1e-16, 1 - 1e-16])) == [1]  # ULP noise on a tail
+
+
+def test_local_maxima_ignores_ulp_noise_on_a_descending_tail():
+    # the probe's smoothed scores: the last two bins differ by ~3 ULP on one platform and are equal on another
+    base = [0.0857, 0.0857, 0.0857, 0.383, 0.541, 0.7032, 0.569, 0.5486, 0.4265, 0.3037, 0.2062]
+    a = np.array(base + [0.2062])
+    b = np.array(base + [0.2062 - 8.33e-17])
+    c = np.array(base + [0.2062 + 8.33e-17])
+    assert local_maxima(a) == local_maxima(b) == local_maxima(c) == [5]

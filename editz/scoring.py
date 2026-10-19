@@ -77,10 +77,26 @@ class Window:
     score: float
 
 
+def _close(a: float, b: float) -> bool:
+    return abs(a - b) <= 1e-9 * max(1.0, abs(a))
+
+
 def local_maxima(s: np.ndarray) -> list[int]:
+    """Peaks of s. A run of (numerically) equal values is one plateau: it is a peak only if it is strictly higher than
+    both neighbours outside the run (an array edge counts as lower), and it is reported at its last index.
+    Equality is tolerant (1e-9 relative) so float noise (e.g. a few ULP from another FFmpeg build) cannot turn the
+    end of a flat descending tail into a peak."""
     n = len(s)
-    return [i for i in range(n)
-            if s[i] > 0 and (i == 0 or s[i] >= s[i - 1]) and (i == n - 1 or s[i] > s[i + 1])]
+    peaks: list[int] = []
+    start = 0
+    while start < n:
+        end = start
+        while end + 1 < n and _close(s[end + 1], s[end]):
+            end += 1
+        if (s[end] > 0 and (start == 0 or s[start - 1] < s[start]) and (end == n - 1 or s[end + 1] < s[end])):
+            peaks.append(end)
+        start = end + 1
+    return peaks
 
 
 def fit_window(lo: float, hi: float, peak: float, duration: float, min_len: float, max_len: float) -> tuple[float, float]:
