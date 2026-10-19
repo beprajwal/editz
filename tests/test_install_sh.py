@@ -31,6 +31,7 @@ echo "uv $*" >> {log}
     _exe(bin_ / "editz", 'echo "editz v0.1.0"\n')
     _exe(bin_ / "ffmpeg", 'echo " .. ass V->V Render ASS"\n')
     _exe(bin_ / "container", "exit 0\n")
+    _exe(bin_ / "curl", "exit 22\n")  # offline: every download fails unless a test overrides or removes this
     _exe(bin_ / "gh", "exit 1\n")  # unauthenticated unless a test overrides it
     e = {"PATH": f"{bin_}:/usr/bin:/bin", "HOME": str(tmp_path), "TMPDIR": str(tmp_path), "LOG": str(log)}
     return e, bin_, tmp_path
@@ -66,11 +67,12 @@ def test_dry_run_with_wheel_changes_nothing(env):
 
 
 def test_installs_wheel_from_release_url(env):
+    (env[1] / "curl").unlink()  # real curl for file://
     base = env[2] / "rel"
     (base / "v0.1.0").mkdir(parents=True)
     (base / "v0.1.0" / WHEEL).write_bytes(b"wheel")
     (base / "LATEST").write_text("v0.1.0\n")
-    r = _run(env, extra={"EDITZ_RELEASE_URL": f"file://{base}"})
+    r = _run(env, "--uv", extra={"EDITZ_RELEASE_URL": f"file://{base}"})
     assert r.returncode == 0, r.stderr
     assert "release v0.1.0" in r.stdout and "installed: editz v0.1.0" in r.stdout
     assert "uv tool install --force editz @ " in _uv_calls(env) and WHEEL in _uv_calls(env)
@@ -86,7 +88,7 @@ case "$1 $2" in
   *) exit 1 ;;
 esac
 ''')
-    r = _run(env)
+    r = _run(env, "--uv")
     assert r.returncode == 0, r.stderr
     assert "release v0.1.0" in r.stdout and WHEEL in _uv_calls(env)
 
@@ -110,7 +112,7 @@ JSON
   *) exit 22 ;;
 esac
 ''')
-    r = _run(env, "--version", "0.1.0", extra={"GITHUB_TOKEN": "t"})
+    r = _run(env, "--uv", "--version", "0.1.0", extra={"GITHUB_TOKEN": "t"})
     assert r.returncode == 0, r.stderr
     assert WHEEL in _uv_calls(env)
 
@@ -132,3 +134,69 @@ def test_reports_missing_deps_without_installing(env):
     assert r.returncode == 0, r.stderr
     assert "Missing runtime dependencies" in r.stdout and "libass" in r.stdout
     assert "brew" not in _uv_calls(env)  # reported, not run
+
+
+# ---- binary mode (default) ----
+
+def _target() -> str | None:
+    import platform
+
+    os_ = {"Darwin": "macos", "Linux": "linux"}.get(platform.system())
+    arch = {"arm64": "arm64", "aarch64": "arm64", "x86_64": "x86_64", "AMD64": "x86_64"}.get(platform.machine())
+    return f"{os_}-{arch}" if os_ and arch and f"{os_}-{arch}" in ("macos-arm64", "linux-arm64", "linux-x86_64") else None
+
+
+needs_target = pytest.mark.skipif(_target() is None, reason="no binary target for this host")
+
+
+def _release(tmp: Path, tag: str = "v0.1.1", sha: str | None = None) -> str:
+    import hashlib
+    import tarfile
+
+    name = f"editz-{tag}-{_target()}"
+    pkg = tmp / "pkg" / name
+    pkg.mkdir(parents=True)
+    exe = pkg / "editz-bin"
+    exe.write_text(f"#!/usr/bin/env bash\necho {tag[1:]}\n")
+    exe.chmod(0o755)
+    rel = tmp / "rel" / tag
+    rel.mkdir(parents=True)
+    tgz = rel / f"{name}.tar.gz"
+    with tarfile.open(tgz, "w:gz") as t:
+        t.add(pkg, arcname=name)
+    digest = sha or hashlib.sha256(tgz.read_bytes()).hexdigest()
+    (rel / f"{name}.tar.gz.sha256").write_text(f"{digest}  {name}.tar.gz\n")
+    (tmp / "rel" / "LATEST").write_text(tag + "\n")
+    return f"file://{tmp / 'rel'}"
+
+
+@needs_target
+def test_binary_install_into_prefix_is_idempotent(env):
+    tmp = env[2]
+    (env[1] / "curl").unlink()
+    url = _release(tmp)
+    prefix = tmp / "prefix"
+    for _ in range(2):
+        r = _run(env, "--prefix", str(prefix), extra={"EDITZ_RELEASE_URL": url})
+        assert r.returncode == 0, r.stderr
+        assert "sha256 ok" in r.stdout and "installed: 0.1.1" in r.stdout
+    link = prefix / "bin" / "editz"
+    assert link.is_symlink() and link.resolve() == (prefix / "share/editz/0.1.1/editz-bin").resolve()
+    assert _uv_calls(env) == ""  # no uv in binary mode
+
+
+@needs_target
+def test_binary_install_rejects_a_bad_checksum(env):
+    tmp = env[2]
+    (env[1] / "curl").unlink()
+    url = _release(tmp, sha="0" * 64)
+    r = _run(env, "--prefix", str(tmp / "prefix"), extra={"EDITZ_RELEASE_URL": url})
+    assert r.returncode == 1 and "sha256 mismatch" in r.stderr
+    assert not (tmp / "prefix" / "bin" / "editz").exists()
+
+
+@needs_target
+def test_binary_dry_run_downloads_nothing(env):
+    r = _run(env, "--dry-run", "--version", "v0.1.1", "--prefix", str(env[2] / "p"))
+    assert r.returncode == 0, r.stderr
+    assert f"editz-v0.1.1-{_target()}.tar.gz" in r.stdout and not (env[2] / "p").exists()

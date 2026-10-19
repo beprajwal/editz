@@ -60,6 +60,7 @@ exclude = ["/container/vendor"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
+    "binary: runs the standalone Nuitka binary (set EDITZ_BIN); skipped otherwise",
     "container: runs the real SDK image (set EDITZ_CONTAINER_TESTS=1; needs `editz build-image`)",
     "needs_video: needs a real X5 .insv clip in EDITZ_SAMPLE_INSV",
     "network: downloads from the internet (set EDITZ_NETWORK_TESTS=1)",
