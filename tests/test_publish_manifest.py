@@ -8,6 +8,7 @@ import subprocess
 import sys
 
 import pytest
+from sandbox import python_env
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -50,7 +51,7 @@ if args[0] == 'add':
     return {**{k: os.environ[k] for k in ('HOME', 'USER', 'LOGNAME') if k in os.environ},
             'PATH': f'{fakes}:/usr/bin:/bin:/usr/sbin:/sbin', 'TMPDIR': str(tmp_path),
             'EDITZ_GH': str(gh), 'EDITZ_GIT': str(git), 'EDITZ_TAP': 'example/offline',
-            'CAPTURE': str(captured), 'EDITZ_PREFIX': str(tmp_path/'prefix')}
+            'CAPTURE': str(captured), 'EDITZ_PREFIX': str(tmp_path/'prefix'), **python_env()}
 
 
 def validated(tmp_path, tag='v0.1.1', target='macos-arm64'):

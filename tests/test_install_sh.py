@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
+from sandbox import python_env
 
 ROOT = Path(__file__).resolve().parent.parent
 SCRIPT = ROOT / "install.sh"
@@ -33,7 +34,7 @@ echo "uv $*" >> {log}
     _exe(bin_ / "container", "exit 0\n")
     _exe(bin_ / "curl", "exit 22\n")  # offline: every download fails unless a test overrides or removes this
     _exe(bin_ / "gh", "exit 1\n")  # unauthenticated unless a test overrides it
-    e = {"PATH": f"{bin_}:/usr/bin:/bin", "HOME": str(tmp_path), "TMPDIR": str(tmp_path), "LOG": str(log)}
+    e = {"PATH": f"{bin_}:/usr/bin:/bin", "HOME": str(tmp_path), "TMPDIR": str(tmp_path), "LOG": str(log), **python_env()}
     return e, bin_, tmp_path
 
 

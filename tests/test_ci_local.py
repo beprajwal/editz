@@ -12,6 +12,7 @@ import shutil
 import subprocess
 
 import pytest
+from sandbox import python_env
 
 
 SOURCE = Path(__file__).resolve().parent.parent / "scripts" / "ci-local.sh"
@@ -82,7 +83,7 @@ cp "$src/source-identity" "$out/actual-container-source"
 printf 'suite\\t%s-core\\tok\\t3 passed, 0 failed, 0 skipped\\t\\nsuite\\t%s-agents\\tok\\t3 passed, 0 failed, 0 skipped\\t\\n' "$label" "$label" > "$out/tests-$label.tsv"
 exit "${CONTAINER_EXIT:-0}"
 ''')
-    env = dict(os.environ, PATH=f"{fakebin}:{os.environ['PATH']}", REAL_GIT=GIT,
+    env = dict(os.environ, PATH=f"{fakebin}:{os.environ['PATH']}", REAL_GIT=GIT, **python_env(),
                FAKE_OS="Linux", FAKE_ARCH="arm64", LIVE=str(repo), EDITZ_UV=str(fakebin / "uv"),
                EDITZ_CONTAINER="container", EDITZ_SHELLCHECK=str(fakebin / "shellcheck"))
     # Prevent caller overrides from changing the meaning of a fixture.

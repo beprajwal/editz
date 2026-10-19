@@ -8,6 +8,7 @@ import tarfile
 from pathlib import Path
 
 import pytest
+from sandbox import python_env
 
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -37,6 +38,7 @@ exec /usr/bin/curl "$@"
     executable(fakebin / "gh", "exit 1")
     env = {
         "PATH": f"{fakebin}:/usr/bin:/bin",
+        **python_env(),
         "HOME": os.environ["HOME"],
         "TMPDIR": str(tmp_path),
         "EDITZ_PREFIX": str(tmp_path / "prefix"),
