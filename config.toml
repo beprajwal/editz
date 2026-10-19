@@ -1,7 +1,7 @@
 # editz project defaults. Every key is optional; see editz/config.py for defaults.
 
 [sdk]
-runtime = "container"      # "container" (apple/container) or "docker"
+runtime = "auto"           # auto | container (apple/container) | docker (any Docker-compatible engine) | podman
 image = "editz-sdk:3.1.5"
 cpus = 8
 memory = "16g"             # 8K stitching needs well above the 1 GB apple/container default

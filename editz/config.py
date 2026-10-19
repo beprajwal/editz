@@ -19,7 +19,7 @@ REPO_ROOT = _find_root()
 class SdkConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    runtime: Literal["container", "docker"] = "container"
+    runtime: Literal["auto", "container", "docker", "podman"] = "auto"
     image: str = "editz-sdk:3.1.5"
     cpus: PositiveInt = 8
     memory: Annotated[str, StringConstraints(pattern=r"^\d+[kmgKMG]$")] = "16g"

@@ -132,3 +132,25 @@ def test_run_cmd_always_named_and_unique():
     assert container_name(a) != container_name(build_run_cmd(SdkConfig(), ["true"]))
     assert container_name(["container", "build", "--name", "x"]) is None
     assert container_name(["container", "run", "--name"]) is None
+
+
+def test_no_runtime_is_a_clean_error_without_external_click(tmp_path: Path):
+    """Typer vendors Click, so a core-only install has no `click` module; editz must neither import it nor
+    leak a traceback when no container runtime exists."""
+    import subprocess
+    import sys
+
+    code = ("import sys; sys.modules['click'] = None; sys.argv = ['editz', 'sdk', 'true']; "
+            "from editz.cli import main; main()")
+    env = {"PATH": str(tmp_path), "HOME": str(tmp_path), "EDITZ_CONFIG": ""}
+    env.pop("EDITZ_CONFIG")
+    r = subprocess.run([sys.executable, "-c", code], cwd=tmp_path, env=env, capture_output=True, text=True)
+    assert r.returncode == 1, (r.stdout, r.stderr)
+    assert "no container runtime found" in r.stderr and "Traceback" not in r.stderr
+
+
+def test_package_never_imports_external_click():
+    import re
+    pkg = Path(__file__).resolve().parent.parent / "editz"
+    offenders = [str(p) for p in pkg.rglob("*.py") if re.search(r"^\s*(import|from)\s+click\b", p.read_text(), re.M)]
+    assert not offenders, offenders

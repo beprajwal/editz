@@ -41,7 +41,7 @@ from editz.proc import run_passthrough
 from editz.project import AddReport, Project, ProjectError, add_sources, create_project, load_project, relink as relink_sources
 from editz.proxy import ProxyError, proxy_is_stale, run_proxy
 from editz.raster import RasterError
-from editz.runtime import build_build_cmd, build_builder_start_cmd, build_cleanup_cmds, build_run_cmd, parse_mount
+from editz.runtime import RuntimeUnavailable, build_build_cmd, build_builder_start_cmd, build_cleanup_cmds, build_run_cmd, parse_mount
 from editz.status import stage
 from editz.stitch import ColorParams, StitchError, StitchJob, parse_jobs, run_stitch_jobs
 from editz.telemetry import TelemetryError, run_telemetry
@@ -961,3 +961,12 @@ def text_preview_cmd(
 from editz import cli_reel  # noqa: E402,F401  (registers schema, reframe, compose, export)
 
 from editz import cli_agents  # noqa: E402,F401  (registers run and agents)
+
+
+def main() -> None:
+    """Console-script entry point: turns a missing container runtime into one clean line instead of a traceback."""
+    try:
+        app()
+    except RuntimeUnavailable as e:
+        typer.echo(f"editz: {e.message}", err=True)
+        raise SystemExit(1) from None

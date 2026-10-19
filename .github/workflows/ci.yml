@@ -34,6 +34,13 @@ jobs:
           enable-cache: true
       - name: Sync
         run: uv sync --locked ${{ matrix.extras }}
+      - name: CLI smoke (no tracebacks)
+        run: |
+          uv run editz --version
+          uv run editz --help > /dev/null
+          out="$(uv run editz doctor 2>&1 || true)"
+          echo "$out"
+          if grep -q Traceback <<<"$out"; then echo "doctor crashed" >&2; exit 1; fi
       - name: Test
         run: uv run pytest -q
 

@@ -8,6 +8,7 @@ contrast ratio is below [text] min_contrast), then write one .ass and render it 
 import os
 import re
 import shutil
+import sys
 import tempfile
 from collections.abc import Callable
 from dataclasses import dataclass
@@ -24,9 +25,15 @@ from editz.raster import BytesRunner, chain, ffmpeg_argv, filter_path, read_rgb,
 
 FFMPEG_FULL = Path("/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg")  # Homebrew's keg-only build with libass
 RENDER_AT = 1.0  # seconds into the events: after every entry animation has finished
-LIBASS_HINT = ("text rendering needs an ffmpeg built with libass (the `ass` filter); Homebrew's `ffmpeg` has none. "
-               "Install the keg-only `brew install ffmpeg-full` (editz looks for "
-               f"{FFMPEG_FULL}) or set [text] ffmpeg in config.toml")
+def _libass_hint() -> str:
+    base = "text rendering needs an ffmpeg built with libass (the `ass` filter)"
+    if sys.platform == "darwin":
+        return (f"{base}; Homebrew's `ffmpeg` has none. Install the keg-only `brew install ffmpeg-full` "
+                f"(editz looks for {FFMPEG_FULL}) or set [text] ffmpeg in config.toml")
+    return (f"{base}; most distro ffmpeg packages include it (`sudo apt-get install ffmpeg`), "
+            "otherwise install a build with --enable-libass or set [text] ffmpeg in config.toml")
+
+
 MAX_SIZE_FRACTION = 0.25  # largest allowed font size as a fraction of the frame height
 WEIGHTS = {"hook": 700, "caption": 600, "cta": 700}
 
@@ -50,7 +57,7 @@ def libass_ffmpeg(configured: Path | None, run: BytesRunner = run_bytes,
     for c in candidates:
         if has_ass_filter(c, run):
             return c
-    raise TextError(f"{LIBASS_HINT} (tried: {', '.join(candidates)})")
+    raise TextError(f"{_libass_hint()} (tried: {', '.join(candidates)})")
 
 
 @dataclass(frozen=True)

@@ -10,7 +10,7 @@ from editz.config import Config, find_config_path, load_config
 def test_defaults_when_file_missing(tmp_path: Path):
     cfg = load_config(tmp_path / "nope.toml")
     assert cfg == Config()
-    assert cfg.sdk.runtime == "container"
+    assert cfg.sdk.runtime == "auto"
     assert cfg.sdk.image == "editz-sdk:3.1.5"
     assert cfg.sdk.cpus == 8
     assert cfg.sdk.memory == "16g"
@@ -29,7 +29,7 @@ def test_file_overrides_defaults(tmp_path: Path):
 
 def test_invalid_runtime_rejected(tmp_path: Path):
     p = tmp_path / "config.toml"
-    p.write_text('[sdk]\nruntime = "podman"\n')
+    p.write_text('[sdk]\nruntime = "lxc"\n')
     with pytest.raises(ValidationError):
         load_config(p)
 
