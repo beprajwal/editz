@@ -1,13 +1,18 @@
 #!/usr/bin/env bash
 # editz installer.
-#   curl -fsSL https://raw.githubusercontent.com/beprajwal/editz/main/install.sh | bash
-#   bash -s -- --version v0.1.0 --extras agents,vision --dry-run
-# Installs the release wheel with `uv tool install`. Needs no sudo; reports missing runtime deps
-# (ffmpeg, libass, container runtime, Rosetta/qemu) with the commands to install them, never installs them silently.
+#   curl -fsSL https://raw.githubusercontent.com/beprajwal/homebrew-tap/main/install.sh | bash
+#   bash -s -- --version v0.1.1 --dry-run
+# Default: downloads the standalone binary tarball for this OS/arch (public tap release), verifies its sha256 and
+# unpacks it under <prefix>/share/editz/<version>, with <prefix>/bin/editz linked to its editz-bin. No uv, no sudo.
+# --uv / --wheel / --extras instead `uv tool install` the Python wheel (the private-repo path). Missing runtime tools
+# (ffmpeg, libass, container runtime, Rosetta/qemu) are reported with install commands, never installed for you.
 set -euo pipefail
 
 REPO="${EDITZ_REPO:-beprajwal/editz}"
-RELEASE_URL="${EDITZ_RELEASE_URL:-}"   # base holding <tag>/<wheel>; optional LATEST file names the newest tag
+TAP="${EDITZ_TAP:-beprajwal/homebrew-tap}"      # public tap holding the release files (release tag editz-vX.Y.Z)
+RELEASE_URL="${EDITZ_RELEASE_URL:-}"   # base holding <tag>/<asset>; optional LATEST file names the newest tag
+PREFIX="${EDITZ_PREFIX:-$HOME/.local}"
+MODE="binary"
 VERSION="latest"
 EXTRAS=""
 WHEEL=""
@@ -20,19 +25,23 @@ Usage: install.sh [options]
 
 Options:
   --version <vX.Y.Z|X.Y.Z|latest>  Release to install (default: latest)
-  --extras <a,b>                   Optional extras: agents, vision
-  --wheel <path>                   Install this local wheel instead of downloading
+  --prefix <dir>                   Install under <dir>/share/editz and <dir>/bin (default: ~/.local)
+  --uv                             Install the Python wheel with uv instead of the binary
+  --extras <a,b>                   Optional extras (implies --uv): agents, vision
+  --wheel <path>                   Install this local wheel with uv instead of downloading (implies --uv)
   --dry-run                        Print what would happen; change nothing
   --no-modify-path                 Do not let the uv installer edit your shell profile
   -h, --help                       Show this help
 
 Environment:
-  EDITZ_REPO          GitHub repo slug (default: beprajwal/editz)
-  EDITZ_RELEASE_URL   Download base: <url>/<tag>/editz-<ver>-py3-none-any.whl (http(s):// or file://),
-                      <url>/LATEST holds the newest tag. Use once the repo is public or for mirrors.
-  GITHUB_TOKEN / GH_TOKEN   Token for the private repo when the gh CLI is not available
+  EDITZ_TAP           Public repo hosting the release files (default: beprajwal/homebrew-tap)
+  EDITZ_REPO          Private source repo, only a fallback download source (default: beprajwal/editz)
+  EDITZ_PREFIX        Same as --prefix
+  EDITZ_RELEASE_URL   Download base: <url>/<tag>/<asset> (http(s):// or file://); <url>/LATEST holds the newest tag
+  GITHUB_TOKEN / GH_TOKEN   Token for the private repo when the public tap is unreachable and gh is not logged in
 
-The repo is private: run \`gh auth login\` first (preferred), or export GITHUB_TOKEN.
+Downloads need no login: release files are public on the tap. Binaries exist for macOS arm64 and Linux x86_64/arm64;
+other platforms use --uv.
 EOF
 }
 
@@ -45,8 +54,10 @@ while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) usage; exit 0 ;;
     --version) [ $# -ge 2 ] || die "--version needs a value"; VERSION="$2"; shift 2 ;;
-    --extras) [ $# -ge 2 ] || die "--extras needs a value"; EXTRAS="$2"; shift 2 ;;
-    --wheel) [ $# -ge 2 ] || die "--wheel needs a path"; WHEEL="$2"; shift 2 ;;
+    --prefix) [ $# -ge 2 ] || die "--prefix needs a directory"; PREFIX="$2"; shift 2 ;;
+    --uv) MODE="uv"; shift ;;
+    --extras) [ $# -ge 2 ] || die "--extras needs a value"; EXTRAS="$2"; MODE="uv"; shift 2 ;;
+    --wheel) [ $# -ge 2 ] || die "--wheel needs a path"; WHEEL="$2"; MODE="uv"; shift 2 ;;
     --dry-run) DRY_RUN=1; shift ;;
     --no-modify-path) MODIFY_PATH=0; shift ;;
     *) usage >&2; die "unknown option: $1" ;;
@@ -59,8 +70,14 @@ fi
 
 OS="$(uname -s)"
 ARCH="$(uname -m)"
-if [ "$OS" != "Darwin" ] || [ "$ARCH" != "arm64" ]; then
-  warn "editz targets macOS on Apple silicon (found ${OS}/${ARCH}). The container-based SDK steps will not work here; the rest of the CLI can."
+case "$OS" in Darwin) T_OS=macos ;; Linux) T_OS=linux ;; *) T_OS="" ;; esac
+case "$ARCH" in arm64|aarch64) T_ARCH=arm64 ;; x86_64|amd64) T_ARCH=x86_64 ;; *) T_ARCH="" ;; esac
+TARGET="${T_OS}-${T_ARCH}"
+if [ "$MODE" = binary ]; then
+  case "$TARGET" in
+    macos-arm64|linux-arm64|linux-x86_64) ;;
+    *) die "no prebuilt binary for ${OS}/${ARCH}; use --uv to install the Python wheel instead" ;;
+  esac
 fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/editz-install.XXXXXX")"
@@ -102,10 +119,15 @@ api() { # api <path> [extra curl args...]
   curl -fsSL -H "Authorization: Bearer $(token)" -H "X-GitHub-Api-Version: 2022-11-28" "$@" "https://api.github.com/repos/${REPO}/${path}"
 }
 
+tap_latest() { # newest editz-vX.Y.Z release on the public tap, as vX.Y.Z (the API lists newest first)
+  curl -fsSL "https://api.github.com/repos/${TAP}/releases?per_page=30" 2>/dev/null \
+    | sed -n 's/.*"tag_name": *"editz-\(v[^"]*\)".*/\1/p' | head -1
+}
+
 private_hint() {
   cat >&2 <<EOF
-error: could not download editz ${1:-} from ${REPO}.
-The repository is private, so anonymous downloads fail with 404. Do one of:
+error: could not download editz ${1:-} from ${TAP} or ${REPO}.
+The public tap has no such release and the source repository is private (anonymous downloads 404). Do one of:
   - gh auth login        (install gh: https://cli.github.com), then re-run
   - export GITHUB_TOKEN=<token with repo read access>, then re-run
   - set EDITZ_RELEASE_URL to a mirror, or use --wheel <path> with a downloaded wheel
@@ -122,6 +144,8 @@ resolve_tag() {
   local tag=""
   if [ -n "$RELEASE_URL" ]; then
     tag="$(curl -fsSL "${RELEASE_URL%/}/LATEST" 2>/dev/null | tr -d '[:space:]')" || tag=""
+  elif tag="$(tap_latest)" && [ -n "$tag" ]; then
+    :
   elif gh_ready; then
     tag="$(gh release view --repo "$REPO" --json tagName --jq .tagName 2>/dev/null)" || tag=""
   elif [ -n "$(token)" ]; then
@@ -133,27 +157,65 @@ resolve_tag() {
   printf '%s' "$tag"
 }
 
-download_wheel() { # download_wheel <tag> -> prints wheel path
-  local tag="$1" name="editz-${1#v}-py3-none-any.whl"
+fetch_asset() { # fetch_asset <tag> <asset name> [tap|any]: leaves the file in $TMP
+  local tag="$1" name="$2"
   if [ -n "$RELEASE_URL" ]; then
     curl -fsSL "${RELEASE_URL%/}/${tag}/${name}" -o "$TMP/$name" || die "cannot fetch ${RELEASE_URL%/}/${tag}/${name}"
+  elif curl -fsSL "https://github.com/${TAP}/releases/download/editz-${tag}/${name}" -o "$TMP/$name" 2>/dev/null; then
+    :
   elif gh_ready; then
-    gh release download "$tag" --repo "$REPO" --pattern '*.whl' --dir "$TMP" >/dev/null || private_hint "$tag"
+    gh release download "$tag" --repo "$REPO" --pattern "$name" --dir "$TMP" >/dev/null || private_hint "$tag"
   elif [ -n "$(token)" ]; then
     local asset
-    asset="$(api "releases/tags/${tag}" | awk '/"url": *"[^"]*\/releases\/assets\/[0-9]+"/ { u=$2; gsub(/[",]/, "", u) } /"name": *"[^"]*\.whl"/ { print u; exit }')" || asset=""
-    [ -n "$asset" ] || die "no wheel asset found on release ${tag} of ${REPO} (token valid? tag exists?)"
+    asset="$(api "releases/tags/${tag}" | awk -v n="$name" '/"url": *"[^"]*\/releases\/assets\/[0-9]+"/ { u=$2; gsub(/[",]/, "", u) } index($0, "\"name\": \"" n "\"") { print u; exit }')" || asset=""
+    [ -n "$asset" ] || die "no asset ${name} on release ${tag} of ${REPO} (token valid? tag exists?)"
     curl -fsSL -H "Authorization: Bearer $(token)" -H "Accept: application/octet-stream" "$asset" -o "$TMP/$name" || private_hint "$tag"
   else
     curl -fsSL "https://github.com/${REPO}/releases/download/${tag}/${name}" -o "$TMP/$name" 2>/dev/null || private_hint "$tag"
   fi
-  local found
-  found="$(find "$TMP" -maxdepth 1 -name 'editz-*.whl' | head -1)"
-  [ -n "$found" ] || die "download produced no wheel"
-  printf '%s' "$found"
+  [ -f "$TMP/$name" ] || die "download of ${name} produced no file"
+}
+
+download_wheel() { # prints the wheel path
+  local tag="$1" name="editz-${1#v}-py3-none-any.whl"
+  fetch_asset "$tag" "$name"
+  printf '%s' "$TMP/$name"
+}
+
+sha256_of() {
+  if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
+}
+
+install_binary() { # install_binary <tag>
+  local tag="$1" ver="${1#v}"
+  local base="editz-${tag}-${TARGET}"
+  local dest="${PREFIX}/share/editz/${ver}" link="${PREFIX}/bin/editz"
+  if [ "$DRY_RUN" = 1 ]; then
+    printf '[dry-run] download %s.tar.gz (+ .sha256) for %s\n' "$base" "$tag"
+    printf '[dry-run] verify sha256, unpack to %s, link %s -> %s/editz-bin\n' "$dest" "$link" "$dest"
+    return 0
+  fi
+  fetch_asset "$tag" "${base}.tar.gz"
+  fetch_asset "$tag" "${base}.tar.gz.sha256"
+  local want got
+  want="$(cut -d' ' -f1 "$TMP/${base}.tar.gz.sha256")"
+  got="$(sha256_of "$TMP/${base}.tar.gz")"
+  [ -n "$want" ] && [ "$want" = "$got" ] || die "sha256 mismatch for ${base}.tar.gz (expected ${want:-<none>}, got ${got})"
+  log "sha256 ok"
+  mkdir -p "$TMP/unpack" "${PREFIX}/share/editz" "${PREFIX}/bin"
+  tar -xzf "$TMP/${base}.tar.gz" -C "$TMP/unpack"
+  [ -x "$TMP/unpack/${base}/editz-bin" ] || die "tarball has no ${base}/editz-bin"
+  rm -rf "${dest}.new" "$dest"
+  mv "$TMP/unpack/${base}" "${dest}.new"
+  mv "${dest}.new" "$dest"
+  if [ "$OS" = "Darwin" ]; then xattr -dr com.apple.quarantine "$dest" 2>/dev/null || true; fi
+  ln -sfn "${dest}/editz-bin" "$link"
+  log "installed ${dest} (linked ${link})"
+  case ":$PATH:" in *":${PREFIX}/bin:"*) ;; *) warn "${PREFIX}/bin is not on PATH; add it to your shell profile" ;; esac
 }
 
 # --- main -----------------------------------------------------------------------------------------
+if [ "$MODE" = uv ]; then
 ensure_uv
 
 if [ -n "$WHEEL" ]; then
@@ -162,7 +224,7 @@ if [ -n "$WHEEL" ]; then
   log "using local wheel $WHEEL"
 else
   TAG="$(resolve_tag)"
-  log "release ${TAG} of ${REPO}"
+  log "release ${TAG}"
   if [ "$DRY_RUN" = 1 ]; then
     WHEEL="$TMP/editz-${TAG#v}-py3-none-any.whl"
     printf '[dry-run] download editz-%s-py3-none-any.whl for %s\n' "${TAG#v}" "$TAG"
@@ -175,6 +237,11 @@ SPEC="editz"
 [ -z "$EXTRAS" ] || SPEC="editz[${EXTRAS}]"
 log "installing ${SPEC} with uv tool"
 run uv tool install --force "${SPEC} @ ${WHEEL}"
+else
+  TAG="$(resolve_tag)"
+  log "release ${TAG} (${TARGET} binary)"
+  install_binary "$TAG"
+fi
 
 # --- runtime dependencies (reported, never installed) -----------------------------------------------
 missing=""
@@ -240,8 +307,12 @@ if [ "$DRY_RUN" = 1 ]; then
   exit 0
 fi
 
-tool_bin="$(uv tool dir --bin 2>/dev/null || true)"
-case ":$PATH:" in *":${tool_bin}:"*) ;; *) [ -z "$tool_bin" ] || warn "${tool_bin} is not on PATH; run \`uv tool update-shell\` or add it yourself" ;; esac
-PATH="${tool_bin:+$tool_bin:}$PATH"
-log "installed: $(editz --version)"
+if [ "$MODE" = uv ]; then
+  tool_bin="$(uv tool dir --bin 2>/dev/null || true)"
+  case ":$PATH:" in *":${tool_bin}:"*) ;; *) [ -z "$tool_bin" ] || warn "${tool_bin} is not on PATH; run \`uv tool update-shell\` or add it yourself" ;; esac
+  PATH="${tool_bin:+$tool_bin:}$PATH"
+  log "installed: $(editz --version)"
+else
+  log "installed: $("${PREFIX}/bin/editz" --version)"
+fi
 echo "Next: run \`editz doctor\` to check your setup."
