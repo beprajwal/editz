@@ -30,7 +30,9 @@ from editz.agents.stills import StitchedClip, proxy_still
 from editz.agents.usage import BudgetExceeded
 from editz.beats import BeatsError
 from editz.candidates import CandidatesError, current_candidates, load_candidates, run_candidates
-from editz.compose import ComposeError, PlanProblem, load_draft, plan_digest, run_compose
+from editz.aspects import fit_long
+from editz.camera import lens, path_for
+from editz.compose import ComposeError, PlanProblem, compose_current, load_draft, plan_digest, run_compose_all
 from editz.config import Config, fonts_root, luts_root, music_root
 from editz.edit import EditError, ReelPlan, load_camera, load_plan, save_model
 from editz.export import ExportError, export_current, run_export
@@ -41,14 +43,15 @@ from editz.fsutil import read_json, write_json
 from editz.grade import GradeError
 from editz.library import LibraryError, cube_path
 from editz.music import MusicError, load_catalog
-from editz.platforms import PlatformError, safe_zone_for
+from editz.platforms import PlatformError, safe_zone_for, select_outputs
 from editz.preview import PreviewError
 from editz.probe import ProbeError, load_probe, run_probe
 from editz.project import Project, ProjectError
 from editz.proxy import ProxyError, run_proxy
 from editz.raster import RasterError
-from editz.reel import ReelError, camera_path, plan_path, reel_dir, resolve_clip
-from editz.reframe import ReframeError, load_reframed, run_reframe
+from editz.reel import ReelError, camera_path, load_reel, plan_path, reel_dir, resolve_clip, resolve_reel
+from editz.reframe import ReframeError, load_reframed, run_reframe_all
+from editz.reframe import fingerprint as reframe_fingerprint
 from editz.status import read_status, stage
 from editz.stitch import StitchError, StitchJob, StitchParams, cached_result, run_stitch_jobs
 from editz.telemetry import TelemetryError, run_telemetry
@@ -57,6 +60,7 @@ from editz.timeline import TimelineError, clip_frames
 from editz.track import TrackError, TrackFile, run_track, stitched_input
 from editz.vision import VisionMissing
 
+SAME_EDIT = object()  # a stage result: the edit itself didn't change (Plan 5: only a new output format was made)
 PROJECT_STAGES = ("probe", "telemetry", "proxy", "candidates", "scout", "director", "checkpoint-1")
 REEL_STAGES = ("colorist-base", "stitch-frames", "track", "cameraman", "reframe", "colorist-look", "compose", "qa",
                "checkpoint-2", "export")
@@ -105,8 +109,8 @@ class Engines:
     stitch: Callable[[Project, Config, list[StitchJob]], list[dict]] = \
         lambda p, c, jobs: run_stitch_jobs(p, c.sdk, jobs)
     track: Callable = lambda p, inp, c, a, b: run_track(p, inp, c, a, b)
-    reframe: Callable = lambda p, n, c: run_reframe(p, n, c)
-    compose: Callable = lambda p, n, c, mode, replace: run_compose(p, n, c, mode=mode, replace_text=replace)
+    reframe: Callable = lambda p, n, c: run_reframe_all(p, n, c)  # every output format of the plan (Plan 5)
+    compose: Callable = lambda p, n, c, mode, replace: run_compose_all(p, n, c, mode=mode, replace_text=replace)
     export: Callable = lambda p, n, c, platforms, platform: run_export(p, n, c, platforms=platforms,
                                                                        platform=platform)
 
@@ -213,11 +217,32 @@ class Pipeline:
         pending = [r for r in reels if r in todo or self.forced("checkpoint-1") or not self.ok("checkpoint-1", r)]
         if pending:
             self.checkpoint1(pending)
+        self.sync_formats(reels)
         done = []
         for r in reels:
             self.reel(r, rerun=r in todo or r in pending)
             done.append(r)
         return done
+
+    def sync_formats(self, reels: list[int]) -> None:
+        """`--aspects` on a later run (Plan 5): an existing plan takes the run's formats, so a format can be added
+        or dropped without redoing the edit (the formats it already has are reused by their own fingerprints).
+        Its own format can't change here: that is a new edit (`--from director`). Without --aspects, a plan
+        keeps the formats it has."""
+        if not self.opts.aspects:
+            return
+        want = list(self.ctx.aspects)
+        for r in reels:
+            plan = self.guard("director", r, lambda r=r: self.plan(r))
+            if plan.outputs() == want:
+                continue
+            if plan.aspect != want[0]:
+                raise StageFailed("director", r, EditError(
+                    f"reel {r} is composed for {plan.aspect}; --aspects must start with it (or redo the edit with "
+                    "--from director)"))
+            self.save_plan(plan.model_copy(update={"formats": want[1:]}))
+            self.log(formats=r, aspects=want)
+            self.console.say(f"  ~ reel {r}: formats now {', '.join(want)}")
 
     def direct(self, reels: list[int], feedback: str | None = None) -> None:
         existing = {r: p for r, p in self.guard("director", reels[0], lambda: director.project_plans(
@@ -279,13 +304,15 @@ class Pipeline:
             return None, "no hook text"
         first = plan.clips[0]
         yaw, pitch = scout.hint_for(pairs, first.source, first.in_s, first.out_s)
+        size = fit_long(self.cfg.output.size(plan.aspect), 960)  # 540x960 for 9:16
+        names = select_outputs(self.cfg, plan.outputs(), self.opts.platforms, self.opts.platform)[plan.aspect]
         still = proxy_still(self.project, first.source, first.in_s, yaw, pitch, out.with_name("hook-still.png"),
-                            fov=70, size=(540, 960))
+                            fov=lens(70, *size).h_fov, size=size)
         try:
             catalog = load_font_catalog(fonts_root(self.cfg))
             spec = TextSpec("hook", hooks[0].text, find_family(catalog, plan.fonts.display), position="middle")
             text_preview(still, out, [spec], self.cfg, fonts_root(self.cfg),
-                         safe_zone_for(self.cfg, self.ctx.platforms), self.ctx.platforms, size=(540, 960))
+                         safe_zone_for(self.cfg, names, plan.aspect), names, size=size, aspect=plan.aspect)
             return out, f"{plan.fonts.display} on the first clip"
         except (TextError, FontError, RasterError) as e:
             return None, f"hook preview unavailable: {e}"
@@ -363,6 +390,9 @@ class Pipeline:
             jump = getattr(self, "stage_" + name.replace("-", "_"))(n, feedback.pop(name, None))
             if had:
                 self.revisions.done(f"{n}:{name}")
+            if jump is SAME_EDIT:  # only new output formats were made: later stages still check their own state
+                i += 1
+                continue
             ran = True
             if jump is None:
                 i += 1
@@ -394,23 +424,44 @@ class Pipeline:
                 camera = load_camera(camera_path(self.project, n))
                 return set(camera.clips) == ids and all(camera.clips[c.id].measured_on == c.stitched
                                                         for c in plan.clips)
-            if name == "reframe":
-                gen, meta = load_reframed(self.project, n)
-                return set(meta["clips"]) == ids and all(_nonempty(gen / m["file"]) for m in meta["clips"].values())
+            if name == "reframe":  # every output format (Plan 5): a missing or outdated one makes it run again
+                for fmt in plan.outputs():
+                    gen, meta = load_reframed(self.project, n, fmt)
+                    if set(meta["clips"]) != ids or not all(_nonempty(gen / m["file"]) for m in meta["clips"].values()):
+                        return False
+                    if (meta["width"], meta["height"]) != self.cfg.output.size(fmt):  # [output.sizes] changed
+                        return False
+                return self.reframes_current(n)
             if name == "colorist-look":
                 if plan.look is None:
                     return False
                 return _nonempty(cube_path(luts_root(self.cfg), plan.look))  # verifies the library entry too
             if name in ("compose", "qa", "checkpoint-2", "export"):
-                gen, report = load_draft(self.project, n)
-                if not _nonempty(gen / "draft.mp4") or report.get("plan_digest") != plan_digest(plan):
-                    return False  # no draft, or one made from another plan
+                for fmt in plan.outputs():
+                    gen, report = load_draft(self.project, n, fmt)
+                    if not _nonempty(gen / "draft.mp4") or report.get("plan_digest") != plan_digest(plan):
+                        return False  # a format without a draft, or one made from another plan
+                    if not compose_current(self.project, n, self.cfg, fmt, self.opts.captions):
+                        return False  # compose would make another draft now (resized, new zones, fonts, ...)
             if name == "qa":
-                return QAOutput.model_validate_json(qa.qa_path(self.ctx, n).read_bytes()) is not None
+                return qa.qa_current(self.ctx, n, plan)  # a verdict on every current draft (Plan 5)
             if name == "export":
                 return export_current(self.project, n, self.cfg, self.opts.platforms, self.opts.platform) is not None
         except (EditError, ReframeError, ComposeError, ReelError, LibraryError, OSError, ValueError, KeyError):
             return False
+        return True
+
+    def reframes_current(self, n: int) -> bool:
+        """Every format's reframed clips were made from the current stitched frames, camera path, size and
+        [reframe] settings (the fingerprint reframe itself would compute)."""
+        plan, camera = load_reel(self.project, n)
+        for inp in resolve_reel(self.project, plan, camera):
+            for fmt in plan.outputs():
+                _, meta = load_reframed(self.project, n, fmt)
+                want = reframe_fingerprint(inp, path_for(camera.clips[inp.clip.id], fmt), self.cfg.reframe,
+                                           self.cfg.output.size(fmt))
+                if meta["clips"][inp.clip.id]["fingerprint"] != want:
+                    return False
         return True
 
     def tracks_done(self, n: int, plan: ReelPlan) -> bool:
@@ -503,7 +554,12 @@ class Pipeline:
         self.step("cameraman", n, go)
 
     def stage_reframe(self, n: int, feedback: str | None):
-        self.step("reframe", n, lambda: self.engines.reframe(self.project, n, self.cfg) and None)
+        plan = self.plan(n)
+        done = self.step("reframe", n, lambda: self.engines.reframe(self.project, n, self.cfg))
+        main = done.get(plan.aspect) if isinstance(done, dict) else None
+        if main and all(c.reused for c in main):  # the reel's own format is unchanged: a format was added
+            return SAME_EDIT
+        return None
 
     def stage_colorist_look(self, n: int, feedback: str | None):
         def go():
@@ -550,6 +606,7 @@ class Pipeline:
                 counts[s] = counts.get(s, 0) + 1
                 text = Untrusted("QA found these problems:\n" + "\n".join(
                     f"- {i.issue}" + (f" (clip {i.clip})" if i.clip else "") +
+                    (f" in the {i.aspect} format" if i.aspect else "") +
                     (f" at {i.time_s:g}s" if i.time_s is not None else "") for i in mine), "qa_issues")
                 self.log(qa=n, redo=s, count=counts[s])
                 self.console.say(f"  ~ QA sends reel {n} back to {s} ({counts[s]}/{self.cfg.agents.redo_limit})")
@@ -558,14 +615,17 @@ class Pipeline:
         return None
 
     def render_draft(self, n: int) -> Path:
-        gen, report = load_draft(self.project, n)
+        plan = self.plan(n)
+        gen, report = load_draft(self.project, n, plan.aspect)
+        others = [(fmt, *load_draft(self.project, n, fmt)) for fmt in plan.formats]
         grade = colorist.load_grade(self.ctx, n)
         looks = [{"name": lk.name, "reason": lk.reason,
                   "still": str(self.project.root / lk.still) if lk.still else None} for lk in grade.looks]
         qa_file = qa.qa_path(self.ctx, n)
         issues = json.loads(qa_file.read_text())["issues"] if qa_file.is_file() else []
         return draft_page(self.project.root / "review" / f"reel-{n}.html", self.project.name, n, gen / "draft.mp4",
-                          report, looks, grade.chosen, issues)
+                          report, looks, grade.chosen, issues,
+                          [(fmt, fgen / "draft.mp4", frep) for fmt, fgen, frep in others])
 
     def stage_checkpoint_2(self, n: int, feedback: str | None):
         while True:
@@ -590,6 +650,7 @@ class Pipeline:
                 jump = self.stage_compose(n, None)  # the look is applied by compose: no re-stitch, no re-reframe
                 if jump is not None:
                     return jump
+                qa.restamp(self.ctx, n, self.plan(n))  # the person chose this look: QA's verdict carries over
                 continue
             if decision.stage == "director":
                 self.revisions.remember("director", decision.text, reels=[n])

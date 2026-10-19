@@ -29,8 +29,8 @@ def test_agent_issue_limit_leaves_room_for_automatic_issues(tmp_path, monkeypatc
     plan = ReelPlan.model_validate_json(json.dumps(director_plan(project, cfg)))
     report = {"beats": {"ok": True, "cuts": []}, "fits": {}, "music": {}, "duration_s": 6.0, "clips": [],
               "captions": [{"text": f"c{k}", "start_s": 1.0, "overflow": True} for k in range(29)]}
-    monkeypatch.setattr(qa, "load_draft", lambda project, reel: (tmp_path, report))
-    monkeypatch.setattr(qa, "sample_video", lambda *a, **k: [])
+    monkeypatch.setattr(qa, "load_draft", lambda project, reel, aspect=None: (tmp_path, report))
+    monkeypatch.setattr(qa, "sample_video", lambda *a, **k: [(t, tmp_path / "f.jpg") for t in (1.0, 2.0, 3.0)])
     two = {"passed": True, "issues": [{"stage": "compose", "issue": "x", "severity": "minor"}] * 6}
     one = {"passed": True, "issues": [{"stage": "compose", "issue": "x", "severity": "minor"}] * 5}
     runner = FakeRunner({"qa": [[FakeStep("submit_result", two), FakeStep("submit_result", one)]]})

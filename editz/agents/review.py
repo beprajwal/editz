@@ -80,23 +80,42 @@ def plan_page(path: Path, project: str, sections: list[str]) -> Path:
     return write_page(path, f"{project} plan", body)
 
 
+def _formats(path: Path, others: list[tuple[str, Path, dict]]) -> str:
+    """The reel's other output formats (Plan 5): each draft with its own platforms and framing notes."""
+    if not others:
+        return ""
+    parts = []
+    for fmt, draft, report in others:
+        fits = ", ".join(f"{esc(k)} {'ok' if v else 'TOO LONG'}" for k, v in report.get("fits", {}).items())
+        lost = "".join(f"<li class='bad'>clip {esc(x['clip'])}: subject #{esc(x['track'])} ({esc(x['label'])}) out of "
+                       f"frame in {esc(x['frames'])} of {esc(x['shown'])} frames</li>" for x in report.get("framing", []))
+        parts.append(f"<figure><figcaption><b>{esc(fmt)}</b> — platforms: {fits}</figcaption>"
+                     f"<video controls width='360' src='{rel(path, draft)}'></video>"
+                     + (f"<ul>{lost}</ul>" if lost else "") + "</figure>")
+    return "<h2>Other formats</h2>" + "".join(parts)
+
+
 def draft_page(path: Path, project: str, reel: int, draft: Path, report: dict, looks: list[dict],
-               chosen: str | None, issues: list[dict]) -> Path:
+               chosen: str | None, issues: list[dict], others: list[tuple[str, Path, dict]] = ()) -> Path:
     look_html = "".join(
         f"<figure>{img(path, Path(lk['still']) if lk.get('still') else None, lk['name'])}<figcaption>{k}. "
         f"<b>{esc(lk['name'])}</b>{' (chosen)' if lk['name'] == chosen else ''} — {esc(lk.get('reason'))}"
         "</figcaption></figure>" for k, lk in enumerate(looks, 1))
     rows = "".join(f"<tr><td>{esc(i['stage'])}</td><td>{esc(i.get('severity'))}</td><td>{esc(i.get('clip'))}</td>"
-                   f"<td>{esc(i.get('time_s'))}</td><td>{esc(i['issue'])}</td></tr>" for i in issues)
+                   f"<td>{esc(i.get('aspect') or '')}</td><td>{esc(i.get('time_s'))}</td><td>{esc(i['issue'])}</td></tr>"
+                   for i in issues)
     beats = report.get("beats", {})
     fits = ", ".join(f"{esc(k)} {'ok' if v else 'TOO LONG'}" for k, v in report.get("fits", {}).items())
-    body = (f"<h1>{esc(project)} reel {reel}: checkpoint 2 — the draft</h1>"
+    fmt = esc(report.get("aspect", "9:16"))
+    body = (f"<h1>{esc(project)} reel {reel}: checkpoint 2 — the draft</h1><p><b>{fmt}</b></p>"
             f"<video controls width='360' src='{rel(path, draft)}'></video>"
             f"<p>{report.get('duration_s')}s, cuts on beats: "
             f"<span class='{'ok' if beats.get('ok') else 'bad'}'>{'yes' if beats.get('ok') else 'no'}</span>, "
             f"loudness {esc(report.get('music', {}).get('draft_lufs'))} LUFS, platforms: {fits}</p>"
+            + _formats(path, list(others)) +
             f"<h2>Looks</h2><div class='looks'>{look_html or '<p class=muted>none</p>'}</div>"
             f"<h2>Open QA issues</h2>"
-            + (f"<table><tr><th>stage</th><th>severity</th><th>clip</th><th>reel s</th><th>issue</th></tr>{rows}</table>"
+            + (f"<table><tr><th>stage</th><th>severity</th><th>clip</th><th>format</th><th>reel s</th><th>issue</th></tr>"
+               f"{rows}</table>"
                if rows else "<p class='ok'>none</p>"))
     return write_page(path, f"{project} reel {reel} draft", body)

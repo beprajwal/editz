@@ -4,6 +4,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from editz.aspects import Aspect
 from editz.edit import ClipId, Keyframe, LookName, ReelPlan
 from editz.looks import Look
 from editz.stitch import ColorParams
@@ -111,6 +112,9 @@ class ClipCamera(BaseModel):
     keyframes: Annotated[list[Keyframe], Field(min_length=1, max_length=64)]
     smoothing_s: Annotated[float, Field(ge=0, le=5)] = 0.25
     subjects: list[int] | None = None  # track ids captions must keep clear of (default: all)
+    # other keyframes for one of the reel's other output formats (Plan 5): only when the shared path can't frame it
+    overrides: Annotated[dict[Aspect, Annotated[list[Keyframe], Field(min_length=1, max_length=64)]],
+                         Field(max_length=6)] = {}
     reason: Reason = ""
 
 
@@ -126,6 +130,7 @@ class QAIssue(BaseModel):
 
     stage: RedoStage
     clip: ClipId | None = None
+    aspect: Aspect | None = None  # the output format the issue is in (None: every format / the reel's own)
     time_s: Annotated[float, Field(ge=0)] | None = None  # reel seconds
     issue: Annotated[str, Field(min_length=1, max_length=300)]
     severity: Literal["minor", "major"] = "major"

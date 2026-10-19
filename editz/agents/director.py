@@ -95,7 +95,9 @@ class PlanChecker:
 
     def normalise(self, plan: ReelPlan, reel: int) -> ReelPlan:
         o = self.ctx.opts
+        aspects = self.ctx.aspects or [self.ctx.cfg.output.default_aspect]
         update = {"reel": reel, "look": None, "platforms": [], "platform": None, "placement": None,
+                  "aspect": aspects[0], "formats": list(aspects[1:]),
                   "clips": [c.model_copy(update={"stitched": None}) for c in plan.clips]}
         if o.platform:
             update["platform"] = o.platform
@@ -233,7 +235,9 @@ def run_director(ctx: RunContext, scout: ScoutFile, reels: list[int], existing: 
         f"Plan {len(reels)} reel(s), numbered {reels}. Target length {ctx.opts.length_s:g}s "
         f"(allowed {ctx.opts.length_s - ctx.cfg.agents.length_tolerance_s:g}-"
         f"{ctx.opts.length_s + ctx.cfg.agents.length_tolerance_s:g}s, never above {ctx.cap_s:g}s: the shortest cap "
-        f"of {', '.join(ctx.platforms)}). Output frame rate 30. The hook must be over by "
+        f"of {', '.join(ctx.platforms)}). Output frame rate 30. Output formats: "
+        f"{', '.join(ctx.aspects or [ctx.cfg.output.default_aspect])} (the first is the one you compose for; text and "
+        "framing must also work in the others). The hook must be over by "
         f"{ctx.cfg.agents.hook_max_s:g}s."
         + (f" Use music track {next(iter(tracks))!r}." if ctx.opts.music else "")
         + (f" The font pair is fixed: {ctx.opts.font[0]} + {ctx.opts.font[1]}." if ctx.opts.font else "")

@@ -14,7 +14,7 @@ from editz.agents.tools import ToolContext
 from editz.agents.usage import Ledger
 from editz.config import AgentConfig, Config
 from editz.edit import Point
-from editz.platforms import PlatformError, select_platforms
+from editz.platforms import PlatformError, select_outputs, shortest_cap
 from editz.probe import load_probe
 from editz.project import Project, ProjectError
 
@@ -77,6 +77,7 @@ class RunOptions:
     music: str | None = None
     platforms: str | None = None
     platform: str | None = None
+    aspects: list[str] = field(default_factory=list)  # output formats, first = the one composed for (Plan 5)
 
     def to_json(self) -> dict:
         """Plain JSON (call files, run.json); from_json() reads it back."""
@@ -106,7 +107,9 @@ class RunContext:
     ledger: Ledger
     run_dir: Path
     sources: list[str] = field(default_factory=list)  # after --use
-    platforms: list[str] = field(default_factory=list)
+    platforms: list[str] = field(default_factory=list)  # every selected platform, in order
+    aspects: list[str] = field(default_factory=list)  # --aspects, else [output] default_aspect
+    outputs: dict[str, list[str]] = field(default_factory=dict)  # format -> its platforms
     _calls: int = 0
     _tool_sets: int = 0
 
@@ -119,7 +122,9 @@ class RunContext:
         ledger = Ledger(run_dir / "usage.json", cfg.agents.max_usd_per_run, cfg.agents.max_tokens_per_run)
         ctx = cls(project, cfg, opts, runner, ledger, run_dir)
         try:
-            ctx.platforms = select_platforms(cfg, opts.platforms, opts.platform)
+            ctx.aspects = list(opts.aspects) or [cfg.output.default_aspect]
+            ctx.outputs = select_outputs(cfg, ctx.aspects, opts.platforms, opts.platform)
+            ctx.platforms = list(dict.fromkeys(n for names in ctx.outputs.values() for n in names))
             ctx.sources = select_sources(project, opts.use)
         except (PlatformError, ProjectError) as e:
             raise OptionsError(str(e)) from e
@@ -127,8 +132,9 @@ class RunContext:
 
     @property
     def cap_s(self) -> float:
-        """The shortest duration cap among the selected platforms."""
-        return min(self.cfg.platforms[n].max_duration_s for n in self.platforms)
+        """The shortest duration cap among the selected (format, platform) pairs."""
+        return shortest_cap(self.cfg, self.outputs) if self.outputs else min(
+            self.cfg.platforms[n].max_duration_s for n in self.platforms)
 
     def source_info(self) -> dict[str, SourceInfo]:
         probe = load_probe(self.project)
@@ -151,8 +157,9 @@ class RunContext:
 
     def tools(self, budget: ImageBudget) -> ToolContext:
         self._tool_sets += 1  # one folder per tool set: file counters restart per set, so nothing is overwritten
+        main = self.aspects[0] if self.aspects else self.cfg.output.default_aspect
         return ToolContext(self.project, self.cfg, self.run_dir / "tools" / f"{self._tool_sets:03d}", budget,
-                           list(self.platforms))
+                           list(self.outputs.get(main, self.platforms)), main)
 
     def request(self, agent: str, prompt: str, stage: str, reel: int | None, content: list[Block], output,
                 submit_help: str, tools: list[ToolSpec] | None = None, check=None,
