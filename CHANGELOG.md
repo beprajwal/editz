@@ -4,6 +4,17 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Fixed
+- **Export true peak on every preset (#53).** Audio is mastered with a band-limited, 4x-oversampled true-peak limiter below the ceiling, the AAC file is measured after the encode and redone with more headroom while it overshoots; export re-masters the draft's audio for each preset (192 kbps reels/tiktok failed at +0.1 dBTP before). The true-peak check has no slack left.
+- **Beat tracker octave errors (#56).** Tempo estimates are halved or doubled towards 110 BPM when the onsets between the beats say so (Funkorama: 200.8 -> 101 BPM); local tempo windows stay in the global octave. Beats cache version 5; `music scan` refreshes the BPM of unchanged files.
+- **"Caption covers the subject" false positives (#58).** The camera's own rider/vehicle (a ~95° track on a bike-mounted 360 camera) is no longer a caption obstacle unless the Cameraman names it in `subjects`.
+
+### Changed
+- **Text sizes for phones (#55).** Defaults: hook 176 px (9% of a 1920 frame), captions 104 (5.4%), CTA 116 (6%); the hook gets a heavy outline + drop shadow unless it needs a box; landscape frames scale text to 0.6 of the short-side rule (the same share of their height).
+- **Shot variety (#54).** The Cameraman states each clip's `forward_yaw` and its paths are checked: several angle classes (forward, look-back, side, up/down, moving reveal), at most half static forward views, at least one move, no near-identical consecutive views, still 9:16 views at most 80° wide (default fov 62).
+- **The hook opens on motion (#57).** The Director sees each candidate's hook energy/rank (gyro, scene change, look over its best opening) and `check_plan` refuses a first clip below the top tier or calmer than the source's median second; the hook clip's camera must move in its first second.
+- Music catalog: free-form tags, moods and genres; an `attribution` field (printed in `audio_cue.txt` with the licence).
+
 ## [0.3.0] - 2026-10-19
 
 ### Added
