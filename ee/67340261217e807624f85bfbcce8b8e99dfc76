@@ -1,0 +1,16 @@
+CHANGELOG.md
+  h_d568a51a780fb5 7-8
+editz/__init__.py
+  h_d568a51a780fb5 1
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ee67340261217e807624f85bfbcce8b8e99dfc76",
+  "prompts": {},
+  "humans": {
+    "h_d568a51a780fb5": {
+      "author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
