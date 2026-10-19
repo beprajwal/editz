@@ -75,7 +75,7 @@ def run_cmd(
     opts = _options(cfg, project, from_stage, auto, length, reels, use, must, look, font, captions, music,
                     platforms, platform)
     try:
-        ctx = RunContext.create(project, cfg, opts, SdkRunner())
+        ctx = RunContext.create(project, cfg, opts, SdkRunner(prices=cfg.agents.prices))
     except (OptionsError, AgentFailed) as e:
         raise _fail(str(e)) from e
     console = TerminalConsole()
@@ -114,7 +114,7 @@ def eval_cmd(
     cfg = cfg.model_copy(update={"agents": cfg.agents.model_copy(update={"max_usd_per_run": budget_usd})})
     opts = RunOptions(length_s=length or cfg.run.length_s, reels=reels, auto=True)
     try:
-        ctx = RunContext.create(project, cfg, opts, SdkRunner())
+        ctx = RunContext.create(project, cfg, opts, SdkRunner(prices=cfg.agents.prices))
         report = run_evals(ctx, runs, reels)
     except (OptionsError, AgentFailed, BudgetExceeded) as e:
         raise _fail(str(e)) from e

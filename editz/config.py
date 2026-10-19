@@ -231,9 +231,27 @@ class AgentConfig(BaseModel):
     max_usd: float = Field(1.0, gt=0, le=50)  # per-call cap, passed to the SDK as max_budget_usd
 
 
+class ModelPrice(BaseModel):
+    """USD per million tokens (list prices); used only to estimate a call whose cost the SDK didn't report."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    input: float = Field(ge=0)
+    output: float = Field(ge=0)
+    cache_read: float = Field(ge=0)
+    cache_write: float = Field(ge=0)
+
+
 class AgentsConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    # List prices, USD per MTok (5-minute cache writes). Sonnet 5.5: input 2, output 10, cache write 2.50 (1 h: 4),
+    # cache read 0.10: https://platform.claude.com/docs/en/models/sonnet-5-5/overview
+    # Opus 5.5 from the claude-api reference (checked 2026-10-06). Override in config.toml [agents.prices.<model>].
+    prices: dict[str, ModelPrice] = {
+        "claude-opus-5-5": ModelPrice(input=4.0, output=20.0, cache_read=0.2, cache_write=5.0),
+        "claude-sonnet-5-5": ModelPrice(input=2.0, output=10.0, cache_read=0.1, cache_write=2.5),
+    }
     max_usd_per_run: float = Field(5.0, gt=0, le=500)  # hard stop for one `editz run` (all calls together)
     timeout_s: int = Field(900, ge=30, le=7200)  # wall clock per call
     redo_limit: int = Field(2, ge=0, le=5)  # QA send-backs per stage per run (spec: at most 2)

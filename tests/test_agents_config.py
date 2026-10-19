@@ -28,3 +28,11 @@ def test_agents_are_configurable_in_toml(tmp_path):
 def test_bad_agent_settings_are_rejected(bad):
     with pytest.raises(ValidationError):
         AgentConfig(**bad)
+
+
+def test_price_table_covers_the_default_models():
+    prices = Config().agents.prices
+    a = Config().agents
+    for model in {a.director.model, a.scout.model, a.colorist.model, a.cameraman.model, a.qa.model}:
+        assert prices[model].input > 0 and prices[model].output > prices[model].input
+    assert prices["claude-opus-5-5"].input == 4.0 and prices["claude-sonnet-5-5"].output == 10.0

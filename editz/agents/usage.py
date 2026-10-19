@@ -36,6 +36,7 @@ class CallRecord(BaseModel):
     cache_read_tokens: int
     cache_write_tokens: int
     turns: int
+    cost_source: str = "sdk"  # sdk | estimated | cap: never "free" when tokens were used
     images: int
     tool_calls: list[str]
     is_error: bool = False  # the SDK reported an error result (or the session died before one)
