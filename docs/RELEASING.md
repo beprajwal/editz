@@ -63,9 +63,23 @@ Release candidates (`vX.Y.Z-rc1`) become prereleases and never touch the stable 
 | macOS binary, cold / with warm ccache | 10 min / 4 min |
 | Linux arm64 binary in the container, cold | about 15-20 min |
 | Whole `ci-local.sh --binaries` | 45-60 min |
+| linux-x86_64 binary in an amd64 container (apple/container, Rosetta), cold | about 17 min |
 
-linux-x86_64 is not built: this machine has no native amd64 Linux, and Nuitka under emulation multiplies the compile
-time. It is therefore not advertised (use `--amd64` on an x86_64 builder when one is available).
+linux-x86_64 (v0.5.0): `ci-local.sh --binaries` builds one Linux arch per run, so the amd64 binary is built in a second
+container from the same frozen copy, while or after the main run, writing into the same `build/ci-local`:
+
+```bash
+O=build/ci-local   # after ci-local.sh has created $O/frozen
+container run --rm -m 6g -c 4 --arch amd64 -e LABEL=linux-x86_64 -v "$PWD/$O/frozen:/src:ro" -v "$PWD/$O:/out" \
+  ubuntu:22.04 bash /src/scripts/ci-local-linux.sh binary
+```
+
+Its `binary-linux-x86_64.tsv` row (status, tarball, sha256) is then appended to the steps in `results.json` (only when
+ok; `ok` is recomputed) and `EDITZ_REQUIRE=macos-arm64,linux-arm64,linux-x86_64 scripts/release.sh X.Y.Z
+--local-publish` reuses those results. Under Rosetta the build and its 11 smoke tests pass; the full test suite is not
+run on x86_64 (`ci-local.sh --amd64` does that, slowly). If the amd64 build fails, delete its tarball from
+`build/ci-local/bin` before publishing: the formula then gets `depends_on arch: :arm64` on Linux and `install.sh` says
+the release has no linux-x86_64 binary.
 
 ## End-to-end check after a full release (on the Mac, leaving the user's setup untouched)
 
@@ -108,6 +122,10 @@ brew uninstall editz && brew untap beprajwal/tap    # leave Homebrew clean (and 
   CPUs. Images loaded from apple/container may need `docker tag <id> editz-sdk:<ver>` before the engine finds them.
 - **Browser downloads** carry the macOS quarantine flag (`xattr -dr com.apple.quarantine <dir>`); curl and Homebrew
   downloads do not. Developer ID signing and notarization are not set up.
+- **An empty tap repo** cannot hold a release (no commit to tag): the first publish needed one seed commit
+  (`README.md`) on the tap's `main` before `publish-tap.sh` could create `editz-v0.5.0`.
+- **Linux tarballs are about twice the macOS one** (135-145 MB vs 63 MB): unpacked, `pyarrow/` is 138 MB on Linux
+  against 15 MB on macOS (the Arrow shared libraries appear to be copied twice), plus numpy's OpenBLAS (#67).
 - **`TAP_GITHUB_TOKEN`** (issue #19) is only for the manual `release.yml` workflow; `--local-publish` uses the local
   `gh` login. A fine-grained PAT with Contents read/write on `beprajwal/homebrew-tap` only, stored with
   `gh secret set TAP_GITHUB_TOKEN -R beprajwal/editz`.

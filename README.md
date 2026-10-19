@@ -294,12 +294,11 @@ gl = "xvfb"             # or "egl"
 
 editz runs on macOS (Apple silicon) and Linux. The editz repository is private, so full releases are published to the public tap repo `beprajwal/homebrew-tap`; installing needs no login.
 
-> **Status:** binaries and the tap are not published yet. Releases since v0.1.0 are notes-only (see `docs/RELEASING.md`); the first full release will carry the binaries, `install.sh` and the formula. Until then use the v0.1.0 wheel (below) or install from source.
- Standalone binaries (Python and all libraries bundled, ~60 MB download) exist for the platforms listed in each release (`install.sh` says which).
+Standalone binaries (Python and all libraries bundled) are published from v0.5.0 for **macOS arm64** (~63 MB download), **Linux arm64** (~135 MB) and **Linux x86_64** (~145 MB), glibc 2.35+ (Ubuntu 22.04 or newer). Each release lists its platforms; on one without a binary, `install.sh` and `brew` stop with a clear message (use `install.sh --uv`).
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/beprajwal/homebrew-tap/main/install.sh | bash
-curl -fsSL https://raw.githubusercontent.com/beprajwal/homebrew-tap/main/install.sh | bash -s -- --version v0.1.1 --dry-run
+curl -fsSL https://raw.githubusercontent.com/beprajwal/homebrew-tap/main/install.sh | bash -s -- --version v0.5.0 --dry-run
 brew install beprajwal/tap/editz        # Homebrew (macOS and Linuxbrew), same binaries
 ```
 
@@ -309,7 +308,7 @@ Python wheel instead (the source repo is private: `gh auth login` or `GITHUB_TOK
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/beprajwal/homebrew-tap/main/install.sh | bash -s -- --uv --extras agents,vision
-gh release download v0.1.1 --repo beprajwal/editz --pattern '*.whl' && uv tool install ./editz-*.whl
+gh release download v0.5.0 --repo beprajwal/editz --pattern '*.whl' && uv tool install ./editz-*.whl
 ```
 
 The standalone binary has no agent SDK runner (`editz agents check` says so); use the wheel with `--extras agents` for that. `EDITZ_TAP`, `EDITZ_REPO`, `EDITZ_PREFIX` and `EDITZ_RELEASE_URL` override the tap, fallback repo, prefix and download base; `install.sh --help` lists everything. Binaries downloaded with a browser carry macOS's quarantine flag: `xattr -dr com.apple.quarantine <dir>` (curl and Homebrew downloads do not).
