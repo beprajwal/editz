@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="{{W}}" height="{{H}}" viewBox="0 0 {{W}} {{H}}">
+  <g transform="rotate(-6 {{W / 2}} {{H / 2}})">
+    <rect x="20" y="{{H / 2 - 50}}" width="{{W - 40}}" height="100" rx="22" fill="{{colour}}"/>
+    <rect x="29" y="{{H / 2 - 41}}" width="{{W - 58}}" height="82" rx="15" fill="none" stroke="{{text_colour}}" stroke-width="3" stroke-dasharray="10 8" stroke-opacity="0.55"/>
+    <text x="{{W / 2}}" y="{{H / 2}}" text-anchor="middle" dominant-baseline="central" font-family="{{font_display}}" font-weight="700" font-size="56" fill="{{text_colour}}">{{label}}</text>
+  </g>
+</svg>

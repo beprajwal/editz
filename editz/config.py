@@ -40,6 +40,7 @@ class PathsConfig(BaseModel):
     models_dir: Path | None = None
     luts_dir: Path | None = None  # default: <repo root>/luts
     fonts_dir: Path | None = None  # default: <repo root>/fonts
+    graphics_dir: Path | None = None  # your own graphic templates (<name>.svg + <name>.json); default: <repo root>/graphics
     vendor_dir: Path | None = None  # SDK files for `build-image`: mediasdk.deb, metadatasdk/, mediasdk-dev/include/
 
 
@@ -485,6 +486,11 @@ def luts_root(cfg: Config) -> Path:
 def fonts_root(cfg: Config) -> Path:
     """The font library: synced and user fonts plus fonts.json."""
     return _repo_path(cfg.paths.fonts_dir, "fonts")
+
+
+def graphics_root(cfg: Config) -> Path:
+    """Your own graphic templates (editz.graphics); the built-in ones ship with editz."""
+    return _repo_path(cfg.paths.graphics_dir, "graphics")
 
 
 def find_config_path() -> Path | None:

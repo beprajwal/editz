@@ -987,6 +987,8 @@ from editz import cli_reel  # noqa: E402,F401  (registers schema, reframe, compo
 
 from editz import cli_agents  # noqa: E402,F401  (registers run and agents)
 
+from editz import cli_graphics  # noqa: E402,F401  (registers graphics)
+
 
 def main() -> None:
     """Console-script entry point: turns a missing container runtime into one clean line instead of a traceback."""

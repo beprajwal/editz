@@ -21,9 +21,10 @@ from editz.agents.stills import proxy_still
 from editz.agents.tools import DOCS, beats_tool, check_tool, text_preview_tool
 from editz.beats import BeatInfo, BeatsError, beats_for
 from editz.candidates import load_candidates
-from editz.config import fonts_root, music_root
+from editz.config import fonts_root, graphics_root, music_root
 from editz.edit import FontPair, ReelPlan, load_plan
 from editz.fonts import FontError, find_family
+from editz.graphics import GraphicsError, check_plan_graphics, load_library, reel_fonts
 from editz.fonts import load_catalog as load_font_catalog
 from editz.music import MusicError, cache_dir, load_catalog, resolve_track
 from editz.project import Project
@@ -164,6 +165,13 @@ class PlanChecker:
         for cue in plan.cues:
             if cue.end_s > rc.length_s + 1e-6:
                 errors.append(f"cue {cue.text!r} ends at {cue.end_s:g}s, after the reel ({rc.length_s:.2f}s)")
+        if plan.graphics:  # #36: templates exist, params fit them, times inside the reel
+            try:
+                fonts = reel_fonts(fonts_root(cfg), plan.fonts.display if plan.fonts else None,
+                                   plan.fonts.body if plan.fonts else None)
+                errors += check_plan_graphics(plan.graphics, load_library(graphics_root(cfg)), fonts, rc.length_s)
+            except GraphicsError as e:
+                errors.append(f"graphics: {e}")
         if plan.music.start_s + rc.length_s > info.duration_s + 0.05:
             errors.append(f"the track is {info.duration_s:.1f}s; from start_s {plan.music.start_s:g} it can't cover "
                           f"{rc.length_s:.1f}s")
@@ -266,6 +274,8 @@ def run_director(ctx: RunContext, scout: ScoutFile, reels: list[int], existing: 
                                          for sid in ctx.sources if sid in info]))
     content.append(untrusted("music_catalog", music_summary(ctx, tracks)))
     content.append(untrusted("font_catalog", font_summary(ctx)))
+    content.append(untrusted("graphics_templates", [t.summary() for t in load_library(
+        graphics_root(ctx.cfg)).templates.values()]))
     if existing:
         content.append(untrusted("existing_reels", {r: {"hook": [c.text for c in p.cues if c.role == "hook"],
                                                         "clips": [[c.source, c.in_s, c.out_s] for c in p.clips]}

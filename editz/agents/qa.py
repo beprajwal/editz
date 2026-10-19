@@ -69,6 +69,14 @@ def _caption_issues(report: dict) -> list[QAIssue]:
             out.append(QAIssue(stage="director", time_s=t, issue=f"{text!r} has characters the font lacks"))
         if not item.get("contrast_ok", True):
             out.append(QAIssue(stage="compose", time_s=t, severity="minor", issue=f"{text!r} has low contrast"))
+    for item in report.get("graphics", []):  # #36: graphics sit inside the safe zone and clear of the text
+        t, name = item["start_s"], item["template"]
+        if not item.get("inside_safe_zone", True):
+            out.append(QAIssue(stage="director", time_s=t, issue=f"the {name} graphic is outside the safe zone "
+                                                                  f"(box {item['box']}); move or shrink it"))
+        if item.get("text_overlap", 0) > SUBJECT_OVERLAP:
+            out.append(QAIssue(stage="director", time_s=t, severity="minor",
+                               issue=f"the {name} graphic overlaps text on screen at the same time"))
     return out
 
 
@@ -155,7 +163,14 @@ def run_qa(ctx: RunContext, reel: int, plan: ReelPlan) -> QAOutput:
                                                                 "role", "text", "start_s", "end_s", "x", "y", "size",
                                                                 "inside_safe_zone", "subject_overlap", "contrast_ok")}}
                                                            for fmt, (_, frep) in drafts.items()
-                                                           for c in frep.get("captions", [])]})]
+                                                           for c in frep.get("captions", [])],
+                                              **({"graphics": [{**({"aspect": fmt} if many else {}),
+                                                                **{k: v for k, v in g.items() if k in (
+                                                                    "template", "start_s", "end_s", "placement",
+                                                                    "inside_safe_zone", "text_overlap")}}
+                                                               for fmt, (_, frep) in drafts.items()
+                                                               for g in frep.get("graphics", [])]}
+                                                 if any(frep.get("graphics") for _, frep in drafts.values()) else {})})]
     content += [image(p, f"[{fmt}] t={t:.2f}s" if many else f"t={t:.2f}s") for fmt, t, p in frames]
     # the merged list is one QAOutput (at most MAX_ISSUES): the agent gets the rest
     params = {"ids": [c.id for c in plan.clips], "room": MAX_ISSUES - len(auto), "auto": len(auto)}
