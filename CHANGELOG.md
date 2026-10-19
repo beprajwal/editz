@@ -4,6 +4,18 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+- **No-API-key agent runners.** `editz run --runner claude-code` uses your existing Claude Code login; `--runner codex` uses your Codex (ChatGPT) login; `--runner auto` (default) picks claude-code → codex → sdk. Sessions are locked down: built-in tools off, only editz's MCP tools allowed, user settings/hooks/memory not loaded.
+- **`editz mcp-serve`**: a stdlib-only stdio MCP server exposing each agent call's tools and `submit_result`, with `--selftest`.
+- **Interactive mode** (`--runner interactive`): exits 10 for a pending agent task and 11 for a checkpoint; `/editz-reel` skill, `.claude/agents/` and `.codex/agents/` definitions generated from one source by `editz agents export-defs`; `editz checkpoint`, `editz agents pending`, `editz agents codex`.
+- `editz run --resume` reuses the saved run options (budget, runner, …); changed flags need `--override-options`.
+
+### Changed
+- Budgets: subscription logins (confirmed claude.ai / ChatGPT) are enforced by tokens, turns and time; API-key or unknown logins are always charged (estimate or per-call cap), never $0. `usage.json` records `auth` and `cost_source` per call.
+
+### Fixed / hardened
+- Process supervision for external CLIs (group-wide escalation, repeated Ctrl-C, blocked stdin, hung tools holding locks), task tokens binding interactive submissions, durable checkpoint feedback, image-content digests in request identity, and many more from independent review (#21).
+
 ## [0.1.1] - 2026-10-19
 
 ### Added
