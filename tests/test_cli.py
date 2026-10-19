@@ -142,11 +142,12 @@ def test_build_image_builder_start_failure_is_a_warning(monkeypatch, tmp_path: P
 def test_build_image_requires_checkout(monkeypatch, tmp_path: Path):
     monkeypatch.chdir(tmp_path)
     repo = _fake_repo(monkeypatch, tmp_path, with_file=False)
+    monkeypatch.setattr(cli, "bundled_container_dir", lambda: tmp_path / "no-bundle")
     calls = _capture_calls(monkeypatch)
     result = runner.invoke(app, ["build-image"])
     assert result.exit_code == 1
-    assert "editz must run from a git checkout" in result.output
-    assert str(repo / "container" / "Containerfile") in result.output
+    assert "Containerfile not found" in result.output
+    assert str(repo / "container") in result.output
     assert calls == []
 
 
@@ -197,3 +198,48 @@ def test_build_image_failure_prints_cleanup_hint(monkeypatch, tmp_path: Path):
     result = runner.invoke(app, ["build-image"])
     assert result.exit_code == 1
     assert "container builder stop; container builder delete; container image prune" in result.output
+
+
+def _fake_vendor(root: Path) -> Path:
+    v = root / "sdk"
+    (v / "metadatasdk").mkdir(parents=True)
+    (v / "mediasdk-dev" / "include").mkdir(parents=True)
+    (v / "mediasdk.deb").write_bytes(b"deb")
+    return v
+
+
+def test_build_image_installed_wheel_needs_vendor(monkeypatch, tmp_path: Path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(config_mod, "REPO_ROOT", tmp_path / "no-repo")
+    bundled = tmp_path / "bundled"
+    bundled.mkdir()
+    (bundled / "Containerfile").write_text("FROM scratch\n")
+    monkeypatch.setattr(cli, "bundled_container_dir", lambda: bundled)
+    calls = _capture_calls(monkeypatch)
+    result = runner.invoke(app, ["build-image", "--vendor", str(tmp_path / "nope")])
+    assert result.exit_code == 1
+    assert "--vendor" in result.output and "mediasdk.deb" in result.output
+    assert calls == []
+
+
+def test_build_image_stages_packaged_context_with_vendor(monkeypatch, tmp_path: Path):
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr(config_mod, "REPO_ROOT", tmp_path / "no-repo")
+    bundled = tmp_path / "bundled"
+    (bundled / "shims").mkdir(parents=True)
+    (bundled / "Containerfile").write_text("FROM scratch\n")
+    monkeypatch.setattr(cli, "bundled_container_dir", lambda: bundled)
+    vendor = _fake_vendor(tmp_path)
+    seen: dict = {}
+
+    def fake_run(cmd):
+        if cmd[1] == "build":
+            ctxdir = Path(cmd[-1])
+            seen["files"] = sorted(p.name for p in ctxdir.iterdir())
+            seen["deb"] = (ctxdir / "vendor" / "mediasdk.deb").read_bytes()
+        return 0
+
+    monkeypatch.setattr(cli, "run_passthrough", fake_run)
+    result = runner.invoke(app, ["build-image", "--vendor", str(vendor), "--keep-builder"])
+    assert result.exit_code == 0, result.output
+    assert seen["files"] == ["Containerfile", "shims", "vendor"] and seen["deb"] == b"deb"

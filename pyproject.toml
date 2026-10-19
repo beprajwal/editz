@@ -1,6 +1,7 @@
 [project]
 name = "editz"
-version = "0.1.0"
+dynamic = ["version"]
+readme = "README.md"
 description = "Agentic 360° footage to short-form vertical video pipeline"
 requires-python = ">=3.12"
 dependencies = [
@@ -30,6 +31,29 @@ dev = ["pytest>=8"]
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
+
+[tool.hatch.version]
+path = "editz/__init__.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["editz"]
+
+# Runtime assets for `editz build-image` from an installed wheel. container/vendor/ (proprietary SDK) is never listed.
+[tool.hatch.build.targets.wheel.force-include]
+"container/Containerfile" = "editz/_assets/container/Containerfile"
+"container/entrypoint.sh" = "editz/_assets/container/entrypoint.sh"
+"container/.dockerignore" = "editz/_assets/container/.dockerignore"
+"container/shims/Makefile" = "editz/_assets/container/shims/Makefile"
+"container/shims/ins_probe.cc" = "editz/_assets/container/shims/ins_probe.cc"
+"container/shims/ins_stitch_frames.cc" = "editz/_assets/container/shims/ins_stitch_frames.cc"
+"container/shims/ins_telemetry.cc" = "editz/_assets/container/shims/ins_telemetry.cc"
+"container/shims/mediasdk_names.h" = "editz/_assets/container/shims/mediasdk_names.h"
+"container/shims/shim_common.h" = "editz/_assets/container/shims/shim_common.h"
+"config.toml" = "editz/_assets/config.toml"
+
+[tool.hatch.build.targets.sdist]
+include = ["/editz", "/container", "/tests", "/scripts", "/config.toml", "/README.md", "/CHANGELOG.md"]
+exclude = ["/container/vendor"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
