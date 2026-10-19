@@ -6,7 +6,8 @@
 # (ffmpeg, libass, apple/container, Rosetta) with the commands to install them, never installs them silently.
 set -euo pipefail
 
-REPO="${EDITZ_REPO:-beprajwal/editz}"
+REPO="${EDITZ_REPO:-beprajwal/editz}"          # private source repo; only a fallback download source
+TAP="${EDITZ_TAP:-beprajwal/homebrew-tap}"      # public tap holding the release files (editz-vX.Y.Z)
 RELEASE_URL="${EDITZ_RELEASE_URL:-}"   # base holding <tag>/<wheel>; optional LATEST file names the newest tag
 VERSION="latest"
 EXTRAS=""
@@ -27,12 +28,14 @@ Options:
   -h, --help                       Show this help
 
 Environment:
-  EDITZ_REPO          GitHub repo slug (default: beprajwal/editz)
+  EDITZ_TAP           Public tap repo that hosts the release files (default: beprajwal/homebrew-tap)
+  EDITZ_REPO          Private source repo, used only as a fallback (default: beprajwal/editz)
   EDITZ_RELEASE_URL   Download base: <url>/<tag>/editz-<ver>-py3-none-any.whl (http(s):// or file://),
                       <url>/LATEST holds the newest tag. Use once the repo is public or for mirrors.
   GITHUB_TOKEN / GH_TOKEN   Token for the private repo when the gh CLI is not available
 
-The repo is private: run \`gh auth login\` first (preferred), or export GITHUB_TOKEN.
+Downloads need no login: release files are public on the tap. If that is unreachable the installer falls
+back to the private ${REPO} via \`gh auth login\` or GITHUB_TOKEN.
 EOF
 }
 
@@ -104,13 +107,18 @@ api() { # api <path> [extra curl args...]
 
 private_hint() {
   cat >&2 <<EOF
-error: could not download editz ${1:-} from ${REPO}.
-The repository is private, so anonymous downloads fail with 404. Do one of:
+error: could not download editz ${1:-} from ${TAP} or ${REPO}.
+The public tap had no such release and the source repository is private (anonymous downloads 404). Do one of:
   - gh auth login        (install gh: https://cli.github.com), then re-run
   - export GITHUB_TOKEN=<token with repo read access>, then re-run
   - set EDITZ_RELEASE_URL to a mirror, or use --wheel <path> with a downloaded wheel
 EOF
   exit 1
+}
+
+tap_latest() { # newest editz-vX.Y.Z release on the public tap, as vX.Y.Z (API lists newest first)
+  curl -fsSL "https://api.github.com/repos/${TAP}/releases?per_page=30" 2>/dev/null \
+    | sed -n 's/.*"tag_name": *"editz-\(v[^"]*\)".*/\1/p' | head -1
 }
 
 resolve_tag() {
@@ -122,6 +130,8 @@ resolve_tag() {
   local tag=""
   if [ -n "$RELEASE_URL" ]; then
     tag="$(curl -fsSL "${RELEASE_URL%/}/LATEST" 2>/dev/null | tr -d '[:space:]')" || tag=""
+  elif tag="$(tap_latest)" && [ -n "$tag" ]; then
+    :
   elif gh_ready; then
     tag="$(gh release view --repo "$REPO" --json tagName --jq .tagName 2>/dev/null)" || tag=""
   elif [ -n "$(token)" ]; then
@@ -137,6 +147,8 @@ download_wheel() { # download_wheel <tag> -> prints wheel path
   local tag="$1" name="editz-${1#v}-py3-none-any.whl"
   if [ -n "$RELEASE_URL" ]; then
     curl -fsSL "${RELEASE_URL%/}/${tag}/${name}" -o "$TMP/$name" || die "cannot fetch ${RELEASE_URL%/}/${tag}/${name}"
+  elif curl -fsSL "https://github.com/${TAP}/releases/download/editz-${tag}/${name}" -o "$TMP/$name" 2>/dev/null; then
+    :
   elif gh_ready; then
     gh release download "$tag" --repo "$REPO" --pattern '*.whl' --dir "$TMP" >/dev/null || private_hint "$tag"
   elif [ -n "$(token)" ]; then
@@ -162,7 +174,7 @@ if [ -n "$WHEEL" ]; then
   log "using local wheel $WHEEL"
 else
   TAG="$(resolve_tag)"
-  log "release ${TAG} of ${REPO}"
+  log "release ${TAG}"
   if [ "$DRY_RUN" = 1 ]; then
     WHEEL="$TMP/editz-${TAG#v}-py3-none-any.whl"
     printf '[dry-run] download editz-%s-py3-none-any.whl for %s\n' "${TAG#v}" "$TAG"

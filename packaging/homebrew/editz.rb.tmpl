@@ -1,24 +1,25 @@
-# Formula template for the tap https://github.com/beprajwal/homebrew-tap (Formula/editz.rb; nothing is published there yet).
-# Users install with: brew install beprajwal/tap/editz
-# Render with scripts/render-formula.sh vX.Y.Z; @VERSION@ and @SHA256@ are filled from the release sdist.
-# The repo is private: a tap needs HOMEBREW_GITHUB_API_TOKEN, or the repo must be public.
+# Formula for the tap https://github.com/beprajwal/homebrew-tap (Formula/editz.rb), rendered by
+# scripts/render-formula.sh. Install: brew install beprajwal/tap/editz
+#
+# Trade-off: editz depends on librosa (numba/llvmlite/scipy), pyarrow and numpy. Homebrew `resource` blocks would
+# build all of those from source (very slow, fragile), so the dependencies are installed from PyPI wheels with
+# `uv pip` into a libexec virtualenv at install time (network needed; not a bottled/audited Python formula).
 class Editz < Formula
-  include Language::Python::Virtualenv
-
   desc "Agentic 360-degree footage to short-form vertical video pipeline"
   homepage "https://github.com/beprajwal/editz"
-  url "https://github.com/beprajwal/editz/releases/download/v@VERSION@/editz-@VERSION@.tar.gz"
+  url "@URL@"
   sha256 "@SHA256@"
   license :cannot_represent
 
   depends_on "ffmpeg"
   depends_on "python@3.12"
+  depends_on "uv"
 
   def install
-    # Dependencies (typer, pydantic, pyarrow, numpy, librosa, ...) come from PyPI wheels: pyarrow, numpy and
-    # librosa's native stack are not practical as resource blocks. Network access is needed at install time.
-    venv = virtualenv_create(libexec, "python3.12")
-    system libexec/"bin/python", "-m", "pip", "install", "--no-cache-dir", buildpath
+    ENV["UV_CACHE_DIR"] = (buildpath/".uv-cache").to_s
+    python = Formula["python@3.12"].opt_bin/"python3.12"
+    system "uv", "venv", "--python", python, libexec
+    system "uv", "pip", "install", "--python", libexec/"bin/python", buildpath
     bin.install_symlink libexec/"bin/editz"
   end
 
@@ -29,12 +30,18 @@ class Editz < Formula
       Stitching 360 footage runs the Insta360 SDK in a container (macOS on Apple silicon):
         brew install container
         softwareupdate --install-rosetta --agree-to-license   # the SDK image is amd64
-      Optional extras are not installed by this formula (agents, vision); use install.sh for those.
+      Build the SDK image from your own Insta360 SDK download (proprietary, not shipped):
+        scripts/vendor-sdks.sh <Linux_CameraSDK zip>   # from an editz checkout
+        editz build-image --vendor <dir>
+      Download fonts for text overlays:
+        editz fonts sync
+      Optional extras (agents, vision) are not part of this formula; use install.sh --extras agents,vision.
       Then run: editz doctor
     EOS
   end
 
   test do
     assert_match version.to_s, shell_output("#{bin}/editz --version")
+    assert_match "ClipPlan", shell_output("#{bin}/editz schema plan")
   end
 end
