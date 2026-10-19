@@ -96,6 +96,9 @@ brew uninstall editz && brew untap beprajwal/tap    # leave Homebrew clean (and 
   uv's is not on the fixture's PATH). The scripts take their interpreter from `EDITZ_PYTHON` (default `python3`) and
   `tests/sandbox.py: python_env()` sets it for every fixture that builds its own PATH. A minimal-Ubuntu run of the
   release/install tests (`ubuntu:24.04` + uv only) catches this before the long matrix does.
+- **Shared hosts**: another agent's broad `pkill -f ci-local`/`pytest` silently killed two of my multi-minute
+  `ci-local.sh` runs (no output, no summary). Run long matrices under a distinct process name (e.g. a symlink
+  `scripts/zz-run.sh` -> `ci-local.sh`, listed in `.git/info/exclude`) and check the PID file before waiting on one.
 - **`container run` does not forward signals** (apple/container #1941). Killing the script that started a container
   leaves the container running: stop it by ID (`container ls`, `container kill <id>`). Stop only processes you
   started; never `pkill -f pytest` (it kills other people's test runs).
