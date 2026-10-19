@@ -112,7 +112,7 @@ def test_size_rules_and_missing_glyphs(tmp_path: Path, families):
     with pytest.raises(TextError, match="hook text must be at least 7 px"):
         _preview(tmp_path, still, [TextSpec("hook", "x", display, size=3)], root)
     item = _preview(tmp_path, still, [TextSpec("caption", "café", display)], root)["items"][0]
-    assert item["size"] == 6 and item["missing_glyphs"] == ["é"]
+    assert item["size"] == 10 and item["missing_glyphs"] == ["é"]
     with pytest.raises(TextError, match="nothing to render"):
         _preview(tmp_path, still, [], root)
 

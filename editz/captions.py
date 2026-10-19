@@ -14,7 +14,7 @@ safe rect and subject boxes (the subjects projected through that format's lens a
 stretched from 9:16. A format's auto placement is kept in the cue's `placed` (the plan's own format) or
 `placements[<format>]` (the others). Every size is derived from the format's OWN frame, never from another
 format's: an explicit style size is px at a 1080 short side (the 1080x1920 reference frame) and, like the role
-defaults and minimums, scales with the frame's short side (ass.reference_height). So resizing one format never
+defaults and minimums, scales with the frame's short side (ass.reference_height; landscape frames take 0.6 of it). So resizing one format never
 changes another's text, and a format's fingerprint (its frame size) covers everything its text depends on.
 """
 import hashlib
@@ -212,7 +212,8 @@ def build_captions(plan: ReelPlan, cfg: Config, fonts_root: Path, video: Path, v
         region = np.concatenate([crop_region(s.rgb, first.box, scale).reshape(-1, 3) for s in samples])
         choice = pick(region, cfg.text.min_contrast, box=None if st.preset == "auto" else st.preset == "box")
         preset = st.preset if st.preset != "auto" else ("box" if choice.box else "outline")
-        tstyle = ass.style_for(preset, size, choice.text, choice.outline)
+        heavy = cue.role == "hook" and st.preset == "auto"  # #55: the hook reads at a glance: outline + shadow
+        tstyle = ass.style_for(preset, size, choice.text, choice.outline, heavy)
         laid = ass.layout(metrics, cue.text, size, tstyle, rect, frame, pos, al, max_width)
         name = f"{cue.role}{idx}"
         styles[name] = (file.ass_name, size, file.ass_bold, tstyle)
@@ -235,7 +236,7 @@ def build_captions(plan: ReelPlan, cfg: Config, fonts_root: Path, video: Path, v
             "subject_overlap": round(max(overlap(laid.box, real[s.t]) for s in samples), 4),
             "cue_overlap": round(max(overlap(laid.box, obstacles) for _ in samples), 4) if obstacles else 0.0,
             "family": family.family, "font_file": file.path, "size": size, "requested_size": requested,
-            "min_size": floor, "style": preset,
+            "min_size": floor, "style": preset + ("-heavy" if heavy and preset == "outline" else ""),
             "animation": st.animation, "contrast": choice.as_dict(),
             "contrast_ok": choice.contrast_ratio >= cfg.text.min_contrast,
             **({"missing_glyphs": missing} if missing else {}),

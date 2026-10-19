@@ -41,7 +41,8 @@ def test_libass_renders_long_text_inside_each_formats_safe_zone(tmp_path: Path, 
                           cfg, root, zone, [platform], size=size, aspect=aspect)
     (item,) = report["items"]
     assert report["warnings"] == [] and item["inside_safe_zone"] and len(item["lines"]) >= 2
-    assert item["size"] == 28  # 56 px at a 1080 short side, here 540
+    # the 104 px default at a 1080 short side, here 540 (x0.6 for the landscape frame, #55)
+    assert item["size"] == {"16:9": 31, "4:5": 52}[aspect]
     img = read_rgb(tmp_path / "o.png", w, h).mean(axis=2)
     rect = safe_rect(zone, w, h)
     ys, xs = np.nonzero(img > 0.5)

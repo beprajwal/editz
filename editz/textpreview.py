@@ -118,7 +118,7 @@ def build(specs: list[TextSpec], frame_rgb, rect: SafeRect, frame: tuple[int, in
         forced = None if spec.preset == "auto" else spec.preset == "box"
         choice = pick(region, min_contrast, box=forced)
         preset = spec.preset if spec.preset != "auto" else ("box" if choice.box else "outline")
-        style = ass.style_for(preset, size, choice.text, choice.outline)
+        style = ass.style_for(preset, size, choice.text, choice.outline, spec.role == "hook" and spec.preset == "auto")
         laid = ass.layout(metrics, spec.text, size, style, rect, frame, spec.position, spec.align)
         missing = metrics.missing(spec.text)
         inside = laid.inside
