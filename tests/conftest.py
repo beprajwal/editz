@@ -21,6 +21,18 @@ def _isolate_config(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _no_agent_clis(monkeypatch):
+    """No test may find the developer's own `claude` or `codex` login (runner auto-selection would use it)."""
+    import os
+
+    import editz.agents.select as select
+
+    monkeypatch.setattr(select, "SYSTEM_PROBE", lambda: select.Probe(which=lambda name: None,
+                                                                     environ=dict(os.environ)))
+
+
+
+@pytest.fixture(autouse=True)
 def _restore_binders():
     """A test may register a binding kind (editz/agents/binding.py); the registry is restored afterwards."""
     from editz.agents import binding

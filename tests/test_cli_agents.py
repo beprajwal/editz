@@ -61,7 +61,7 @@ def test_budget_stops_the_run(tmp_path: Path, built: Path, monkeypatch):
                             "--platforms", "reels"])
     assert r.exit_code == 1 and "agent budget spent" in r.output
     assert [c.agent for c in fake.calls] == ["scout", "director"]
-    assert "agents: $0.800 of $0.50" in r.output and "resume with: editz run trip\n" in r.output and "--from" not in r.output.split("resume with")[1]
+    assert "agents: $0.800 of $0.50" in r.output and "resume with: editz run trip --resume\n" in r.output and "--from" not in r.output.split("resume with")[1]
 
 
 def test_run_end_to_end_through_the_cli(tmp_path: Path, built: Path, monkeypatch):
@@ -80,7 +80,8 @@ def test_run_end_to_end_through_the_cli(tmp_path: Path, built: Path, monkeypatch
 def test_agents_check_reports_without_calling(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test-not-printed")
     r = runner.invoke(app, ["agents", "check"])
-    assert "director: claude-opus-5-5 effort high" in r.output and "sk-test" not in r.output
+    assert "director: sdk runner, claude-opus-5-5 effort high" in r.output and "sk-test" not in r.output
+    assert "claude-code: `claude` is not on PATH" in r.output and "codex: `codex` is not on PATH" in r.output
     pytest.importorskip("claude_agent_sdk")
     assert r.exit_code == 0 and "claude-agent-sdk 0.2.163" in r.output
     monkeypatch.delenv("ANTHROPIC_API_KEY")

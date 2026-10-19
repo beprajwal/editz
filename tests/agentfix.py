@@ -50,6 +50,7 @@ preset = "ultrafast"
 analysis_width = 108
 [agents]
 length_tolerance_s = 1.5
+runner = "sdk"
 [platforms.reels]
 width = 216
 height = 384
