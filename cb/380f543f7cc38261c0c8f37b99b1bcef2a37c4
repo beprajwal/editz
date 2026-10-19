@@ -1,0 +1,27 @@
+scripts/ci-local.sh
+  s_e84bd860941f2b::t_db877519ed1c98 17-21,23,203
+scripts/publish-tap.sh
+  s_e84bd860941f2b::t_e639092e6d156c 12-16,22,45,51
+scripts/release.sh
+  s_e84bd860941f2b::t_622cc8f55471a0 12-16,40,152,169,193,196,215,217-218
+scripts/render-formula.sh
+  s_e84bd860941f2b::t_747e0daa80743c 7-11,15,36-37,48
+tests/test_publish_manifest.py
+  s_e84bd860941f2b::t_5320766423f880 48,158-164
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cb380f543f7cc38261c0c8f37b99b1bcef2a37c4",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
