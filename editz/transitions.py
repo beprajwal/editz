@@ -92,11 +92,11 @@ def join_graph(n: int, starts: list[int], fps: str, trs: list[Resolved], total: 
         else:
             pads[r.clip - 1].append(f"tpad=stop_mode=clone:stop={r.half}")
             pads[r.clip].append(f"tpad=start_mode=clone:start={r.half}")
+    tb = Fraction(1) / Fraction(fps)  # one timebase everywhere: xfade refuses inputs whose timebases differ
+    settb = f"settb={tb.numerator}/{tb.denominator}"
     for i in range(n):
-        chain = blur[i] + pads[i]
-        if chain:
-            lines.append(f"[c{i}]{','.join(chain)}[t{i}]")
-    src = [f"[t{i}]" if blur[i] or pads[i] else f"[c{i}]" for i in range(n)]
+        lines.append(f"[c{i}]{','.join(blur[i] + pads[i] + [settb])}[t{i}]")
+    src = [f"[t{i}]" for i in range(n)]
     label = src[0]
     for i in range(1, n):
         r = by_clip.get(i)
@@ -104,9 +104,9 @@ def join_graph(n: int, starts: list[int], fps: str, trs: list[Resolved], total: 
         if r is not None and r.type != "whip":
             offset = Fraction(starts[i] - r.half) / Fraction(fps)
             lines.append(f"{label}{src[i]}xfade=transition={xfade_name(r)}:duration={float(r.frames / Fraction(fps)):.6f}:"
-                         f"offset={float(offset):.6f}{out}")
+                         f"offset={float(offset):.6f},{settb}{out}")
         else:
-            lines.append(f"{label}{src[i]}concat=n=2:v=1:a=0{out}")
+            lines.append(f"{label}{src[i]}concat=n=2:v=1:a=0,{settb}{out}")
         label = out
     tail = f"trim=end_frame={total},tpad=stop_mode=clone:stop={total},trim=end_frame={total},setpts=N/({fps}*TB)"
     from editz.raster import chain as join
