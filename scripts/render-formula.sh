@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Render packaging/homebrew/editz.rb.tmpl for a release: scripts/render-formula.sh vX.Y.Z > editz.rb
+# Copy the output to Formula/editz.rb in https://github.com/beprajwal/tap.
 # Downloads the release sdist (gh release download; needs `gh auth login` while the repo is private)
 # and fills in the version and sha256. Output goes to stdout.
 set -euo pipefail
