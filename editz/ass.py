@@ -3,10 +3,11 @@
 Shared by `editz text-preview` (Plan 2c) and `editz compose` (Plan 2d), so a preview is rendered by exactly the
 same ASS + libass path as the final video.
 
-Sizes are in pixels of the output frame (PlayResX/Y = frame size). The spec's minimums (hook >= 72 px,
-captions >= 48 px at 1080x1920) are ASS font sizes, scaled with the frame height. Other output formats (Plan 5)
-scale with their SHORT side instead, through reference_height(): text is as large as in the 9:16 frame with the
-same short side, so a caption wraps the same in 9:16, 4:5 and 1:1, and is 56 px (5% of the height) in 1080p 16:9. libass sizes fonts the way
+Sizes are in pixels of the output frame (PlayResX/Y = frame size). The spec's minimums (hook >= 72 px, captions
+and CTA >= 48 at 1080x1920; defaults 176 / 104 / 116 since issue #55) are ASS font sizes, scaled with the frame height.
+Other output formats (Plan 5) scale with their SHORT side instead, through reference_height(): text is as large
+as in the 9:16 frame with the same short side, so a caption wraps the same in 9:16, 4:5 and 1:1; a landscape
+frame takes LANDSCAPE_SCALE of that (a 1080p 16:9 caption is 62 px, 5.8% of its height). libass sizes fonts the way
 VSFilter does: a font size of S makes the font's Windows ascent + descent (OS/2 usWinAscent + usWinDescent)
 S pixels tall, so one em is S * unitsPerEm / (winAscent + winDescent) pixels and a line is about S tall.
 Text width is measured from the font's advance widths (no kerning: slightly wide, which is the safe side).
@@ -31,16 +32,22 @@ Animation = Literal["none", "pop", "slide", "fade", "typewriter"]
 Position = Literal["top", "middle", "bottom"] | tuple[float, float]
 
 REFERENCE_HEIGHT = 1920
+# Issue #55 (first real reel: the hook was a third of the width, captions tiny on a phone): defaults as a share of
+# the 9:16 frame height: hook ~9%, captions ~5.5%, CTA 6%. Shrink-to-fit still goes down to the spec's minimums.
 MIN_SIZE: dict[str, int] = {"hook": 72, "caption": 48, "cta": 48}
-DEFAULT_SIZE: dict[str, int] = {"hook": 96, "caption": 56, "cta": 64}
+DEFAULT_SIZE: dict[str, int] = {"hook": 176, "caption": 104, "cta": 116}
+LANDSCAPE_SCALE = 0.6  # a landscape frame's text: the same share of ITS height as in 9:16 (1080p 16:9 caption 62 px)
 BOX_ALPHA = 0x40  # ASS alpha: 0x00 opaque .. 0xFF invisible; 0x40 = 75% opaque (contrast.BOX_OPACITY)
 ANIMATION_MS = 240
 WORD_JOINER = "\u2060"  # zero width: keeps a literal backslash from starting an ASS tag
 
 
 def reference_height(frame: tuple[int, int]) -> float:
-    """The height of the 9:16 frame with this frame's short side: what min_size/default_size scale with."""
-    return min(frame) * REFERENCE_HEIGHT / 1080
+    """What min_size/default_size scale with: the height of the 9:16 frame with this frame's short side (portrait
+    and square frames: 4:5 and 1:1 wrap like 9:16), times LANDSCAPE_SCALE for a landscape frame, whose text would
+    otherwise be ~10% of its height for a caption."""
+    ref = min(frame) * REFERENCE_HEIGHT / 1080
+    return ref * LANDSCAPE_SCALE if frame[0] > frame[1] else ref
 
 
 def min_size(role: str, frame_height: float) -> int:
@@ -143,8 +150,12 @@ class TextStyle:
     shadow: float  # px
 
 
-def style_for(preset: Preset, size: float, text_colour: str, outline_colour: str) -> TextStyle:
+def style_for(preset: Preset, size: float, text_colour: str, outline_colour: str, heavy: bool = False) -> TextStyle:
+    """heavy (the hook's default, #55): a thicker outline plus a drop shadow, so it reads over any frame."""
     if preset == "outline":
+        if heavy:
+            return TextStyle(preset, text_colour, outline_colour, max(3.0, round(size * 0.09, 1)),
+                             max(2.0, round(size * 0.05, 1)))
         return TextStyle(preset, text_colour, outline_colour, max(2.0, round(size * 0.07, 1)), 0.0)
     if preset == "shadow":
         return TextStyle(preset, text_colour, outline_colour, max(1.0, round(size * 0.025, 1)),

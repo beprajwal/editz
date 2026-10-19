@@ -68,7 +68,7 @@ def test_auto_places_text_on_the_calm_half_and_writes_back(tmp_path: Path, fonts
     assert first["y"] > 0.5 and (second["x"], second["y"], second["align"]) == (first["x"], first["y"], first["align"])
     assert cta["mode"] == "top" and cta["cost"] is None and cta["y"] < 0.5
     assert all(i["inside_safe_zone"] and not i["overflow"] for i in caps.items)
-    assert hook["style"] == "outline" and hook["contrast"]["text"] == "#FFFFFF"  # white on the black half
+    assert hook["style"] == "outline-heavy" and hook["contrast"]["text"] == "#FFFFFF"  # white on the black half
     assert sorted(caps.placed) == [0, 1, 2]  # the three auto cues
     assert "Style: hook0,Test Display," in caps.ass and r"\fscx70" in caps.ass  # hook's pop animation
     assert "Style: caption1,Test Body," in caps.ass and r"\fad(240,0)" in caps.ass
@@ -99,7 +99,8 @@ def test_mode_override_and_subjects(tmp_path: Path, fonts):
     caps = _build(plan(CUES[:1]), fonts, video, mode="middle")
     assert caps.items[0]["mode"] == "middle" and caps.placed == {}
     blocked = (0.0, 192.0, 216.0, 240.0)  # a subject over the upper part of the calm half
-    caps = build_captions(plan(CUES[:1]), CFG, fonts, video, "v" * 16, 3.0, RECT, FRAME, lambda t: (blocked,))
+    small = plan(CUES[:1], styles={"hook": {"font": "display", "size": 96}})  # the pre-#55 size: fits under it
+    caps = build_captions(small, CFG, fonts, video, "v" * 16, 3.0, RECT, FRAME, lambda t: (blocked,))
     assert caps.items[0]["subject_overlap"] == 0 and caps.items[0]["box"][1] >= 240
 
 

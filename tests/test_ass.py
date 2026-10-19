@@ -22,8 +22,17 @@ def metrics(tmp_path: Path):
 
 
 def test_sizes_scale_with_frame_height():
-    assert (min_size("hook", 1920), min_size("caption", 1920), default_size("hook", 1920)) == (72, 48, 96)
-    assert (min_size("hook", 960), default_size("caption", 960)) == (36, 28)
+    assert (min_size("hook", 1920), min_size("caption", 1920), default_size("hook", 1920)) == (72, 48, 176)
+    assert (min_size("hook", 960), default_size("caption", 960)) == (36, 52)
+
+
+def test_default_sizes_read_on_a_phone():
+    """Issue #55: hook ~8-10% of the 9:16 frame height, captions ~5-6%, CTA ~6%; the hook is heavy by default."""
+    assert 0.08 <= default_size("hook", 1920) / 1920 <= 0.10
+    assert 0.05 <= default_size("caption", 1920) / 1920 <= 0.06
+    assert 0.055 <= default_size("cta", 1920) / 1920 <= 0.065
+    plain, heavy = style_for("outline", 176, "#FFFFFF", "#000000"), style_for("outline", 176, "#FFFFFF", "#000000", True)
+    assert heavy.outline > plain.outline and heavy.shadow > 0 == plain.shadow
 
 
 def test_metrics_follow_vsfilter_sizing(metrics):
@@ -166,9 +175,12 @@ def test_missing_glyph_widths_are_generous(metrics):
 
 
 def test_text_scales_with_the_short_side():
-    """Plan 5: a format's text is as large as in the 9:16 frame with the same short side."""
+    """Plan 5: a portrait/square format's text is as large as in the 9:16 frame with the same short side; a
+    landscape one takes 0.6 of that, the same share of its own height as in 9:16 (#55)."""
     from editz.ass import reference_height
     assert reference_height((1080, 1920)) == 1920 and reference_height((216, 384)) == 384
-    assert reference_height((1920, 1080)) == reference_height((1080, 1350)) == reference_height((1080, 1080)) == 1920
-    assert [default_size("caption", reference_height(f)) for f in ((1920, 1080), (384, 216))] == [56, 11]
-    assert min_size("hook", reference_height((1280, 720))) == 48
+    assert reference_height((1080, 1350)) == reference_height((1080, 1080)) == 1920
+    assert reference_height((1920, 1080)) == pytest.approx(1152)
+    assert [default_size("caption", reference_height(f)) for f in ((1920, 1080), (384, 216))] == [62, 12]
+    assert 0.08 <= default_size("hook", reference_height((1920, 1080))) / 1080 <= 0.10
+    assert min_size("hook", reference_height((1280, 720))) == 29

@@ -170,7 +170,7 @@ def test_resizing_the_main_format_never_changes_another_formats_text(tmp_path: P
     cfg = with_libass(cfg_for(tmp_path))
     run_reframe_all(project, 1, cfg)
     first = run_compose_all(project, 1, cfg, run=fake_libass)
-    assert first["16:9"]["captions"][1]["requested_size"] == 20  # 100 px at 1080 -> 20 at a 216 short side
+    assert first["16:9"]["captions"][1]["requested_size"] == 12  # 100 px at 1080 -> 20 at a 216 short side, x0.6 landscape
     bigger = with_libass(cfg_for(tmp_path, {**SIZES, "9:16": "432x768"}))
     run_reframe_all(project, 1, bigger)
     again = run_compose_all(project, 1, bigger, run=fake_libass)
