@@ -156,7 +156,7 @@ def test_cache_is_per_backend_and_version(tmp_path: Path):
     track = _write_wav(tmp_path / "loop.wav", _drum_loop(120, 10)[0])
     cache = tmp_path / "cache"
     info = beats_for(track, cache, backend="editz")
-    assert (cache / f"{info.sha256[:16]}-editz.json").exists() and beats_mod.ANALYSIS_VERSION == 3
+    assert (cache / f"{info.sha256[:16]}-editz.json").exists() and beats_mod.ANALYSIS_VERSION == 4
 
 
 @needs_ffmpeg
