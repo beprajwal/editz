@@ -233,7 +233,7 @@ class ViewArgs(BaseModel):
     t: Annotated[float, Field(ge=0)]
     yaw: Annotated[float, Field(ge=-180, le=180)]
     pitch: Annotated[float, Field(ge=-90, le=90)]
-    fov: Annotated[float, Field(ge=20, le=120)] = 70.0
+    fov: Annotated[float, Field(ge=20, le=120)] = 62.0  # 9:16 default: narrow enough not to look fisheye (#54)
     aspect: Aspect | None = None  # an output format of the reel (default: its own)
 
 

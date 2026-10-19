@@ -21,6 +21,7 @@ from editz.agents.schemas import CameramanOutput
 from editz.agents.scout import hint_for
 from editz.agents.stills import StitchedClip, stitched_overview
 from editz.agents.tools import stitched_view_tool, summarise_track, track_query_tool
+from editz.agents.variety import VARIETY_MIN_CLIPS, min_classes, variety_problems
 from editz.edit import CameraFile, CameraPath, ReelPlan
 from editz.framing import LOST_LIMIT, lost_subjects
 from editz.fsutil import read_json
@@ -57,8 +58,13 @@ def run_cameraman(ctx: RunContext, reel: int, plan: ReelPlan, stitched: dict[str
     others = (f" The reel is made in {plan.aspect} (frame for it) and also in {', '.join(formats[1:])}: editz adapts "
               "your path to them; check them with stitched_view and give `overrides` only for a format that "
               "loses the subject.") if len(formats) > 1 else ""
-    content = [task(f"Frame the {len(plan.clips)} clips of reel {reel}. Each clip has an equirect overview of its "
-                    "stitched frames at mid-clip." + others), untrusted("clips", clips_data)]
+    n = len(plan.clips)
+    variety = (f" Shot variety is checked (relative to each clip's forward_yaw): at least {min_classes(n)} kinds of "
+               "angle, no more than half static forward views, at least one moving reveal, no two consecutive "
+               f"near-identical views; the hook clip {plan.clips[0].id} must move in its first second."
+               if n >= VARIETY_MIN_CLIPS else "")
+    content = [task(f"Frame the {n} clips of reel {reel} (in reel order). Each clip has an equirect overview of its "
+                    "stitched frames at mid-clip." + others + variety), untrusted("clips", clips_data)]
     if feedback:
         content.append(feedback_block(feedback))
     content += images
@@ -136,6 +142,11 @@ def bind_cameraman(ctx: RunContext, tctx, params: dict) -> Bound:
                 CameraFile(version=1, reel=reel, clips={x.clip: make_path(x) for x in out.clips})
             except ValidationError as e:
                 errors += errors_of(e)
+        if not errors:  # issues #54/#57: shot variety across the reel and a moving hook, in the reel's order
+            by_clip = {x.clip: x for x in out.clips}
+            order = [c["id"] for c in params["clips"]]
+            errors += variety_problems([(cid, make_path(by_clip[cid]), by_id[cid]["in_s"], by_id[cid]["out_s"],
+                                         by_clip[cid].forward_yaw) for cid in order], formats[0])[0]
         return errors
 
     tools = [stitched_view_tool(tctx, stitched, formats),

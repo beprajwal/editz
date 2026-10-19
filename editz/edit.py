@@ -75,7 +75,7 @@ class Keyframe(BaseModel):
     pitch: Annotated[float, Field(ge=-90, le=90)]  # degrees, +up
     # HORIZONTAL field of view of a 9:16 frame, degrees, in every format: other formats keep that frame's vertical
     # field of view (editz.camera.lens), so a subject is the same height in the frame whatever the format
-    fov: Annotated[float, Field(ge=20, le=120)] = 70.0
+    fov: Annotated[float, Field(ge=20, le=120)] = 62.0  # 9:16 default: narrow enough not to look fisheye (#54)
     roll: Annotated[float, Field(ge=-45, le=45)] = 0.0  # degrees, v360's sign: + turns the picture anticlockwise
     ease: Ease = "smooth"
 

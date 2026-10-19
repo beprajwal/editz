@@ -110,6 +110,9 @@ class ClipCamera(BaseModel):
 
     clip: ClipId
     keyframes: Annotated[list[Keyframe], Field(min_length=1, max_length=64)]
+    # the stitched yaw of the direction of travel in this clip (FlowState turns with the camera, so it differs per
+    # clip): shot variety is judged relative to it (editz.agents.variety, issue #54)
+    forward_yaw: Yaw | None = None
     smoothing_s: Annotated[float, Field(ge=0, le=5)] = 0.25
     subjects: list[int] | None = None  # track ids captions must keep clear of (default: all)
     # other keyframes for one of the reel's other output formats (Plan 5): only when the shared path can't frame it
