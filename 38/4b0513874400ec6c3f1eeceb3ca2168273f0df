@@ -1,0 +1,23 @@
+README.md
+  s_e84bd860941f2b::t_cd69e5b3b2dbc1 178
+packaging/homebrew/editz.rb.tmpl
+  s_e84bd860941f2b::t_0e6cdb9a5cd617 1-3
+scripts/render-formula.sh
+  s_e84bd860941f2b::t_e21051b74df55d 3
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "384b0513874400ec6c3f1eeceb3ca2168273f0df",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "unknown"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
