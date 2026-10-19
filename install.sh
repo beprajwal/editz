@@ -3,7 +3,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/beprajwal/editz/main/install.sh | bash
 #   bash -s -- --version v0.1.0 --extras agents,vision --dry-run
 # Installs the release wheel with `uv tool install`. Needs no sudo; reports missing runtime deps
-# (ffmpeg, libass, apple/container, Rosetta) with the commands to install them, never installs them silently.
+# (ffmpeg, libass, container runtime, Rosetta/qemu) with the commands to install them, never installs them silently.
 set -euo pipefail
 
 REPO="${EDITZ_REPO:-beprajwal/editz}"
@@ -209,11 +209,23 @@ report_deps() {
     fi
   fi
   if [ "$OS" = "Darwin" ]; then
-    command -v container >/dev/null 2>&1 || need "apple/container (runs the Insta360 SDK image)" \
-      "$brew_hint container   (or the installer from https://github.com/apple/container/releases)"
-    if [ "$ARCH" = "arm64" ] && ! /usr/bin/pgrep -q oahd 2>/dev/null; then
-      need "Rosetta 2 (the SDK image is amd64)" "softwareupdate --install-rosetta --agree-to-license"
+    if ! command -v container >/dev/null 2>&1 && ! command -v docker >/dev/null 2>&1; then
+      need "a container runtime (runs the Insta360 SDK image)" \
+        "$brew_hint container   (apple/container; or Docker Desktop / Colima / OrbStack)"
     fi
+    if command -v container >/dev/null 2>&1 && [ "$ARCH" = "arm64" ] && ! /usr/bin/pgrep -q oahd 2>/dev/null; then
+      need "Rosetta 2 (apple/container runs the amd64 SDK image through it)" "softwareupdate --install-rosetta --agree-to-license"
+    fi
+  else
+    if ! command -v docker >/dev/null 2>&1 && ! command -v podman >/dev/null 2>&1; then
+      need "docker or podman (runs the Insta360 SDK image)" \
+        "sudo apt-get install docker.io   (or: sudo dnf install podman); then: sudo usermod -aG docker \"\$USER\" and re-login"
+    fi
+    case "$ARCH" in
+      aarch64|arm64) [ -e /proc/sys/fs/binfmt_misc/qemu-x86_64 ] || need "amd64 emulation (the SDK image is amd64)" \
+        "sudo apt-get install qemu-user-static   (or: docker run --privileged --rm tonistiigi/binfmt --install amd64)" ;;
+      *) ;;
+    esac
   fi
   if [ -z "$missing" ]; then
     log "all runtime dependencies found"

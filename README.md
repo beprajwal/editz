@@ -46,10 +46,16 @@ The design is in [`docs/superpowers/specs/2026-10-18-editz-design.md`](docs/supe
 
 ## Requirements
 
-- Apple silicon Mac on macOS 26+, with Rosetta (`softwareupdate --install-rosetta --agree-to-license`)
-- [apple/container](https://github.com/apple/container/releases) 1.5.0 (`container system start`), or Docker/Colima as a fallback
-- [uv](https://docs.astral.sh/uv/), Python 3.12 (uv installs it), ffmpeg
-- For text (`text-preview`, later `compose`): an ffmpeg with libass. Homebrew's `ffmpeg` has none; `brew install ffmpeg-full` adds a keg-only build that editz finds by itself (or set `[text] ffmpeg`)
+- macOS (Apple silicon) or Linux (x86_64 or arm64), Python 3.12 (uv installs it), ffmpeg
+- A container runtime for the Insta360 SDK image (amd64), picked by `[sdk] runtime = "auto"`:
+
+  | Host | Runtime used |
+  | --- | --- |
+  | macOS | [apple/container](https://github.com/apple/container/releases) when installed and running (needs Rosetta: `softwareupdate --install-rosetta --agree-to-license`); otherwise the `docker` CLI against its current context (Docker Desktop, Colima, OrbStack, Rancher Desktop, ...) |
+  | Linux | `docker` (any engine its context points at), else `podman` |
+
+  Set `runtime = "container" | "docker" | "podman"` to force one. x86_64 hosts run the amd64 image natively; arm64 hosts need amd64 emulation (Rosetta, `colima start --arch x86_64`, or qemu-user-static/binfmt on Linux). `editz doctor` checks all of this and prints the fix.
+- For text (`text-preview`, `compose`): an ffmpeg with libass. On macOS Homebrew's `ffmpeg` has none: `brew install ffmpeg-full` adds a keg-only build that editz finds by itself (or set `[text] ffmpeg`). Distro ffmpeg packages on Linux include libass.
 - The Insta360 Linux SDK zip (`Linux_CameraSDK-2.1.8_MediaSDK-3.1.5.zip`), from Insta360's developer program
 - About 50 GB of free disk for the first image build. The image is ~12 GB unpacked, and the builder cache needs room while it builds.
 
@@ -134,7 +140,7 @@ scripts/spike.sh ~/Movies/editz/samples/clip.insv
 
 ```toml
 [sdk]
-runtime = "container"   # or "docker"
+runtime = "auto"        # auto | container | docker | podman
 image = "editz-sdk:3.1.5"
 cpus = 8
 memory = "16g"

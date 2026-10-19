@@ -23,10 +23,12 @@ First tagged release.
 
 ### Changed
 
+- `[sdk] runtime` defaults to `auto` (apple/container if installed and running on macOS, else `docker`, else `podman` on Linux) and accepts `podman`; `editz doctor` is OS-aware (Rosetta and apple/container checks only on macOS; Docker/Podman engine, context and amd64 emulation checks with engine-specific hints).
 - Outside a git checkout (installed wheel) projects, music, models, luts and fonts default to the current directory instead of the package directory.
 
 ### Fixed
 
+- Linux portability: `gradients speed=0` is out of range on ffmpeg 6.1; source-extension detection no longer depends on `Path.suffix` semantics of dotted names (changed in Python 3.14).
 - Stage completion is verified against artifacts; untrusted retry notes and tool results; unknown cost is never free.
 - Forced scout rescoring, send-back hygiene, budget hard stop, scout cache, compose send-back and resume hints.
 - Beat-snap, loudness trimming, exact frame rates and cache invalidation in the reel pipeline; strict edit schemas.

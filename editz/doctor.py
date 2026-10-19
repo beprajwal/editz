@@ -1,4 +1,5 @@
 import importlib.util
+import platform
 import re
 import shutil
 import subprocess
@@ -9,7 +10,7 @@ from pathlib import Path
 from editz.config import Config, SdkConfig, fonts_root
 from editz.fonts import FontError, load_catalog
 from editz.raster import BytesRunner, run_bytes
-from editz.runtime import build_run_cmd
+from editz.runtime import RuntimeUnavailable, build_run_cmd, select_runtime
 from editz.sdkrun import json_lines
 from editz.textpreview import TextError, libass_ffmpeg
 
@@ -38,16 +39,62 @@ def default_runner(cmd: list[str], timeout: int) -> tuple[int, str]:
     return p.returncode, p.stdout + p.stderr
 
 
+def ffmpeg_hint(system: str) -> str:
+    return "brew install ffmpeg" if system == "Darwin" else "install ffmpeg (e.g. `sudo apt-get install ffmpeg` or `sudo dnf install ffmpeg`)"
+
+
+def engine_name(cli: str, run: Runner) -> str:
+    """Which engine a docker/podman CLI talks to: its context (docker) and the server's name, for the report."""
+    parts = []
+    if cli == "docker":
+        code, out = run(["docker", "context", "show"], PROBE_TIMEOUT)
+        if code == 0 and out.strip():
+            parts.append(f"context {out.strip().splitlines()[0]}")
+    code, out = run([cli, "info", "--format", "{{.Name}}"], PROBE_TIMEOUT)
+    if code == 0 and out.strip():
+        parts.append(f"server {out.strip().splitlines()[0]}")
+    return ", ".join(parts)
+
+
+def engine_unreachable_hint(cli: str, system: str) -> str:
+    if system == "Darwin":
+        return f"`{cli} info` failed: start Docker Desktop, `colima start`, or OrbStack"
+    return f"`{cli} info` failed: start the daemon (`sudo systemctl start {cli}`) and make sure your user may use it (docker group)"
+
+
+def amd64_hint(cli: str, context: str, system: str) -> str:
+    if system != "Darwin":
+        return ("install qemu-user-static / binfmt: "
+                "`docker run --privileged --rm tonistiigi/binfmt --install amd64`")
+    if "colima" in context:
+        return "Colima: `colima start --arch x86_64`, or `colima start --vm-type vz --vz-rosetta`"
+    if "orbstack" in context:
+        return "OrbStack runs amd64 images by default; update OrbStack"
+    return "Docker Desktop: enable Rosetta for x86_64/amd64 emulation (Settings > General)"
+
+
 def run_checks(
     cfg: SdkConfig,
     which: Callable[[str], str | None] = shutil.which,
     run: Runner = default_runner,
+    system: str | None = None,
+    machine: str | None = None,
 ) -> list[Check]:
-    cli = cfg.runtime
+    system = system or platform.system()
+    machine = (machine or platform.machine()).lower()
+    arm_host = machine in ("arm64", "aarch64")
+    try:
+        sel = select_runtime(cfg.runtime, which, ok=lambda c: run(c, PROBE_TIMEOUT)[0] == 0, system=system)
+    except RuntimeUnavailable as e:
+        return [Check("container runtime", False, e.message)]
+    cli = sel.cli
+    cfg = cfg.model_copy(update={"runtime": cli})
     path = which(cli)
     if path is None:
         return [Check(f"{cli} CLI", False, f"`{cli}` not on PATH")]
     checks = [Check(f"{cli} CLI", True, path)]
+    if sel.note:
+        checks.append(Check("runtime choice", True, sel.note))
 
     code, out = run([cli, "--version"], PROBE_TIMEOUT)
     m = re.search(r"\d+\.\d+\.\d+", out)
@@ -58,18 +105,34 @@ def run_checks(
         detail += " (known bug: `container run` does not forward SIGINT/SIGTERM, upstream #1941; worked around)"
     checks.append(Check("runtime version", True, detail))
 
-    code, _ = run(["/usr/bin/arch", "-x86_64", "/usr/bin/true"], PROBE_TIMEOUT)
-    checks.append(Check("Rosetta", code == 0, "" if code == 0 else "softwareupdate --install-rosetta --agree-to-license"))
-
+    context = ""
     if cli == "container":
+        if system == "Darwin" and arm_host:
+            code, _ = run(["/usr/bin/arch", "-x86_64", "/usr/bin/true"], PROBE_TIMEOUT)
+            checks.append(Check("Rosetta", code == 0, "" if code == 0 else "softwareupdate --install-rosetta --agree-to-license"))
         code, _ = run(["container", "system", "status"], PROBE_TIMEOUT)
         checks.append(Check("container system", code == 0, "" if code == 0 else "container system start"))
+    else:
+        code, _ = run([cli, "info"], PROBE_TIMEOUT)
+        if code == 0:
+            detail = engine_name(cli, run)
+            context = detail.lower()
+            checks.append(Check(f"{cli} engine", True, detail))
+        else:
+            checks.append(Check(f"{cli} engine", False, engine_unreachable_hint(cli, system)))
 
     code, _ = run([cli, "image", "inspect", cfg.image], PROBE_TIMEOUT)
-    checks.append(Check("SDK image", code == 0, cfg.image if code == 0 else "missing: run `editz build-image`"))
+    has_image = code == 0
+    checks.append(Check("SDK image", has_image, cfg.image if has_image else "missing: run `editz build-image`"))
+
+    if cli != "container" and arm_host and has_image:
+        code, out = run([cli, "run", "--rm", "--platform", "linux/amd64", "--entrypoint", "uname", cfg.image, "-m"],
+                        CONTAINER_TIMEOUT)
+        ok = code == 0 and "x86_64" in out
+        checks.append(Check("amd64 emulation", ok, "" if ok else amd64_hint(cli, context, system)))
 
     ffmpeg = which("ffmpeg")
-    checks.append(Check("ffmpeg", ffmpeg is not None, "" if ffmpeg else "brew install ffmpeg"))
+    checks.append(Check("ffmpeg", ffmpeg is not None, "" if ffmpeg else ffmpeg_hint(system)))
 
     if not all(c.ok for c in checks):
         return checks

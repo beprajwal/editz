@@ -32,7 +32,7 @@ from editz.fsutil import read_json, write_json
 from editz.probe import SourceProbe, load_probe
 from editz.proc import run_capture, run_streaming
 from editz.project import Project, Source, source_dir
-from editz.runtime import build_run_cmd
+from editz.runtime import build_run_cmd, runtime_cli
 from editz.sdkrun import CaptureRunner, explain_exit, json_lines, layout_for
 from editz.stitch import StitchError, StitchParams, build_shim_job, frame_files, require_probe
 
@@ -103,7 +103,7 @@ def proxy_via(source: Source, cfg: ProxyConfig) -> Via:
 
 def sdk_image_id(cfg: SdkConfig, capture: CaptureRunner = run_capture) -> str:
     """The SDK image's id (so rebuilding the image invalidates SDK proxies); the tag if it can't be read."""
-    code, out, _ = capture([cfg.runtime, "image", "inspect", cfg.image], 30)
+    code, out, _ = capture([runtime_cli(cfg), "image", "inspect", cfg.image], 30)
     try:
         info = json.loads(out)
         entry = info[0] if isinstance(info, list) else info

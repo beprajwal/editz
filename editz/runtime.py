@@ -1,9 +1,78 @@
+import functools
+import platform
+import shutil
+import subprocess
 import uuid
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
 from editz.config import SdkConfig
+
+PROBE_TIMEOUT = 15
+
+
+class RuntimeUnavailable(Exception):
+    """No usable container runtime; the message says what to install or start (the CLI prints it, exit 1)."""
+
+    @property
+    def message(self) -> str:
+        return str(self)
+
+
+@dataclass(frozen=True)
+class Selection:
+    cli: str
+    note: str = ""  # one line explaining a non-obvious choice (shown by doctor)
+
+
+def _probe(cmd: list[str]) -> bool:
+    try:
+        return subprocess.run(cmd, capture_output=True, timeout=PROBE_TIMEOUT).returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def select_runtime(
+    configured: str = "auto",
+    which: Callable[[str], str | None] = shutil.which,
+    ok: Callable[[list[str]], bool] = _probe,
+    system: str | None = None,
+) -> Selection:
+    """Pick the container CLI. An explicit setting wins; "auto" means:
+    macOS: apple `container` if installed (and its service runs; else Docker if reachable, else an error);
+    otherwise `docker` (whatever engine its context points at: Docker Desktop, Colima, OrbStack, Podman's shim ...);
+    Linux: `docker`, else `podman`."""
+    if configured != "auto":
+        return Selection(configured)
+    system = system or platform.system()
+    docker = which("docker") is not None
+    if system == "Darwin" and which("container"):
+        if ok(["container", "system", "status"]):
+            return Selection("container")
+        if docker and ok(["docker", "info"]):
+            return Selection("docker", "apple/container is installed but its system service is not running, using "
+                                       "docker (`container system start` switches back)")
+        raise RuntimeUnavailable(
+            "apple/container is installed but not running, and no Docker engine is reachable. "
+            "Start one: `container system start`, or start Docker Desktop / Colima / OrbStack.")
+    if docker:
+        return Selection("docker")
+    if system != "Darwin" and which("podman"):
+        return Selection("podman")
+    hint = ("install apple/container (`brew install container`) or Docker (Docker Desktop, Colima, OrbStack)"
+            if system == "Darwin" else "install Docker or Podman (e.g. `sudo apt-get install docker.io` or `podman`)")
+    raise RuntimeUnavailable(f"no container runtime found: {hint}.")
+
+
+@functools.lru_cache(maxsize=1)
+def _auto_selection() -> Selection:
+    return select_runtime("auto")
+
+
+def runtime_cli(cfg: SdkConfig) -> str:
+    """The container CLI to run: the configured one, or (for "auto") the selection, made once per process."""
+    return cfg.runtime if cfg.runtime != "auto" else _auto_selection().cli
 
 
 @dataclass(frozen=True)
@@ -42,11 +111,12 @@ def parse_mount(spec: str) -> Mount:
 
 
 def _base(cfg: SdkConfig, verb: str) -> list[str]:
-    cmd = [cfg.runtime, verb]
+    cli = runtime_cli(cfg)
+    cmd = [cli, verb]
     if verb == "run":
         cmd.append("--rm")
-    cmd += ["--arch", "amd64"] if cfg.runtime == "container" else ["--platform", "linux/amd64"]
-    if verb == "run" and cfg.runtime == "container" and cfg.rosetta:
+    cmd += ["--arch", "amd64"] if cli == "container" else ["--platform", "linux/amd64"]
+    if verb == "run" and cli == "container" and cfg.rosetta:
         cmd.append("--rosetta")
     return cmd
 
@@ -89,17 +159,18 @@ def build_build_cmd(cfg: SdkConfig, context: Path) -> list[str]:
 
 def build_builder_start_cmd(cfg: SdkConfig) -> list[str] | None:
     """apple/container only: give the builder VM the configured CPUs/memory (its defaults are tiny)."""
-    if cfg.runtime != "container":
+    if runtime_cli(cfg) != "container":
         return None
     return ["container", "builder", "start", "--cpus", str(cfg.cpus), "--memory", cfg.memory]
 
 
 def build_cleanup_cmds(cfg: SdkConfig) -> list[list[str]]:
     """After a good build: drop the builder (its cache reached ~44 GB in the spike) and dangling images."""
-    if cfg.runtime == "container":
+    cli = runtime_cli(cfg)
+    if cli == "container":
         return [
             ["container", "builder", "stop"],
             ["container", "builder", "delete", "--force"],
             ["container", "image", "prune"],
         ]
-    return [["docker", "image", "prune", "--force"]]
+    return [[cli, "image", "prune", "--force"]]

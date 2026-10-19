@@ -14,3 +14,7 @@ def _isolate_config(monkeypatch, tmp_path):
     monkeypatch.setenv("COLUMNS", "200")
     for var in ("FORCE_COLOR", "CLICOLOR_FORCE", "GITHUB_ACTIONS"):
         monkeypatch.delenv(var, raising=False)
+    # runtime = "auto" must not probe the host's container CLIs from unit tests; argv expectations assume apple/container.
+    import editz.runtime as runtime_mod
+
+    monkeypatch.setattr(runtime_mod, "_auto_selection", lambda: runtime_mod.Selection("container"))

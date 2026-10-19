@@ -14,7 +14,7 @@ dependencies = [
 ]
 
 [project.scripts]
-editz = "editz.cli:app"
+editz = "editz.cli:main"
 
 [project.optional-dependencies]
 vision = [
