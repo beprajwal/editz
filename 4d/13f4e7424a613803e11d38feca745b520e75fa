@@ -1,0 +1,109 @@
+editz/audio.py
+  s_e84bd860941f2b::t_5137aae2eed9da 3-10,67,78-106,112,114-117,120-137,139-144,149,152-153,159-160
+  s_e84bd860941f2b::t_6ebbdc4cbc8039 118-119
+editz/export.py
+  s_e84bd860941f2b::t_2f65d483538b45 8,13-14,50,53,371,374
+  s_e84bd860941f2b::t_00eb4d1f1d733e 186-187
+  s_e84bd860941f2b::t_6f8951c1a96e1e 5-7,88-90,92,344-357,363-364,372-373
+tests/media.py
+  s_e84bd860941f2b::t_97e6a3f9e7e502 135-157
+tests/test_audio.py
+  s_e84bd860941f2b::t_21bc0223bc51c4 7,37,39,87,91,95-144
+tests/test_export.py
+  s_e84bd860941f2b::t_a11ee9e9892a53 5,50,60-65,68,94-101,103-105
+  s_e84bd860941f2b::t_e345b6b5f35c34 42,102,216-225
+editz/agents/director.py
+  s_e84bd860941f2b::t_1a7194ce3d0e6c 58
+  s_e84bd860941f2b::t_b417e0d83e4a20 6-7,15,86,88-89,179-182,262-265,269-271,299,311-312
+editz/music.py
+  s_e84bd860941f2b::t_ce350f3d4a6823 7-8,15,17,23-34,51,53-54,58
+  s_e84bd860941f2b::t_da5edb0fe9bfea 3-4,176-177
+tests/test_music.py
+  s_e84bd860941f2b::t_cc05f582e3df90 172-187
+  s_e84bd860941f2b::t_f63122bdf8c443 45,48-50
+editz/beatnp.py
+  s_e84bd860941f2b::t_1613debe6bf0eb 8-9,19,151-158,165,228-281,283,285
+editz/beats.py
+  s_e84bd860941f2b::t_7eeacbc890c461 28,53
+tests/fixtures/audio/ATTRIBUTION.txt
+  s_e84bd860941f2b::t_6bb9eaffb3d623 1-3
+tests/test_beats_np.py
+  s_e84bd860941f2b::t_736351dadadb92 159
+tests/test_beats_octave.py
+  s_e84bd860941f2b::t_38ad6eef425bc4 1-98
+editz/ass.py
+  s_e84bd860941f2b::t_9ebfc2b94ad041 6-10,35-36,38-39,46-50,153-154,156-158
+editz/captions.py
+  s_e84bd860941f2b::t_d9b89363b89577 17,231-232,255
+  s_e84bd860941f2b::t_cf3ca836585663 62-75,77-78,91-93
+editz/textpreview.py
+  s_e84bd860941f2b::t_b4ebf71dcef36b 121
+tests/test_ass.py
+  s_e84bd860941f2b::t_631232ff42e626 25-35,178-179,182-186
+tests/test_captions.py
+  s_e84bd860941f2b::t_bdb396af552438 71,102-103
+  s_e84bd860941f2b::t_6aeca53fa8147e 153-188
+tests/test_compose_formats.py
+  s_e84bd860941f2b::t_c21914f81987a6 173
+tests/test_textpreview.py
+  s_e84bd860941f2b::t_0a95c213d61569 115
+tests/test_textpreview_formats.py
+  s_e84bd860941f2b::t_ba8240d018a325 44-45
+editz/agents/hook.py
+  s_e84bd860941f2b::t_740e13bf92a1a5 1-115
+  s_e84bd860941f2b::t_77247877c0c90e 116
+editz/agents/variety.py
+  s_e84bd860941f2b::t_0349d0e7801edc 1-146
+editz/agents/cameraman.py
+  s_e84bd860941f2b::t_019a7df32bdf18 24,61-67,145-149
+editz/agents/prompts/cameraman.md
+  s_e84bd860941f2b::t_a9259aec0b0d02 5,9-11,14-16,20-30,32-34,39-40,45-46
+editz/agents/prompts/director.md
+  s_e84bd860941f2b::t_a9293146365ebd 9-12,18-21,38-39
+editz/agents/schemas.py
+  s_e84bd860941f2b::t_7868bd74e5e033 113-115
+editz/agents/tools.py
+  s_e84bd860941f2b::t_d4dbea40b86ed8 236
+editz/edit.py
+  s_e84bd860941f2b::t_8e1f8d29a54b48 81
+tests/test_agents_formats.py
+  s_e84bd860941f2b::t_bec1a924eff470 233-235,237
+tests/test_agents_hook.py
+  s_e84bd860941f2b::t_3cc1fdf27a572e 1-43
+tests/test_agents_variety.py
+  s_e84bd860941f2b::t_833abccf9a7556 1-77
+.claude/agents/editz-cameraman.md
+  s_e84bd860941f2b::t_bf020b3cc46ec9 48,52-54,57-59,63-73,75-77,82-83,88-89
+.claude/agents/editz-director.md
+  s_e84bd860941f2b::t_017c63de87a5e5 52-55,61-64,81-82
+.codex/agents/editz-cameraman.toml
+  s_e84bd860941f2b::t_8e4b91e807ba23 46,50-52,55-57,61-71,73-75,80-81,86-87
+.codex/agents/editz-director.toml
+  s_e84bd860941f2b::t_827f63c35130ba 50-53,59-62,79-80
+CHANGELOG.md
+  s_e84bd860941f2b::t_bb4f97b7bb4b09 10-20
+tests/snapshots/agents/cameraman.txt
+  s_e84bd860941f2b::t_a13eb6e0bcd4df 28,32-34,37-39,43-53,55-57,62-63,68-69
+tests/snapshots/agents/director.txt
+  s_e84bd860941f2b::t_009b14d955b495 32-35,41-44,61-62
+editz/footage.py
+  s_e84bd860941f2b::t_26c19a3132853b 1-216
+tests/test_footage.py
+  s_e84bd860941f2b::t_b2f28fb5b9875f 1-90
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4d13f4e7424a613803e11d38feca745b520e75fa",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}

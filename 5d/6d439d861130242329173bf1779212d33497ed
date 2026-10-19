@@ -1,0 +1,69 @@
+.claude/agents/editz-cameraman.md
+  s_e84bd860941f2b::t_870ac5548b8210 33-36,94-96
+.claude/agents/editz-colorist.md
+  s_e84bd860941f2b::t_8908c73fb3d310 33-36,63-64,77-78
+.claude/agents/editz-director.md
+  s_e84bd860941f2b::t_e6e5ac4649fff1 33-36,104-105,111
+.claude/agents/editz-qa.md
+  s_e84bd860941f2b::t_6d694b2c41e0ca 33-36,63-66
+.claude/agents/editz-scout.md
+  s_e84bd860941f2b::t_e8c248bb92f12e 33-36,65-68
+.codex/agents/editz-cameraman.toml
+  s_e84bd860941f2b::t_1da36cbd7f2d5b 31-34,92-94
+.codex/agents/editz-colorist.toml
+  s_e84bd860941f2b::t_d692e7e9a3f087 31-34,61-62,75-76
+.codex/agents/editz-director.toml
+  s_e84bd860941f2b::t_6a7f1f71b38a2b 31-34,102-103,109
+.codex/agents/editz-qa.toml
+  s_e84bd860941f2b::t_cc96995d6bbd6c 31-34,61-64
+.codex/agents/editz-scout.toml
+  s_e84bd860941f2b::t_1e8efe780262b6 31-34,63-66
+editz/agents/context.py
+  s_e84bd860941f2b::t_39ecb588fe31d4 11,54-59,61,65-78,96-98,108,147,196-197
+editz/agents/prompting.py
+  s_e84bd860941f2b::t_767f70e2e081c2 38-51
+editz/agents/prompts/_common.md
+  s_e84bd860941f2b::t_5ba058fdb987bb 12-15
+editz/agents/prompts/cameraman.md
+  s_e84bd860941f2b::t_97f4d10e28bfb6 47-49
+editz/agents/prompts/colorist_base.md
+  s_e84bd860941f2b::t_9cfcfddc8bef53 16-17
+editz/agents/prompts/colorist_look.md
+  s_e84bd860941f2b::t_0c03d80ce26bc7 12-13
+editz/agents/prompts/director.md
+  s_e84bd860941f2b::t_1f4b3a0f72ecbf 57-58,64
+editz/agents/prompts/qa.md
+  s_e84bd860941f2b::t_128861664db237 16-19
+editz/agents/prompts/scout.md
+  s_e84bd860941f2b::t_ef0ead8eac1954 18-21
+tests/snapshots/agents/cameraman.txt
+  s_e84bd860941f2b::t_9f1deb3b571778 13-16,74-76,83-85
+tests/snapshots/agents/colorist_base.txt
+  s_e84bd860941f2b::t_af1fce18fd25dc 13-16,43-44,51-53
+tests/snapshots/agents/colorist_look.txt
+  s_e84bd860941f2b::t_4e46d9b3642f43 13-16,39-40,48-50
+tests/snapshots/agents/director.txt
+  s_e84bd860941f2b::t_06a8e97e2fac66 13-16,84-85,91,100-102
+tests/snapshots/agents/qa.txt
+  s_e84bd860941f2b::t_b6437aee091535 13-16,43-46,55-57
+tests/snapshots/agents/scout.txt
+  s_e84bd860941f2b::t_162156cfabe5a9 13-16,45-48,55-57
+tests/test_agents_prompting.py
+  s_e84bd860941f2b::t_22a4b9fac4881e 9-10,24-26,53-63,66-67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5d6d439d861130242329173bf1779212d33497ed",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
