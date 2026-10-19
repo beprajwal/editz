@@ -110,3 +110,36 @@ def test_the_key_counts_image_content(tmp_path: Path):
     assert req().key() == key  # unchanged request, unchanged key
     img.write_bytes(b"black")  # same path, other pixels
     assert req().key() != key
+
+
+def test_a_reopened_director_call_computes_beats_with_the_configured_backend(tmp_path: Path, built: Path, monkeypatch):
+    """The beat backend travels in the scope's config: a beats tool rebuilt in another process (editz mcp-serve)
+    passes [music] beat_backend explicitly, never the function's default."""
+    import editz.agents.tools as tools_mod
+
+    project, cfg = copy_template(built, tmp_path)
+    cfg.music.beat_backend = "librosa"
+    keep = Keep(agents(project, cfg))
+    ctx = context(project, cfg, keep)
+    scored = ScoutFile.model_validate_json(json.dumps({
+        "candidates_fingerprint": load_candidates(project).fingerprint, "model": "m",
+        "items": scout_script(project)(None)[0].args["items"]}))
+    director.run_director(ctx, scored, [1], {})
+    sc = keep.calls[0].scope
+    again = RunContext.reopen(project, Config.model_validate(sc["config"]), RunOptions.from_json(sc["options"]),
+                              Path(sc["run_dir"]), sc["sources"], sc["platforms"])
+    assert again.cfg.music.beat_backend == "librosa"
+    seen = []
+
+    def fake_beats_for(path, cache, run=None, backend="auto"):
+        seen.append(backend)
+        raise RuntimeError("stop here")
+
+    monkeypatch.setattr(tools_mod, "beats_for", fake_beats_for)
+    b = bind(again, ToolContext(project, again.cfg, tmp_path / "t", ImageBudget(3), again.platforms),
+             Binding.from_json(json.loads(json.dumps(keep.calls[0].binding.to_json()))))
+    beats = next(t for t in b.tools if t.name == "beats")
+    track = next(iter(keep.calls[0].binding.params["tracks"]))
+    with pytest.raises(RuntimeError, match="stop here"):
+        beats.handler({"track": track, "from_s": 0, "to_s": 10})
+    assert seen == ["librosa"]
