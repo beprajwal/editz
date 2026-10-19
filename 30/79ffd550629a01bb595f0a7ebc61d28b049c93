@@ -1,0 +1,33 @@
+CHANGELOG.md
+  s_e84bd860941f2b::t_5fd508c1ae1d46 7-14,16,25
+editz/__init__.py
+  s_e84bd860941f2b::t_362485e6c4bc20 1
+editz/graphics.py
+  s_e84bd860941f2b::t_76154b14121bd3 432-434,436-439,441-451
+packaging/homebrew/editz.rb.tmpl
+  s_e84bd860941f2b::t_fde93e9d03e8b8 23-29
+packaging/homebrew/tap-README.md
+  s_e84bd860941f2b::t_bc32c2e84d3433 13-15
+scripts/render-formula.sh
+  s_e84bd860941f2b::t_13acb458bb30ad 3-4,65-67
+tests/test_binary.py
+  s_e84bd860941f2b::t_1280acd0198eb0 72-80
+tests/test_release_local.py
+  s_e84bd860941f2b::t_2bd8d13b53287d 177-188
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3079ffd550629a01bb595f0a7ebc61d28b049c93",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
