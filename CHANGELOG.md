@@ -4,9 +4,17 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- Standalone binaries (Nuitka) for macOS arm64 and Linux (`scripts/build-binary.sh`; `editz-bin`, ~60 MB tarball), published with a sha256 to the public tap `beprajwal/homebrew-tap`; `install.sh` installs them by default (sha256-verified, unique install dir, atomic launcher switch, no uv) and `brew install beprajwal/tap/editz` uses the same files. `install.sh --uv/--wheel/--extras` keeps the Python wheel path.
+- `scripts/ci-local.sh`: local CI (shellcheck, macOS and Linux-container suites, optional binary builds and smoke tests) with a summary block and `results.json`.
+- `scripts/release.sh --local-publish`: validate, tag, push, private release, public tap release and formula from this machine; only validated platforms are advertised.
+- `editz agents check` explains that the standalone binary has no SDK runner.
+
 ### Changed
 
-- Beat analysis (`editz beats`, music, compose) runs on editz's own numpy-only backend (onset strength, tempo autocorrelation with a log-normal prior, Ellis dynamic-programming beat tracking, tempo-change aware) instead of librosa. Results match librosa on test material (BPM within 1%, beat F-measure >= 0.9 at 70 ms). `[music] beat_backend = "auto" | "editz" | "librosa"`; librosa (with numba and scipy) is now an optional extra (`uv sync --extra librosa`) and no longer a core dependency. Beat caches are keyed per backend (analysis version 2), so existing caches are recomputed.
+- GitHub Actions workflows are manual-only (`workflow_dispatch`) and pinned to ubuntu-24.04; local CI is the source of truth.
+- Beat analysis (`editz beats`, music, compose) runs on editz's own numpy-only backend (onset strength, tempo autocorrelation with a log-normal prior, Ellis dynamic-programming beat tracking, tempo-change aware) instead of librosa. Results match librosa on test material (BPM within 1%, beat F-measure >= 0.9 at 70 ms). `[music] beat_backend = "auto" | "editz" | "librosa"`; librosa (with numba and scipy) is now an optional extra (`uv sync --extra librosa`) and no longer a core dependency. Beat times are refined onto the actual attack (sample-accurate, within about 5 ms) with a bass-bed-proof detector. Beat caches are keyed per backend (analysis version 4), so existing caches are recomputed.
 
 ## [0.1.0] - 2026-10-19
 

@@ -150,27 +150,24 @@ gl = "xvfb"             # or "egl"
 
 ## Install
 
-editz targets macOS on Apple silicon. The repository is private for now, so authenticate first (`gh auth login`, or export `GITHUB_TOKEN`); anonymous `raw.githubusercontent.com` and release URLs return 404 until it is public.
+editz runs on macOS (Apple silicon) and Linux. The editz repository is private, so releases are published to the public tap repo `beprajwal/homebrew-tap`; installing needs no login. Standalone binaries (Python and all libraries bundled, ~60 MB download) exist for the platforms listed in each release (`install.sh` says which).
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/beprajwal/editz/main/install.sh | bash
-curl -fsSL https://raw.githubusercontent.com/beprajwal/editz/main/install.sh | bash -s -- --version v0.1.0 --extras agents,vision --dry-run
+curl -fsSL https://raw.githubusercontent.com/beprajwal/homebrew-tap/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/beprajwal/homebrew-tap/main/install.sh | bash -s -- --version v0.1.1 --dry-run
+brew install beprajwal/tap/editz        # Homebrew (macOS and Linuxbrew), same binaries
 ```
 
-It installs uv if needed, then the release wheel with `uv tool install`, and finally reports missing runtime tools (ffmpeg, `ffmpeg-full` for libass text, apple/container, Rosetta) with the commands to install them; it installs none of them itself. While the repo is private the raw URL 404s; fetch the script through your `gh` login instead (the script then uses `gh release download` too):
+`install.sh` downloads the binary tarball for your OS/arch, verifies its sha256, unpacks it to `<prefix>/share/editz/<version>-<id>` (default prefix `~/.local`, `--prefix <dir>`) and points `<prefix>/bin/editz` at it. A failed (up)grade never replaces a working install. It needs no uv and no sudo, and it reports missing runtime tools (ffmpeg, `ffmpeg-full` for libass text on macOS, a container runtime, Rosetta or qemu) with the commands to install them, without installing anything itself.
+
+Python wheel instead (the source repo is private: `gh auth login` or `GITHUB_TOKEN` first):
 
 ```bash
-gh api repos/beprajwal/editz/contents/install.sh -H "Accept: application/vnd.github.raw" | bash
+curl -fsSL https://raw.githubusercontent.com/beprajwal/homebrew-tap/main/install.sh | bash -s -- --uv --extras agents,vision
+gh release download v0.1.1 --repo beprajwal/editz --pattern '*.whl' && uv tool install ./editz-*.whl
 ```
 
-`EDITZ_REPO` and `EDITZ_RELEASE_URL` override the repo and download base; `install.sh --help` lists everything.
-
-**From a release wheel**
-
-```bash
-gh release download v0.1.0 --repo beprajwal/editz --pattern '*.whl'
-uv tool install ./editz-0.1.0-py3-none-any.whl            # add extras: "editz[agents] @ ./editz-0.1.0-py3-none-any.whl"
-```
+The standalone binary has no agent SDK runner (`editz agents check` says so); use the wheel with `--extras agents` for that. `EDITZ_TAP`, `EDITZ_REPO`, `EDITZ_PREFIX` and `EDITZ_RELEASE_URL` override the tap, fallback repo, prefix and download base; `install.sh --help` lists everything. Binaries downloaded with a browser carry macOS's quarantine flag: `xattr -dr com.apple.quarantine <dir>` (curl and Homebrew downloads do not).
 
 **From source**
 
@@ -179,8 +176,7 @@ git clone git@github.com:beprajwal/editz.git && cd editz
 uv sync --extra agents && uv run editz --version
 ```
 
-Notes for an installed wheel: projects, music, models, luts and fonts default to the current directory (a checkout uses the repo root). `editz build-image` needs your own Insta360 SDK files: `editz build-image --vendor <dir>` (or `[paths] vendor_dir` in `config.toml`); the directory holds `mediasdk.deb`, `metadatasdk/` and `mediasdk-dev/include/` as produced by `scripts/vendor-sdks.sh`.
-
+Notes for an installed wheel or binary: projects, music, models, luts and fonts default to the current directory (a checkout uses the repo root). `editz build-image` needs your own Insta360 SDK files: `editz build-image --vendor <dir>` (or `[paths] vendor_dir` in `config.toml`); the directory holds `mediasdk.deb`, `metadatasdk/` and `mediasdk-dev/include/` as produced by `scripts/vendor-sdks.sh`.
 
 ## Development
 
@@ -188,24 +184,36 @@ Notes for an installed wheel: projects, music, models, luts and fonts default to
 uv run pytest           # unit tests; no container or footage needed
 EDITZ_NETWORK_TESTS=1 uv run pytest -m network   # real `fonts sync` from GitHub (~1 min)
 EDITZ_LIVE_AGENTS=1 uv run pytest -m live_agents   # real Claude calls, one tiny reel, capped at $1 (needs ANTHROPIC_API_KEY)
+EDITZ_BIN=<path to editz-bin> uv run pytest -m binary tests/test_binary.py   # smoke-test a standalone binary
 ```
 
-- `editz/` is the CLI (typer + pydantic). It contains pure argv builders, injectable runners, and Ctrl-C handling that stops containers cleanly.
+- `editz/` is the CLI (typer + pydantic). It contains pure argv builders, injectable runners, and Ctrl-C handling that stops containers cleanly. Beat analysis is numpy-only (`editz/beatnp.py`); librosa is an optional comparison backend.
 - `container/` holds the amd64 SDK image (Ubuntu 22.04, MediaSDK, InsMetaDataSDK, Mesa llvmpipe, Xvfb, tini) and the C++ shims.
 - `docs/superpowers/` holds the design spec and implementation plans. `docs/spike/` holds measured results.
 
 PRs merge with rebase or squash.
+
+### Local CI is the source of truth
+
+GitHub Actions is manual-only (`workflow_dispatch`): the private repo has no usable Actions minutes, and the workflows are kept for when that changes (or the repo goes public). Before merging, run
+
+```bash
+scripts/ci-local.sh                 # shellcheck, macOS suites (core + agents), Linux suites in an Ubuntu 24.04 container
+scripts/ci-local.sh --binaries      # also build + smoke-test the standalone binaries (host and Linux, Ubuntu 22.04 base)
+scripts/ci-local.sh --amd64         # run the Linux container as linux/amd64 (emulated on arm64 hosts: slow)
+```
+
+It needs a clean tree, uses apple/container, docker or podman (`EDITZ_CONTAINER`), exits non-zero on failure and prints a summary block (SHA, OS/arch, counts per suite): paste it into the PR body. It also writes `build/ci-local/results.json`, which `release.sh --local-publish` consumes.
 
 ### Releasing
 
 Add notes under `## [Unreleased]` in `CHANGELOG.md` as you merge. With a clean, up-to-date `main`:
 
 ```bash
-scripts/release.sh minor        # or major | patch | X.Y.Z; add --push to push main and the tag
-git push origin main vX.Y.Z     # what the script prints otherwise
+scripts/release.sh patch --local-publish   # or minor | major | X.Y.Z
 ```
 
-The script bumps `editz/__init__.py` (the single version source), rolls `[Unreleased]` into a dated section, commits `release: vX.Y.Z` and tags it. Pushing the tag runs `.github/workflows/release.yml`: it checks the tag equals the package version, runs the tests, `uv build`s, and creates the GitHub Release with the wheel, sdist, `install.sh` and the changelog section as notes. CI (`ci.yml`) runs the tests on Linux for every PR.
+This is the whole release from your machine: bump and roll the changelog (local commit), validate (`ci-local.sh --binaries`, wheel and sdist build, `dist/validated.json` listing exactly the artifacts that were built and smoke-tested), tag, push, create the private GitHub release (wheel, sdist, binaries, checksums, `install.sh`), then publish the public tap release `editz-vX.Y.Z` with `Formula/editz.rb`, `install.sh` and the README. Any failed validation stops before tagging and undoes the bump; each later step is idempotent, so re-running `scripts/release.sh X.Y.Z --local-publish` resumes after a partial failure. Only validated platforms appear in the formula and `install.sh`. Without `--local-publish`, `release.sh` bumps, tags, and prints (or with `--push` runs) `git push origin main vX.Y.Z`; the `release.yml` workflow can then be dispatched by hand, with `TAP_GITHUB_TOKEN` (a fine-grained PAT, Contents read/write on `beprajwal/homebrew-tap` only) for the tap step.
 
 Brand assets live in `docs/assets/`: `logo.svg`, `banner.svg` (README header), `cover.svg`, and `social-preview.png` (1280×640, for GitHub's social preview).
 
