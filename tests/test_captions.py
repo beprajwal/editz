@@ -150,6 +150,42 @@ def test_tracks_must_be_stitched_and_lookup_maps_them(tmp_path: Path):
     assert subject_lookup(project, _camera(None), [inp], timings, (1080, 1920))(1.0) == ()
 
 
+def test_the_cameras_own_rider_and_vehicle_are_not_subjects_to_avoid(tmp_path: Path):
+    """Issue #58: on a bike-mounted 360 camera the rider and the bike are tracked as ~95-degree boxes, which project
+    over the whole frame (sky included): 10 false 'covers the subject' issues. Such ego tracks are not caption
+    obstacles unless the Cameraman names them in `subjects`; normal subjects still are."""
+    from editz.captions import is_ego
+    from editz.project import Project
+    from editz.reel import ClipInput
+    from editz.track import SubjectTrack
+    project = Project(tmp_path, None)
+    folder = tmp_path / "tracks" / SID
+    folder.mkdir(parents=True)
+
+    def samples(yaw, pitch, w, h):
+        return [{"t": t / 5, "yaw": yaw, "pitch": pitch, "w_deg": w, "h_deg": h, "conf": 0.8} for t in range(15)]
+
+    track = {"version": 2, "space": "stitched", "input": "k", "input_fingerprint": "k", "stabilization": {},
+             "source": SID, "from_s": 0.0, "to_s": 3.0, "fps": 5.0, "model": "fake", "views": [], "primary": 8,
+             "tracks": [{"id": 8, "label": "motorcycle", "score": 1.0, "samples": samples(0.0, -11.0, 98.0, 88.0)},
+                        {"id": 2, "label": "person", "score": 1.0, "samples": samples(5.0, 0.0, 8.0, 20.0)}]}
+    (folder / "s.json").write_text(json.dumps(track))
+    assert is_ego(SubjectTrack.model_validate(track["tracks"][0]))
+    assert not is_ego(SubjectTrack.model_validate(track["tracks"][1]))
+    clip = ClipPlan.model_validate_json(json.dumps({"id": "a", "source": SID, "frames": [0, 30]}))
+    inp = ClipInput(clip, "k", "frames", 10.0, 0, 30, tuple(Path(f"{i}.jpg") for i in range(30)), None, 0, {}, "s")
+    timings = reel_timeline([(clip, 10.0, 0, 30)], 30, "none", "blend")
+    camera = _camera(f"tracks/{SID}/s.json")
+    (box,) = subject_lookup(project, camera, [inp], timings, (1080, 1920))(1.0)  # only the person
+    assert box[2] - box[0] < 300
+    sky_caption = (300.0, 350.0, 780.0, 450.0)
+    from editz.placement import overlap
+    assert overlap(sky_caption, (box,)) == 0.0
+    camera.clips["a"].subjects = [8]  # named on purpose (a look-back at the rider): an obstacle again
+    assert len(subject_lookup(project, camera, [inp], timings, (1080, 1920))(1.0)) == 1
+    assert subject_lookup(project, camera, [inp], timings, (1080, 1920))(1.0)[0][2] - 0 > 900
+
+
 @needs_ffmpeg
 def test_cues_on_screen_together_do_not_overlap(tmp_path: Path, fonts):
     video = busy_top_video(tmp_path / "v.mp4")
