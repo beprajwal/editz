@@ -5,7 +5,7 @@
 
 ## Goal
 
-Turn a folder of Insta360 X5 360° footage into finished short-form vertical videos (Instagram Reels, YouTube Shorts, TikTok) with minimal manual work. editz is platform-neutral: one 9:16 master is built to fit every target, and per-platform presets handle the differences. A loop of specialised AI subagents finds interesting moments, plans the edit, frames the shots, grades, and QA-checks the result. Deterministic tools do the media work: Insta360 MediaSDK for stitching and cleanup, and ffmpeg for reframing, grading, composing, and export.
+Turn a folder of Insta360 X5 360° footage into finished short-form videos (Instagram Reels, YouTube Shorts, TikTok, and from the same edit 16:9, 4:5, 1:1 or any other format) with minimal manual work. editz is platform-neutral: the edit is made once, 9:16 by default; each output format gets its own reframe, captions and safe zones, and per-(platform, format) presets handle the differences. A loop of specialised AI subagents finds interesting moments, plans the edit, frames the shots, grades, and QA-checks the result. Deterministic tools do the media work: Insta360 MediaSDK for stitching and cleanup, and ffmpeg for reframing, grading, composing, and export.
 
 ## Scope
 
@@ -115,6 +115,7 @@ A project holds any number of `.insv` files (different clips, days, or shoots), 
 - `[platforms.<name>]` presets in `config.toml` for `reels`, `shorts` and `tiktok`: safe zone, max duration, video bitrate, audio loudness target, and file naming. Defaults: 1080×1920, the footage's own frame rate (`fps = "source"`: 25 fps for the X5, all three platforms accept it; an integer such as 30 converts instead), H.264 High + AAC 48 kHz, `+faststart`, −14 LUFS.
 - `--platforms reels,shorts,tiktok` (default: all three) picks which exports to write; the edit itself is shared. `--platform <name>` optimises the edit for one platform (its safe zone, its duration cap).
 - The Director keeps the reel within the shortest duration cap among the selected platforms (the 30 s default is under all of them).
+- **Output formats (Plan 5).** `plan.json` has `aspect` (default `"9:16"`, the format the edit is composed for) and optional `formats` (more formats from the same edit); `editz run --aspects 9:16,16:9,4:5` sets them, `[output] default_aspect` is the default for new plans, `[output.sizes]` holds each format's size (9:16 1080×1920, 16:9 1920×1080, 4:5 1080×1350, 1:1 1080×1080, 4:3 1440×1080; another W:H gets a 1080 short side). A platform lists the formats it takes and a safe zone per format: `reels`/`shorts`/`tiktok` 9:16, `youtube` 16:9 (15 min, 384 kbps audio), `feed` 4:5 + 1:1 (140 s), `master` any format (60 min). Safe zones outside 9:16 are estimates from SMPTE ST 2046-1's 90% title-safe area. A camera keyframe's `fov` is the horizontal field of a 9:16 frame; every format keeps that frame's vertical field (h_fov = 2·atan(tan(v/2)·W/H), capped at 120°), and `camera.json` may give a format its own keyframes (`overrides`) when the shared path loses a subject (editz checks that with the tracks). Text sizes scale with each format's short side. Each format has its own reframe and compose generations and fingerprints, so adding or changing one format leaves the others' files untouched; export writes one file per (platform, format) and fails rather than publish a subset.
 
 ### Multiple reels
 
@@ -173,7 +174,7 @@ If the spike passes but is too slow, the pipeline still works: the stitch runs o
 | `editz track` | Mac | YOLO + ByteTrack on four flat views → subject yaw/pitch over time (agent tool). On a proxy it writes `space: "proxy"` (scouting hints); `--stitched <key>` tracks the final stitched frames and writes `space: "stitched"` (authoritative) |
 | `editz grade-preview` | Mac | Render a still with base and look settings applied (agent tool) |
 | `editz stitch-frames` | container | For each `plan.json` clip: in/out → frame indices → `ins-stitch-frames` with DYNAMICSTITCH + FlowState + cleanup + base colour → JPG (default) or PNG sequence in `stitched/` |
-| `editz reframe` | Mac | ffmpeg `v360=e:flat` driven by a sendcmd script from `camera.json` (eased, smoothed) → 1080×1920 clips |
+| `editz reframe` | Mac | ffmpeg `v360=e:flat` driven by a sendcmd script from `camera.json` (eased, smoothed) → clips per output format (1080×1920 for 9:16; `--aspects` picks formats) |
 | `editz grade` | Mac | ffmpeg look chain: the look's `.cube` LUT (`lut3d`), grain, vignette |
 | `editz bake-lut` | Mac | Bake a look's colour params to a 33³ `.cube` via identity HALD CLUT; save it to `luts/` |
 | `editz looks` | Mac | List the LUT library with thumbnails |
@@ -181,8 +182,8 @@ If the spike passes but is too slow, the pipeline still works: the stitch runs o
 | `editz text-preview` | Mac | Render hook/caption text on a still with a font pair and style (agent tool) |
 | `editz import-stitched` | Mac | Fallback: import equirectangular MP4s exported from Insta360 Studio into `stitched/` |
 | `editz compose` | Mac | Concatenate clips, speed ramps (`setpts` + frame blending), ASS text via libass, music mix (fades, −14 LUFS) → `draft.mp4` |
-| `editz export` | Mac | One file per selected platform from its `[platforms.<name>]` preset (default 1080×1920, H.264 High, source frame rate (25 fps for the X5; 30 optional), ~12 Mbps, AAC 48 kHz, `+faststart`) → `final/<platform>.mp4` + `final/<platform>_silent.mp4` + `final/audio_cue.txt` |
-| `editz run [--from <stage>] [--auto] [--length 30] [--reels 1] [--use <glob>] [--must <file>[@in-out]] [--look <name>] [--font <display>[,<body>]] [--captions <mode>] [--music <name>] [--platforms <list>] [--platform <name>]` | Mac | Run the orchestrator end to end; target reel length in seconds (default 30) and number of reels (default 1) |
+| `editz export` | Mac | One file per selected (platform, format) from its `[platforms.<name>]` preset (the format's size, H.264 High, source frame rate (25 fps for the X5; 30 optional), ~12 Mbps, AAC 48 kHz, `+faststart`) → `final/<platform>[-<format>].mp4` + `_silent` twins + `final/audio_cue.txt` |
+| `editz run [--from <stage>] [--auto] [--length 30] [--reels 1] [--use <glob>] [--must <file>[@in-out]] [--look <name>] [--font <display>[,<body>]] [--captions <mode>] [--music <name>] [--platforms <list>] [--platform <name>] [--aspects <list>]` | Mac | Run the orchestrator end to end; target reel length in seconds (default 30) and number of reels (default 1) |
 
 ### Candidate scoring
 

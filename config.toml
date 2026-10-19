@@ -65,8 +65,11 @@ gl = "xvfb"                # "xvfb" (GLX on a virtual X server) or "egl" (surfac
 # ffmpeg = "/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg"  # an ffmpeg with libass; default: ffmpeg-full if installed, else PATH
 # min_contrast = 4.5         # WCAG-style ratio under which `--style auto` puts text on a box
 
-# Safe zones: margins (fractions of the 1080x1920 frame) covered by each app's UI. Text stays inside the
-# intersection of the selected platforms (default all three: top 0.14, bottom 0.22, left 0.06, right 0.15).
+# Safe zones: margins (fractions of the frame) covered by each app's UI, per output format. Text stays inside the
+# intersection of the selected platforms (9:16 default, all three: top 0.14, bottom 0.22, left 0.06, right 0.15).
+# Plan 5 platforms: youtube (16:9), feed (4:5, and 1:1 in safe_zones."1:1"), master (any format), e.g.
+# [platforms.feed.safe_zones."1:1"]
+# top = 0.05
 # Change a single key to follow an app update; other keys and platforms keep their defaults.
 # [platforms.reels.safe_zone]
 # top = 0.12
@@ -85,9 +88,17 @@ gl = "xvfb"                # "xvfb" (GLX on a virtual X server) or "egl" (surfac
 # right = 0.15
 
 # ---- Reframe, compose and export (Plan 2d) ------------------------------------------------------------------
+[output]
+# default_aspect = "9:16"    # the format `editz run` plans for without --aspects (a plan.json says its own)
+# short_side = 1080          # formats without a sizes entry (e.g. 21:9 -> 2520x1080)
+# [output.sizes]             # one size per format (even sides; [reframe] width/height moved here)
+# "9:16" = "1080x1920"
+# "16:9" = "1920x1080"
+# "4:5" = "1080x1350"
+# "1:1" = "1080x1080"
+# "4:3" = "1440x1080"
+
 [reframe]
-# width = 1080
-# height = 1920
 # interp = "cubic"           # v360 interpolation: line | cubic | lanczos (each camera command costs ~22/29/41 ms)
 # crf = 12                   # reframed clips are intermediates
 
@@ -145,6 +156,7 @@ gl = "xvfb"                # "xvfb" (GLX on a virtual X server) or "egl" (surfac
 # cache_write = ...
 # redo_limit = 2             # QA send-backs per stage per run
 # qa_fps = 2.0               # draft frames per second QA sees (lowered to fit [agents.qa] max_images)
+# qa_min_frames_per_format = 3  # QA fails before calling the agent if [agents.qa] max_images can't cover it
 # length_tolerance_s = 5.0   # the Director's reels must be --length +- this
 # hook_max_s = 2.5           # the hook cue must be over by then
 # max_snap_s = 0.35          # how far editz may move a cut to put it on a beat
