@@ -19,6 +19,7 @@ First tagged release.
 - Short-form vertical video focus, new brand, README and brand assets.
 - Packaging: `uv build` wheel and sdist ship the container context and agent prompts; `build-image --vendor <dir>` and `[paths] vendor_dir` for installed wheels.
 - CI workflow and tag-driven release workflow, `scripts/release.sh`.
+- `install.sh` (curl-able installer, also a release asset) and a Homebrew formula template with `scripts/render-formula.sh` (tap not published yet).
 
 ### Changed
 

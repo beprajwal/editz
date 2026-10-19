@@ -1,0 +1,39 @@
+# Formula template for the future tap beprajwal/homebrew-tap (not published yet).
+# Render with scripts/render-formula.sh vX.Y.Z; @VERSION@ and @SHA256@ are filled from the release sdist.
+# The repo is private: a tap needs HOMEBREW_GITHUB_API_TOKEN, or the repo must be public.
+class Editz < Formula
+  include Language::Python::Virtualenv
+
+  desc "Agentic 360-degree footage to short-form vertical video pipeline"
+  homepage "https://github.com/beprajwal/editz"
+  url "https://github.com/beprajwal/editz/releases/download/v@VERSION@/editz-@VERSION@.tar.gz"
+  sha256 "@SHA256@"
+  license :cannot_represent
+
+  depends_on "ffmpeg"
+  depends_on "python@3.12"
+
+  def install
+    # Dependencies (typer, pydantic, pyarrow, numpy, librosa, ...) come from PyPI wheels: pyarrow, numpy and
+    # librosa's native stack are not practical as resource blocks. Network access is needed at install time.
+    venv = virtualenv_create(libexec, "python3.12")
+    system libexec/"bin/python", "-m", "pip", "install", "--no-cache-dir", buildpath
+    bin.install_symlink libexec/"bin/editz"
+  end
+
+  def caveats
+    <<~EOS
+      Burned-in text needs an ffmpeg with libass:
+        brew install ffmpeg-full
+      Stitching 360 footage runs the Insta360 SDK in a container (macOS on Apple silicon):
+        brew install container
+        softwareupdate --install-rosetta --agree-to-license   # the SDK image is amd64
+      Optional extras are not installed by this formula (agents, vision); use install.sh for those.
+      Then run: editz doctor
+    EOS
+  end
+
+  test do
+    assert_match version.to_s, shell_output("#{bin}/editz --version")
+  end
+end
