@@ -262,3 +262,12 @@ def test_build_commands_use_the_selected_cli():
     assert build_run_cmd(cfg, ["x"])[:5] == ["podman", "run", "--rm", "--platform", "linux/amd64"]
     assert build_build_cmd(cfg, Path("/c"))[:2] == ["podman", "build"]
     assert build_cleanup_cmds(cfg) == [["podman", "image", "prune", "--force"]]
+
+
+def test_engine_resources_flag_cpu_and_memory_above_the_vm():
+    run = make_runner({"--format": (0, "6 12884901888")})  # 6 CPUs, 12 GiB
+    checks = mac_checks(SdkConfig(runtime="docker"), which=which_all, run=run)
+    res = next(c for c in checks if c.name == "engine resources")
+    assert res.ok is False and "cpus = 6" in res.detail and "12g" in res.detail
+    ok = mac_checks(SdkConfig(runtime="docker", cpus=4, memory="8g"), which=which_all, run=run)
+    assert next(c for c in ok if c.name == "engine resources").ok

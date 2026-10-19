@@ -88,6 +88,17 @@ def test_candidates_travel_without_telemetry(tmp_path: Path):
 
 
 @needs_ffmpeg
+def test_candidates_from_an_older_version_are_stale(tmp_path: Path, monkeypatch):
+    import editz.candidates as cand
+
+    project, _ = _project(tmp_path)
+    run_candidates(project, Config())
+    assert current_candidates(project, Config()) is not None
+    monkeypatch.setattr(cand, "CANDIDATES_VERSION", cand.CANDIDATES_VERSION + 1)
+    assert current_candidates(project, Config()) is None  # a peak-picking change must recompute on resume
+
+
+@needs_ffmpeg
 def test_candidates_action_with_gps_sun(tmp_path: Path):
     project, (sid,) = _project(tmp_path)
     write_telemetry(project, sid, gps_epoch_ms=SUNSET_KTM_MS)  # gyro burst at 9-10 s, GPS on UTC

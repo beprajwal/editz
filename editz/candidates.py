@@ -43,7 +43,7 @@ from editz.signals import FrameSeries, Telemetry, frame_series, frame_stats, loa
 from editz.sun import sun_elevation
 from editz.views import View, wrap_yaw
 
-CANDIDATES_VERSION = 2
+CANDIDATES_VERSION = 3
 SIGNALS_VERSION = 2
 DIRECTION_YAWS = (0.0, 90.0, 180.0, -90.0)
 SECTORS = 8  # active-yaw resolution: 45 degrees
