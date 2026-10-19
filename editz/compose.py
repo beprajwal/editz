@@ -24,6 +24,7 @@ from pathlib import Path
 from editz import generations
 from editz.audio import AudioError, loudness, render_bed
 from editz.beats import BeatsError, beats_for
+from editz.camera import path_for
 from editz.captions import CaptionError, build_captions, subject_lookup
 from editz.config import Config, fonts_root, luts_root, music_root
 from editz.edit import EditError, Point, ReelPlan, load_plan, save_model
@@ -183,12 +184,12 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
                 run: BytesRunner = run_bytes) -> dict:
     plan, camera = load_reel(project, reel)
     inputs = resolve_reel(project, plan, camera)
-    rgen, rmeta = load_reframed(project, reel)
+    rgen, rmeta = load_reframed(project, reel, plan.aspect)
     for inp in inputs:
         cid = inp.clip.id
         meta = rmeta["clips"].get(cid)
-        if meta is None or meta["fingerprint"] != reframe_fingerprint(inp, camera.clips[cid], cfg.reframe,
-                                                                  (rmeta["width"], rmeta["height"])):
+        if meta is None or meta["fingerprint"] != reframe_fingerprint(inp, path_for(camera.clips[cid], plan.aspect),
+                                                                  cfg.reframe, (rmeta["width"], rmeta["height"])):
             raise ComposeError(f"clip {cid} changed since it was reframed; run `editz reframe {project.name} "
                                f"--reel {reel}`")
     size = (rmeta["width"], rmeta["height"])
