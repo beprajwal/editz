@@ -132,6 +132,29 @@ def click_track(path: Path, bpm: float = 120.0, seconds: float = 16.0, drop_at: 
     return path
 
 
+def peaky_track(path: Path, seconds: float = 12.0, rate: int = 44100, bpm: float = 120.0) -> Path:
+    """A dense, brickwalled funk-ish bed with strong inter-sample peaks (a tone at fs/4 sampled at 45 degrees, hard
+    kicks and clipped noise), as a 44.1 kHz WAV: the worst case for a true-peak ceiling after resampling + AAC."""
+    t = np.arange(int(seconds * rate)) / rate
+    rng = np.random.default_rng(7)
+    isp = np.sin(2 * np.pi * (rate / 4) * t + np.pi / 4)  # samples at +-0.707, the waveform peaks at 1.0
+    beat = 60.0 / bpm
+    ph = np.mod(t, beat)
+    kick = np.sin(2 * np.pi * 55 * ph) * np.exp(-18 * ph)
+    hat = rng.standard_normal(t.size) * np.exp(-90 * np.mod(t, beat / 2))
+    mix = 0.45 * isp * (0.6 + 0.4 * np.sin(2 * np.pi * 0.5 * t)) + 0.9 * kick + 0.5 * hat
+    mix = np.clip(mix / np.max(np.abs(mix)) * 1.3, -0.999, 0.999)  # clipped flat tops: brickwalled master
+    stereo = np.stack([mix, np.roll(mix, 3)], axis=1)
+    pcm = (stereo * 32767).astype("<i2").tobytes()
+    import wave
+    with wave.open(str(path), "wb") as w:
+        w.setnchannels(2)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(pcm)
+    return path
+
+
 def write_probe(project: Project, sid: str = SID, fps: float = 10.0, duration_s: float = 12.0) -> None:
     probe = load_probe(project)
     probe.sources[sid] = SourceProbe(id=sid, kind="video", ok=True, width=7680, height=3840, fps=fps,

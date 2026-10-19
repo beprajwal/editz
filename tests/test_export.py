@@ -2,7 +2,7 @@ import struct
 from pathlib import Path
 
 import pytest
-from media import SID, click_track, equirect_clip, needs_ffmpeg
+from media import SID, click_track, equirect_clip, needs_ffmpeg, peaky_track
 from reelfix import KEY_A, camera_dict, frames_entry, plan_dict, project_with_probe, write_reel
 
 from editz.compose import run_compose
@@ -47,7 +47,7 @@ def test_export_command():
     assert cmd[cmd.index("-i", cmd.index("-i") + 1) + 1] == "a.m4a" and "1:a:0" in cmd
 
 
-def _drafted(tmp_path: Path, fps: int | str = 30, **cfg_over) -> tuple:
+def _drafted(tmp_path: Path, fps: int | str = 30, peaky: bool = False, **cfg_over) -> tuple:
     cfg = Config(paths=PathsConfig(music_dir=tmp_path / "music", luts_dir=tmp_path / "luts",
                                    fonts_dir=tmp_path / "fonts"),
                  reframe=ReframeConfig(interp="line", preset="ultrafast"),
@@ -57,11 +57,15 @@ def _drafted(tmp_path: Path, fps: int | str = 30, **cfg_over) -> tuple:
     plan = plan_dict([{"id": "a", "source": SID, "frames": [0, 20]}, {"id": "b", "source": SID, "frames": [40, 60]}],
                      fps=fps)
     (tmp_path / "music").mkdir(exist_ok=True)
-    click_track(tmp_path / "music" / "click.mp3", bpm=120, seconds=16)
-    plan["music"]["track"] = "click.mp3"
+    if peaky:
+        peaky_track(tmp_path / "music" / "peaky.wav", seconds=16)
+        plan["music"]["track"] = "peaky.wav"
+    else:
+        click_track(tmp_path / "music" / "click.mp3", bpm=120, seconds=16)
+        plan["music"]["track"] = "click.mp3"
     write_reel(project, plan, camera_dict({"a": KF, "b": KF}))
     run_reframe(project, 1, cfg)
-    run_compose(project, 1, cfg)
+    run_compose(project, 1, cfg, allow_off_beat=peaky)
     return project, cfg
 
 
@@ -85,6 +89,17 @@ def test_export_all_three_platforms(tmp_path: Path):
     assert "track: click" in cue and "start: 0.000 s into the track" in cue and "length: 4.000 s" in cue
     again = run_export(project, 1, cfg)
     assert again["cached"] and again["dir"] == result["dir"]
+
+
+@needs_ffmpeg
+def test_peaky_music_meets_the_true_peak_ceiling_on_every_preset(tmp_path: Path):
+    """Issue #53: reels/tiktok (AAC 192k) failed at +0.1 dBTP while shorts (384k) passed, from the same draft."""
+    project, cfg = _drafted(tmp_path, peaky=True)
+    result = run_export(project, 1, cfg)
+    for name in ("reels", "shorts", "tiktok"):
+        checks = result["platforms"][name]["checks"]["file"]
+        assert checks["true_peak"]["ok"] and checks["true_peak"]["got"] <= -1.0, (name, checks)
+        assert checks["loudness"]["got"] == pytest.approx(-14.0, abs=1.0), name
 
 
 @needs_ffmpeg
