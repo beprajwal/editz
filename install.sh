@@ -11,8 +11,6 @@ set -euo pipefail
 REPO="${EDITZ_REPO:-beprajwal/editz}"
 TAP="${EDITZ_TAP:-beprajwal/homebrew-tap}"      # public tap holding the release files (release tag editz-vX.Y.Z)
 RELEASE_URL="${EDITZ_RELEASE_URL:-}"   # base holding <tag>/<asset>; optional LATEST file names the newest tag
-# Platforms this release has validated binaries for (publish-tap.sh rewrites this line from the validation manifest).
-SUPPORTED_TARGETS="macos-arm64 linux-arm64 linux-x86_64"
 PREFIX="${EDITZ_PREFIX:-$HOME/.local}"
 MODE="binary"
 VERSION="latest"
@@ -42,8 +40,8 @@ Environment:
   EDITZ_RELEASE_URL   Download base: <url>/<tag>/<asset> (http(s):// or file://); <url>/LATEST holds the newest tag
   GITHUB_TOKEN / GH_TOKEN   Token for the private repo when the public tap is unreachable and gh is not logged in
 
-Downloads need no login: release files are public on the tap. Binaries exist only for the platforms listed in
-SUPPORTED_TARGETS of this script; other platforms use --uv.
+Downloads need no login: release files are public on the tap. Which platforms have a binary is decided per release
+by the files that release actually carries; a platform without one gets a clear message (use --uv for the wheel).
 EOF
 }
 
@@ -78,10 +76,7 @@ case "$OS" in Darwin) T_OS=macos ;; Linux) T_OS=linux ;; *) T_OS="" ;; esac
 case "$ARCH" in arm64|aarch64) T_ARCH=arm64 ;; x86_64|amd64) T_ARCH=x86_64 ;; *) T_ARCH="" ;; esac
 TARGET="${T_OS}-${T_ARCH}"
 if [ "$MODE" = binary ]; then
-  case " ${SUPPORTED_TARGETS} " in
-    *" ${TARGET} "*) ;;
-    *) die "no binary for ${TARGET} yet (available: ${SUPPORTED_TARGETS}); use --uv (or --wheel <file>) to install the Python wheel instead" ;;
-  esac
+  [ -n "$T_OS" ] && [ -n "$T_ARCH" ] || die "no binary for ${OS}/${ARCH}; use --uv (or --wheel <file>) to install the Python wheel instead"
 fi
 
 TMP="$(mktemp -d "${TMPDIR:-/tmp}/editz-install.XXXXXX")"
@@ -196,9 +191,38 @@ sha256_of() {
   if command -v sha256sum >/dev/null 2>&1; then sha256sum "$1" | cut -d' ' -f1; else shasum -a 256 "$1" | cut -d' ' -f1; fi
 }
 
+# 0 = the requested release has this asset, 1 = it does not, 2 = cannot tell (offline, private fallback ...)
+release_has_asset() { # release_has_asset <tag> <name>
+  local tag="$1" name="$2" url code=0
+  if [ -n "$RELEASE_URL" ]; then
+    url="${RELEASE_URL%/}/${tag}/${name}"
+  else
+    url="https://github.com/${TAP}/releases/download/editz-${tag}/${name}"
+  fi
+  case "$url" in
+    file://*) if [ -f "${url#file://}" ]; then return 0; else return 1; fi ;;
+  esac
+  curl -fsSIL -o /dev/null "$url" 2> /dev/null || code=$?
+  case "$code" in
+    0) return 0 ;;
+    22)
+      # a missing asset only counts when the release itself exists (otherwise: wrong version, private, or offline)
+      if [ -z "$RELEASE_URL" ] && curl -fsSIL -o /dev/null "https://github.com/${TAP}/releases/tag/editz-${tag}" 2> /dev/null; then
+        return 1
+      fi
+      return 2 ;;
+    *) return 2 ;;
+  esac
+}
+
 install_binary() { # install_binary <tag>
   local tag="$1" ver="${1#v}"
   local base="editz-${tag}-${TARGET}"
+  local have=0
+  release_has_asset "$tag" "${base}.tar.gz" || have=$?
+  if [ "$have" = 1 ]; then
+    die "release ${tag} has no ${TARGET} binary (${base}.tar.gz); use --uv (or --wheel <file>) to install the Python wheel, or pick another --version"
+  fi
   local dest="${PREFIX}/share/editz/${ver}-<id>" link="${PREFIX}/bin/editz"
   if [ "$DRY_RUN" = 1 ]; then
     printf '[dry-run] download %s.tar.gz (+ .sha256) for %s\n' "$base" "$tag"
