@@ -29,7 +29,7 @@ def _probe_file(ok=True):
 
 def test_probe_prints_and_records_ok(tmp_path: Path, monkeypatch):
     root = _new(tmp_path)
-    monkeypatch.setattr(cli, "run_probe", lambda project, cfg, force: (_probe_file(), [SID]))
+    monkeypatch.setattr(cli, "run_probe", lambda project, cfg, force, overrides=None: (_probe_file(), [SID]))
     result = runner.invoke(app, ["probe", "trip"])
     assert result.exit_code == 0, result.output
     assert f"* {SID}: video 7680x3840 30 fps 10 s (300 frames)" in result.output
@@ -38,14 +38,14 @@ def test_probe_prints_and_records_ok(tmp_path: Path, monkeypatch):
 
 def test_probe_up_to_date_is_skipped(tmp_path: Path, monkeypatch):
     root = _new(tmp_path)
-    monkeypatch.setattr(cli, "run_probe", lambda project, cfg, force: (_probe_file(), []))
+    monkeypatch.setattr(cli, "run_probe", lambda project, cfg, force, overrides=None: (_probe_file(), []))
     assert runner.invoke(app, ["probe", "trip"]).exit_code == 0
     assert read_status(root, "probe").status == "skipped"
 
 
 def test_probe_failure_exits_1_and_records_failed(tmp_path: Path, monkeypatch):
     root = _new(tmp_path)
-    monkeypatch.setattr(cli, "run_probe", lambda project, cfg, force: (_probe_file(ok=False), [SID]))
+    monkeypatch.setattr(cli, "run_probe", lambda project, cfg, force, overrides=None: (_probe_file(ok=False), [SID]))
     result = runner.invoke(app, ["probe", "trip"])
     assert result.exit_code == 1
     assert "E_OPEN_FILE: x" in result.output
@@ -56,7 +56,7 @@ def test_telemetry_prints_counts(tmp_path: Path, monkeypatch):
     _new(tmp_path)
     summary = {"source": SID, "camera_type": "Insta360 X5", "firmware": "v1", "counts": {"gyro": 5, "gps": 0,
                "exposure": 1, "timelapse": 0}}
-    monkeypatch.setattr(cli, "run_telemetry", lambda project, cfg, force: [summary])
+    monkeypatch.setattr(cli, "run_telemetry", lambda project, cfg, force, overrides=None: [summary])
     result = runner.invoke(app, ["telemetry", "trip"])
     assert result.exit_code == 0, result.output
     assert f"{SID}: Insta360 X5 fw v1: gyro 5, gps 0, exposure 1" in result.output

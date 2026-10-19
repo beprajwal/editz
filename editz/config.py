@@ -301,9 +301,18 @@ class RunConfig(BaseModel):
     reels: int = Field(1, ge=1, le=20)
 
 
+class SourceOverride(BaseModel):
+    """[sources.<id>]: per-source overrides of what `editz probe` detects."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    layout: Literal["raw", "eac", "equirect"] | None = None
+
+
 class Config(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
+    sources: dict[str, SourceOverride] = Field(default_factory=dict)
     sdk: SdkConfig = SdkConfig()
     paths: PathsConfig = PathsConfig()
     proxy: ProxyConfig = ProxyConfig()

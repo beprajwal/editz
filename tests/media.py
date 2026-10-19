@@ -216,3 +216,10 @@ def install_proxy(project: Project, sid: str, clip: Path) -> None:
     info = probe_file(clip)
     publish_proxy(project, sid, clip, ProxyMeta(source=sid, via="lrv", layout="equirect", width=info.width,
                                                 height=info.height, fps=info.fps, duration_s=round(info.duration_s, 3)))
+
+
+def eac_clip(src: Path, dst: Path, fps: int = 10, face: int = 240) -> Path:
+    """An equirect clip re-projected into a camera-stitched 3x2 equi-angular cubemap (like a real X5 .insv:
+    ONE video stream, 3:2)."""
+    _ffmpeg("-i", str(src), "-vf", f"v360=input=e:output=eac:w={3 * face}:h={2 * face}", *_x264(dst, fps))
+    return dst

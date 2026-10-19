@@ -169,3 +169,23 @@ def test_stitch_positional_mapping_when_names_have_no_numbers(tmp_path: Path):
 
     (r,) = run_stitch_jobs(project, SdkConfig(), [StitchJob(source=SID, in_s=1, out_s=2)], stream=stream)
     assert r["mapping"] == "positional" and r["frame_map"][0] == {"file": "frame_000x.jpg", "frame": 30}
+
+
+def test_stitch_sdk_flat_output_fails_loudly(tmp_path: Path):
+    import shutil
+    import subprocess
+    if shutil.which("ffmpeg") is None:
+        pytest.skip("ffmpeg not on PATH")
+    project = _project(tmp_path)
+
+    def stream(cmd, on_line):
+        shim_job = read_json(project.root / Path(cmd[-1]).relative_to("/project"))
+        out = project.root / Path(shim_job["output_dir"]).relative_to("/project")
+        for f in range(*shim_job["frame_ranges"][0]):
+            subprocess.run(["ffmpeg", "-loglevel", "error", "-y", "-f", "lavfi", "-i", "color=c=0x6090c0:s=320x160",
+                            "-frames:v", "1", str(out / f"{f}.jpg")], check=True)
+        on_line(json.dumps({"ok": True, "frames": 2}))
+        return 0
+
+    with pytest.raises(StitchError, match="flat single-colour"):
+        run_stitch_jobs(project, SdkConfig(), [StitchJob(source=SID, in_s=1.0, out_s=1.0667)], stream=stream)

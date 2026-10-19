@@ -7,6 +7,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict
 
 from editz.config import SdkConfig
+from editz.ff import video_streams
 from editz.ffprobe import VideoInfo, probe_file
 from editz.fsutil import read_json, write_json
 from editz.proc import run_capture
@@ -18,6 +19,22 @@ from editz.sdkrun import SHIM_TIMEOUT, CaptureRunner, explain_exit, last_result,
 class MediaType(BaseModel):
     name: str
     value: int
+
+
+Layout = Literal["raw", "eac", "equirect"]
+
+
+def classify_layout(streams: list[dict]) -> Layout:
+    """raw: SDK-readable dual-fisheye (several streams, or anything unrecognised). eac / equirect: ONE video
+    stream the camera/app already stitched (3:2 = 3x2 equi-angular cubemap faces; 2:1 = equirect)."""
+    if len(streams) != 1:
+        return "raw"
+    w, h = int(streams[0].get("width") or 0), int(streams[0].get("height") or 0)
+    if w > 0 and h > 0 and 2 * w == 3 * h:
+        return "eac"
+    if w > 0 and h > 0 and w == 2 * h:
+        return "equirect"
+    return "raw"
 
 
 class SourceProbe(BaseModel):
@@ -36,6 +53,9 @@ class SourceProbe(BaseModel):
     duration_ms: int = 0
     frame_count: int = 0
     via: Literal["sdk", "sdk+ffprobe"] = "sdk"
+    layout: Layout = "raw"  # how the pixels are stored; eac/equirect are pre-stitched (MediaSDK can't read them)
+    stream_width: int = 0  # the video stream's real size (the SDK reports its own logical size in width/height)
+    stream_height: int = 0
     inputs: list[str] = []  # sorted file names probed; a recording that gained streams is probed again
 
 
@@ -94,6 +114,8 @@ def run_probe(
     force: bool = False,
     capture: CaptureRunner = run_capture,
     ffprobe: Callable[[Path], VideoInfo] = probe_file,
+    overrides: dict[str, str | None] | None = None,
+    streams: Callable[[Path], list[dict]] = video_streams,
 ) -> tuple[ProbeFile, list[str]]:
     """Probe sources missing from probe.json (all with force). Returns (probe file, ids probed now)."""
     current = ProbeFile() if force else load_probe(project)
@@ -101,6 +123,7 @@ def run_probe(
         s for s in project.manifest.sources
         if force or s.id not in current.sources or not current.sources[s.id].ok
         or current.sources[s.id].inputs != sorted(s.files)
+        or ((overrides or {}).get(s.id) or current.sources[s.id].layout) != current.sources[s.id].layout
     ]
     if not todo:
         return current, []
@@ -111,6 +134,17 @@ def run_probe(
     if result is None or len(result.get("results", [])) != len(todo):
         raise ProbeError(f"ins-probe gave no usable result ({explain_exit(code)}): {err.strip()[-400:]}")
     for source, r in zip(todo, result["results"]):
-        current.sources[source.id] = from_shim(source, r, lambda s=source: ffprobe(project.host_path(s.files[0])))
+        p = from_shim(source, r, lambda s=source: ffprobe(project.host_path(s.files[0])))
+        if p.ok and source.kind == "video":
+            try:
+                vs = streams(project.host_path(source.files[0]))
+                p.layout = classify_layout(vs)
+                if len(vs) == 1:
+                    p.stream_width, p.stream_height = int(vs[0].get("width") or 0), int(vs[0].get("height") or 0)
+            except Exception:  # noqa: BLE001 - ffprobe trouble must not lose the SDK's answer: stay "raw"
+                pass
+        if (forced := (overrides or {}).get(source.id)):
+            p.layout = forced  # type: ignore[assignment]
+        current.sources[source.id] = p
     write_json(project.probe_path, current.model_dump(mode="json"))
     return current, [s.id for s in todo]

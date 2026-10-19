@@ -179,12 +179,18 @@ def frame_indices(frames: Frames) -> list[int]:
     return [f for start, end in ranges_of(frames) for f in range(start, end)]
 
 
-def cache_key(inputs: list[tuple[str, int]], frames: Frames, params: StitchParams) -> str:
+def stitcher_for(layout: str) -> str:
+    return "mediasdk" if layout == "raw" else "ffmpeg-v360"
+
+
+def cache_key(inputs: list[tuple[str, int]], frames: Frames, params: StitchParams, layout: str = "raw") -> str:
     """hash(source, in, out, stitch + base colour params). Source = file names + sizes, so the key
     survives moving the footage; in/out = the frame range they map to."""
     payload = {
         "v": CACHE_VERSION,
         "shim": SHIM_VERSION,
+        "layout": layout,
+        "stitcher": stitcher_for(layout),
         "inputs": [list(i) for i in inputs],
         "frames": [list(r) for r in ranges_of(frames)] if not isinstance(frames, tuple) else list(frames),
         "params": params.model_dump(mode="json", exclude={"cpu"}),
@@ -230,9 +236,10 @@ def require_probe(probe: ProbeFile, source: Source) -> SourceProbe:
 def resolve_job(project: Project, probe: ProbeFile, job: StitchJob) -> tuple[Source, Frames, str]:
     """(source, frame range, cache key) for a job."""
     source = project.source(job.source)
-    frames = job_frames(job, require_probe(probe, source))
+    p = require_probe(probe, source)
+    frames = job_frames(job, p)
     inputs = [(name, project.host_path(name).stat().st_size) for name in source.files]
-    return source, frames, cache_key(inputs, frames, job.params)
+    return source, frames, cache_key(inputs, frames, job.params, p.layout)
 
 
 def cached_result(project: Project, key: str) -> dict | None:
@@ -312,6 +319,9 @@ def stitch_one(
     shutil.rmtree(cache_dir, ignore_errors=True)
     frames_dir = cache_dir / "frames"
     frames_dir.mkdir(parents=True)
+    sp = probe.sources[source.id]
+    if sp.layout != "raw" and sp.kind == "video":
+        return _stitch_prestitched(project, job, source, sp, frames, key, cache_dir, stream, on_progress)
     layout = layout_for(project, [source])
     shim_job = build_shim_job(
         job.params,
@@ -345,9 +355,11 @@ def stitch_one(
     empty = [f for f in files if (frames_dir / f).stat().st_size == 0]
     if empty:
         raise StitchError(f"stitch {key}: {len(empty)} empty frame file(s), first {empty[0]} in {frames_dir}")
+    check_not_flat(frames_dir, files, key)
     files, frame_map, mapping = map_frames(files, indices, key)
     ranges = ranges_of(frames)
     result = {
+        "stitcher": "mediasdk",
         "ok": True,
         "kind": "frames",
         "key": key,
@@ -362,6 +374,103 @@ def stitch_one(
         "last": files[-1],
         "features": final.get("features", {}),
         "seconds": final.get("seconds"),
+    }
+    write_json(cache_dir / "result.json", result)
+    return result
+
+
+FLAT_STD = 2.0  # luma std (0-255) of a 64x32 thumbnail below which a frame is "one colour"
+FLAT_SAMPLES = 5
+
+
+def check_not_flat(frames_dir: Path, files: list[str], key: str, run=None) -> None:
+    """Fail loudly when the stitcher wrote constant-colour frames (e.g. MediaSDK that couldn't decode its input
+    still writes valid 3840x1920 JPEGs). Judged on up to FLAT_SAMPLES frames spread over the range: only when
+    ALL of them are flat (a single black frame in a fade is legitimate). Undecodable files are not judged."""
+    import numpy as np  # local: keep the stitch import light
+    from editz.ff import FFmpegError, ffmpeg, run_bytes
+
+    picks = sorted({files[round(i * (len(files) - 1) / max(1, FLAT_SAMPLES - 1))] for i in range(FLAT_SAMPLES)}) \
+        if files else []
+    stds = []
+    for f in picks:
+        try:
+            cmd = ffmpeg("-i", str(frames_dir / f), "-frames:v", "1",
+                         "-vf", "scale=64:32:flags=area,format=gray", "-f", "rawvideo", "-")
+            code, out, _ = (run or run_bytes)(cmd, 120)
+            if code != 0 or len(out) < 64 * 32:
+                return  # cannot judge (not decodable here): the other checks stand
+            stds.append(float(np.frombuffer(out[:2048], dtype=np.uint8).astype(np.float32).std()))
+        except (FFmpegError, ValueError):
+            return
+    if stds and max(stds) < FLAT_STD:
+        raise StitchError(
+            f"stitch {key}: the output frames are flat single-colour images (luma std {max(stds):.2f}), so the "
+            f"stitcher produced no picture; the input is probably not raw dual-fisheye (check the SDK log, or "
+            f"set [sources.<id>] layout = \"eac\" / \"equirect\" if the camera/app already stitched it)")
+
+
+def prestitched_filter(layout: str, params: StitchParams) -> str:
+    w, h = params.output_width, params.output_height
+    geo = (f"v360=input=eac:output=e:w={w}:h={h}" if layout == "eac"
+           else f"scale={w}:{h}:flags=lanczos")
+    if params.color != ColorParams():
+        from editz.looks import base_colour_filter
+        return f"{geo},{base_colour_filter(params.color)}"
+    return geo
+
+
+def _stitch_prestitched(project, job, source, sp, frames, key, cache_dir, stream, on_progress) -> dict:
+    """eac / equirect sources (already stitched by the camera/app): ffmpeg writes the requested frames."""
+    src = project.host_path(source.files[0])
+    frames_dir = cache_dir / "frames"
+    vf = prestitched_filter(sp.layout, job.params)
+    ext = job.params.image_type
+    write_json(cache_dir / "job.json", {"job": job.model_dump(mode="json"), "frames": list(frames), "key": key,
+                                         "layout": sp.layout, "vf": vf})
+    ranges = ranges_of(frames)
+    total = sum(e - s for s, e in ranges)
+    done = 0
+    for start, end in ranges:
+        tmp = cache_dir / "tmp"
+        shutil.rmtree(tmp, ignore_errors=True)
+        tmp.mkdir()
+        # input seek is frame-accurate when transcoding; half a frame early lands exactly on `start`
+        ss = max(0.0, (start - 0.5) / sp.fps)
+        cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y", "-ss", f"{ss:.4f}", "-i", str(src),
+               "-map", "0:v:0", "-frames:v", str(end - start), "-vf", vf, "-fps_mode", "passthrough",
+               *(["-q:v", "2"] if ext == "jpg" else []), str(tmp / f"%d.{ext}")]
+        code = stream(cmd, lambda line: None)
+        got = sorted(tmp.glob(f"*.{ext}"), key=lambda p: int(p.stem))
+        if code != 0 or len(got) != end - start:
+            raise StitchError(f"stitch {key} ({job.source} frames {start}-{end}): ffmpeg {explain_exit(code)} and wrote "
+                              f"{len(got)} of {end - start} frames")
+        for i, p in enumerate(got):
+            p.replace(frames_dir / f"{start + i}.{ext}")
+        shutil.rmtree(tmp, ignore_errors=True)
+        done += end - start
+        on_progress(key, 100 * done // total)
+    files = frame_files(frames_dir, ext)
+    indices = frame_indices(frames)
+    if len(files) != len(indices) or any((frames_dir / f).stat().st_size == 0 for f in files):
+        raise StitchError(f"stitch {key}: expected {len(indices)} non-empty frames, found {len(files)}")
+    check_not_flat(frames_dir, files, key)
+    files, frame_map, mapping = map_frames(files, indices, key)
+    notes = []
+    p = job.params
+    if p.flowstate or p.denoise or p.direction_lock or p.stitch_type != "dynamicstitch":
+        notes.append("MediaSDK stitch params (stitch_type, flowstate, denoise, direction_lock, ...) not applied: "
+                     "pre-stitched by camera/app")
+    if p.color != ColorParams():
+        notes.append("base colour is an ffmpeg approximation of MediaSDK's params")
+    result = {
+        "ok": True, "kind": "frames", "key": key, "source": job.source, "layout": sp.layout,
+        "stitcher": "ffmpeg-v360",
+        "stabilization": {"method": "none", "note": "pre-stitched by camera/app"},
+        "notes": notes,
+        "frame_range": [ranges[0][0], ranges[-1][1]], "frame_ranges": [list(r) for r in ranges],
+        "frames": len(indices), "files": files, "frame_map": frame_map, "mapping": mapping,
+        "first": files[0], "last": files[-1], "features": {}, "seconds": None,
     }
     write_json(cache_dir / "result.json", result)
     return result
