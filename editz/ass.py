@@ -28,7 +28,7 @@ from editz.platforms import SafeRect
 Role = Literal["hook", "caption", "cta"]
 Preset = Literal["outline", "shadow", "box"]
 Align = Literal["left", "center", "right"]
-Animation = Literal["none", "pop", "slide", "fade", "typewriter"]
+Animation = Literal["none", "pop", "slide", "fade", "typewriter", "words", "bounce", "mask"]
 Position = Literal["top", "middle", "bottom"] | tuple[float, float]
 
 REFERENCE_HEIGHT = 1920
@@ -39,6 +39,8 @@ DEFAULT_SIZE: dict[str, int] = {"hook": 176, "caption": 104, "cta": 116}
 LANDSCAPE_SCALE = 0.6  # a landscape frame's text: the same share of ITS height as in 9:16 (1080p 16:9 caption 62 px)
 BOX_ALPHA = 0x40  # ASS alpha: 0x00 opaque .. 0xFF invisible; 0x40 = 75% opaque (contrast.BOX_OPACITY)
 ANIMATION_MS = 240
+WORD_STEP_MS = 250  # `words` without a beat grid: one word every quarter second
+WORD_FADE_MS = 90
 WORD_JOINER = "\u2060"  # zero width: keeps a literal backslash from starting an ASS tag
 
 
@@ -251,6 +253,7 @@ class Event:
     start: float
     end: float
     animation: Animation = "none"
+    beats: tuple[float, ...] = ()  # reel seconds of the beats (the `words` preset reveals a word on each)
 
 
 def _entry_tags(ev: Event) -> tuple[str, list[str]]:
@@ -265,6 +268,25 @@ def _entry_tags(ev: Event) -> tuple[str, list[str]]:
         return tags + rf"\fad({ms},0)", [text]
     if ev.animation == "pop":
         return tags + rf"\fscx70\fscy70\t(0,{ms * 2 // 3},\fscx108\fscy108)\t({ms * 2 // 3},{ms},\fscx100\fscy100)", [text]
+    if ev.animation == "bounce":  # scale bounce: small, overshoot, settle
+        return tags + (rf"\fscx60\fscy60\t(0,{ms // 2},\fscx114\fscy114)\t({ms // 2},{ms * 5 // 6},\fscx96\fscy96)"
+                       rf"\t({ms * 5 // 6},{ms + 40},\fscx100\fscy100)"), [text]
+    if ev.animation == "mask":  # masked reveal: the block rises into a clip window that opens upwards
+        x0, y0, x1, y1 = (round(v) for v in ev.laid.box)
+        rise = max(8, round((y1 - y0) * 0.35))
+        return (rf"\move({x:g},{y + rise:g},{x:g},{y:g},0,{ms})\clip({x0},{y1},{x1},{y1})"
+                rf"\t(0,{ms},\clip({x0},{y0},{x1},{y1}))"), [text]
+    if ev.animation == "words":  # each word fades in on its own beat (or every WORD_STEP_MS without beats)
+        words = [w for line in ev.laid.lines for w in line.split(" ") if w]
+        at = word_times(ev, len(words))
+        parts, k = [], 0
+        for i, line in enumerate(ev.laid.lines):
+            if i:
+                parts.append(r"\N")
+            for j, w in enumerate(x for x in line.split(" ") if x):
+                parts.append(("" if j == 0 else " ") + rf"{{\alpha&HFF&\t({at[k]},{at[k] + WORD_FADE_MS},\alpha&H00&)}}{w}")
+                k += 1
+        return tags, ["".join(parts)]
     if ev.animation == "typewriter":
         chars = [c for line in ev.laid.lines for c in units(line)] or [""]
         per_cs = max(1, round(ms * 2 / 10 / len(chars)))  # whole text revealed in ~2x the entry time
@@ -275,6 +297,18 @@ def _entry_tags(ev: Event) -> tuple[str, list[str]]:
             parts += [rf"{{\ko{per_cs}}}{c}" for c in units(line)]
         return tags + r"\2a&HFF&", ["".join(parts)]
     return tags, [text]
+
+
+def word_times(ev: Event, n: int) -> list[int]:
+    """Milliseconds after the event's start at which each of n words appears: the first at once, then one per
+    beat inside the event, keeping the last half second for the full line; without beats, every WORD_STEP_MS."""
+    span = max(0, round((ev.end - ev.start) * 1000) - 500)
+    beats = [round((b - ev.start) * 1000) for b in ev.beats if 0 < (b - ev.start) * 1000 <= span]
+    out = [0]
+    for k in range(1, n):
+        nxt = next((b for b in beats if b > out[-1] + 120), None)  # at least 120 ms apart
+        out.append(nxt if nxt is not None else min(span, out[-1] + WORD_STEP_MS))
+    return out
 
 
 def document(frame: tuple[int, int], styles: dict[str, tuple[str, float, bool, TextStyle]], events: list[Event]) -> str:

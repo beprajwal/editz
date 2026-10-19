@@ -190,6 +190,24 @@ class Transition(BaseModel):
         return self
 
 
+class Effects(BaseModel):
+    """Light effects on one clip (#38), all off by default, deterministic (grain is seeded) and cheap:
+    `push_in` narrows the field of view by that share over the clip (a slow push-in), `vignette_pulse` breathes a
+    vignette on each beat, `flash` brightens the clip's first frames briefly (a drop), `glow` blends a soft
+    blurred copy over the picture (strength), `grain` adds film grain (ffmpeg noise strength)."""
+
+    model_config = STRICT
+
+    push_in: Annotated[float, Field(ge=0, le=0.3)] = 0.0
+    vignette_pulse: bool = False
+    flash: bool = False
+    glow: Annotated[float, Field(ge=0, le=0.6)] = 0.0
+    grain: Annotated[int, Field(ge=0, le=30)] = 0
+
+    def any(self) -> bool:
+        return bool(self.push_in or self.vignette_pulse or self.flash or self.glow or self.grain)
+
+
 class ClipPlan(BaseModel):
     model_config = STRICT
 
@@ -202,6 +220,7 @@ class ClipPlan(BaseModel):
     speed: Annotated[list[SpeedSegment], Field(max_length=MAX_SPEED)] = []
     intent: Annotated[str, Field(max_length=300)] = ""
     transition: Transition | None = None  # into this clip, from the one before (None: a cut)
+    effects: Effects | None = None  # light effects on this clip (#38)
 
     @model_validator(mode="after")
     def _range(self) -> "ClipPlan":
@@ -248,7 +267,9 @@ class CueStyle(BaseModel):
     # px at a 1080 short side (the 1080x1920 frame); each format scales it with its own short side (Plan 5)
     size: Annotated[int, Field(ge=8, le=400)] | None = None  # default: Plan 2c's per role
     weight: Annotated[int, Field(ge=100, le=900)] | None = None
-    animation: Literal["none", "pop", "slide", "fade", "typewriter"] = "none"
+    # entry animation; kinetic presets (#38): words (each word on its own beat), bounce (scale bounce), mask (a
+    # masked slide-up reveal)
+    animation: Literal["none", "pop", "slide", "fade", "typewriter", "words", "bounce", "mask"] = "none"
 
 
 DEFAULT_STYLES: dict[str, CueStyle] = {
