@@ -44,3 +44,6 @@ How to frame:
   in another format.
 Return one entry per clip id, each with `forward_yaw` and a one-line reason naming the shot (e.g. "look-back at
 rider", "reveal: road to valley").
+When a <user_brief> is given, let it guide what each shot favours (the subjects, places or people it asks for,
+the style of camera work it wants: calm, dynamic, rider-focused, scenery-first), within the Director's intent
+and the variety rules above.

@@ -6,7 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from editz.agents.prompting import encode, render, system_prompt, task, untrusted, user_feedback
+from editz.agents.prompting import (encode, render, system_prompt, task, untrusted, user_brief, user_feedback,
+                                   with_brief)
 from editz.agents.runner import ImageBlock
 
 SNAPSHOTS = Path(__file__).parent / "snapshots" / "agents"
@@ -20,6 +21,9 @@ def test_untrusted_data_cannot_close_its_block():
     assert "<task>" not in block and "\\u003ctask\\u003e" in block
     assert json.loads(block.split("\n", 1)[1].rsplit("\n", 1)[0])[0]["title"] == EVIL  # still the same data
     assert "<task>" not in user_feedback(EVIL).split("\n", 1)[1]
+    brief = user_brief(EVIL)
+    assert brief.count("</user_brief>") == 1 and brief.endswith("</user_brief>") and "<task>" not in brief
+    assert json.loads(brief.split("\n", 1)[1].rsplit("\n", 1)[0]) == EVIL
     with pytest.raises(ValueError):
         untrusted('x" onload="', {})
 
@@ -46,9 +50,21 @@ def sample(name: str) -> list:
     return blocks[name]
 
 
+BRIEF = "Golden-hour ride with friends, chill vibe; English captions; end on the lake."
+
+
+def test_the_brief_goes_right_after_the_task():
+    blocks = [task("Do it."), untrusted("x", 1), ImageBlock(Path("a.jpg"), "a")]
+    out = with_brief(blocks, BRIEF)
+    assert out[0] == blocks[0] and out[1] == user_brief(BRIEF) and out[2:] == blocks[1:]
+    assert with_brief(blocks, None) == blocks and with_brief(blocks, "  ") == blocks
+    assert with_brief([untrusted("x", 1)], BRIEF)[0] == user_brief(BRIEF)
+
+
 @pytest.mark.parametrize("name", PROMPTS)
 def test_prompt_snapshots(name: str):
-    text = render(system_prompt(name), sample(name), ["submit_result"])
+    text = render(system_prompt(name), with_brief(sample(name), BRIEF), ["submit_result"])
+    assert "<user_brief>" in system_prompt(name) and user_brief(BRIEF) in text
     path = SNAPSHOTS / f"{name}.txt"
     if os.environ.get("EDITZ_UPDATE_SNAPSHOTS") == "1" or not path.exists():
         path.parent.mkdir(parents=True, exist_ok=True)

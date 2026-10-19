@@ -13,3 +13,5 @@ exposure, highlights, shadows, contrast, brightness, blackpoint, saturation, vib
 - Use `grade_preview` to check a setting on a still before you commit to it. The preview is an approximation
   of MediaSDK's result.
 Return one entry per clip id, each with a one-line reason.
+When a <user_brief> gives a mood, keep the base correction neutral but don't fight it (e.g. don't warm up
+footage meant to feel cold and blue); the mood itself belongs to the look in pass 2.

@@ -35,6 +35,20 @@ def user_feedback(text: str) -> str:
     return f"<user_feedback>\n{encode(text)}\n</user_feedback>"
 
 
+def user_brief(text: str) -> str:
+    """The creative direction the person running editz gave for the whole run (--brief): trusted intent, escaped
+    like user_feedback so it can't break the framing."""
+    return f"<user_brief>\n{encode(text)}\n</user_brief>"
+
+
+def with_brief(content: list, brief: str | None) -> list:
+    """The call's content with the run's brief right after its <task> block (every agent gets it)."""
+    if not brief or not brief.strip():
+        return list(content)
+    at = 1 if content and isinstance(content[0], str) and content[0].startswith("<task>") else 0
+    return [*content[:at], user_brief(brief.strip()), *content[at:]]
+
+
 class Untrusted(str):
     """Feedback text that is data, not the user's own words (QA issues written by an agent, compose errors that
     quote plan text). The prompt helpers put it in an escaped <untrusted_data> block instead of <user_feedback>."""

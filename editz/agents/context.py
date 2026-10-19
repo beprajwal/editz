@@ -8,7 +8,7 @@ from typing import Literal
 
 from editz.agents.binding import Binding, Bound, bind
 from editz.agents.cuts import SourceInfo
-from editz.agents.prompting import system_prompt
+from editz.agents.prompting import system_prompt, with_brief
 from editz.agents.runner import AgentRequest, AgentRunner, Block, ImageBudget, ToolSpec, run_agent
 from editz.agents.tools import ToolContext
 from editz.agents.usage import Ledger
@@ -51,16 +51,31 @@ def parse_must(project: Project, text: str) -> MustSpec:
     raise OptionsError(f"--must {text}: no source {name!r} in project {project.name}")
 
 
-def select_sources(project: Project, globs: list[str]) -> list[str]:
-    """--use: sources whose id or any file name matches one of the globs (default: all)."""
+def select_sources(project: Project, globs: list[str], since: str | None = None, until: str | None = None,
+                   probe=None) -> list[str]:
+    """--use: sources whose id or any file name matches one of the globs (default: all); --since/--until: only
+    those whose capture time (editz.footage) is in that range. Both given: both must match."""
+    from editz.footage import FootageError, TimeRange, ffprobe_json, footage, in_range
+
     ids = [s.id for s in project.manifest.sources if s.kind == "video"]
-    if not globs:
-        return ids
-    keep = [s.id for s in project.manifest.sources if s.kind == "video" and any(
+    keep = ids if not globs else [s.id for s in project.manifest.sources if s.kind == "video" and any(
         fnmatch.fnmatch(s.id, g) or any(fnmatch.fnmatch(f, g) for f in s.files) for g in globs)]
     if not keep:
         raise OptionsError(f"--use {' '.join(globs)} matches no video source in {project.name}")
-    return keep
+    try:
+        window = TimeRange.parse(since, until)
+    except FootageError as e:
+        raise OptionsError(f"--since/--until: {e}") from e
+    if not window.active:
+        return keep
+    dated = in_range([f for f in footage(project, details=False, probe=probe or ffprobe_json) if f.id in keep],
+                     window)
+    if not dated:
+        what = f"--use {' '.join(globs)} and " if globs else ""
+        raise OptionsError(f"{what}--since/--until ({window.describe()}) match no video source in {project.name}; "
+                           f"see `editz footage list {project.name}` for capture times")
+    chosen = {f.id for f in dated}
+    return [i for i in keep if i in chosen]
 
 
 @dataclass
@@ -78,6 +93,9 @@ class RunOptions:
     platforms: str | None = None
     platform: str | None = None
     aspects: list[str] = field(default_factory=list)  # output formats, first = the one composed for (Plan 5)
+    brief: str | None = None  # --brief / --brief-file: the user's creative direction for every agent (#59)
+    since: str | None = None  # --since / --until: footage capture-time range, as typed (#59)
+    until: str | None = None
 
     def to_json(self) -> dict:
         """Plain JSON (call files, run.json); from_json() reads it back."""
@@ -87,7 +105,7 @@ class RunOptions:
                 "look": self.look, "font": list(self.font) if self.font else None,
                 "captions": self.captions.model_dump() if isinstance(self.captions, Point) else self.captions,
                 "music": self.music, "platforms": self.platforms, "platform": self.platform,
-                "aspects": list(self.aspects)}
+                "aspects": list(self.aspects), "brief": self.brief, "since": self.since, "until": self.until}
 
     @classmethod
     def from_json(cls, data: dict) -> "RunOptions":
@@ -126,7 +144,7 @@ class RunContext:
             ctx.aspects = list(opts.aspects) or [cfg.output.default_aspect]
             ctx.outputs = select_outputs(cfg, ctx.aspects, opts.platforms, opts.platform)
             ctx.platforms = list(dict.fromkeys(n for names in ctx.outputs.values() for n in names))
-            ctx.sources = select_sources(project, opts.use)
+            ctx.sources = select_sources(project, opts.use, opts.since, opts.until)
         except (PlatformError, ProjectError) as e:
             raise OptionsError(str(e)) from e
         return ctx
@@ -175,6 +193,8 @@ class RunContext:
                 submit_help: str, tools: list[ToolSpec] | None = None, check=None,
                 budget: ImageBudget | None = None) -> AgentRequest:
         a = self.agent(agent)
+        if self.opts.brief:
+            content = with_brief(content, self.opts.brief)
         return AgentRequest(agent=agent, stage=stage, reel=reel, model=a.model, effort=a.effort,
                             max_turns=a.max_turns, max_usd=a.max_usd, max_images=a.max_images,
                             timeout_s=self.cfg.agents.timeout_s, system=system_prompt(prompt), content=content,
