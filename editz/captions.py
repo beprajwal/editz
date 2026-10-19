@@ -141,7 +141,8 @@ def _basis(**parts) -> str:
 def build_captions(plan: ReelPlan, cfg: Config, fonts_root: Path, video: Path, video_fingerprint: str,
                    duration_s: float, rect: SafeRect, frame: tuple[int, int], subjects: Subjects,
                    mode: str | Point | None = None, replace: bool = False, run: BytesRunner = run_bytes,
-                   track_shas: dict | None = None, aspect: str | None = None) -> Captions:
+                   track_shas: dict | None = None, aspect: str | None = None,
+                   beats: list[float] | None = None) -> Captions:
     aspect = aspect or plan.aspect
     if not plan.cues:
         return Captions(ass.document(frame, {}, []), [], {}, [])
@@ -233,7 +234,8 @@ def build_captions(plan: ReelPlan, cfg: Config, fonts_root: Path, video: Path, v
         laid = ass.layout(metrics, cue.text, size, tstyle, rect, frame, pos, al, max_width)
         name = f"{cue.role}{idx}"
         styles[name] = (file.ass_name, size, file.ass_bold, tstyle)
-        events.append(ass.Event(name, laid, cue.start_s, end, st.animation))
+        events.append(ass.Event(name, laid, cue.start_s, end, st.animation,
+                                tuple(b for b in beats or () if cue.start_s < b < end) if st.animation == "words" else ()))
         fonts.append(fpath)
         earlier.append((cue.start_s, end, tuple(laid.box)))
         missing = metrics.missing(cue.text)

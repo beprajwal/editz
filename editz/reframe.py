@@ -34,6 +34,7 @@ from editz.project import Project
 from editz.rate import fps_str
 from editz.raster import BytesRunner, RasterError, chain, ffmpeg_argv, filter_path, render_to, run_bytes
 from editz.reel import ClipInput, load_reel, plan_path, reel_dir, resolve_reel
+from editz.effects import apply_push
 from editz.transitions import Sweep, apply_sweep, resolve, sweeps
 
 REFRAME_VERSION = 2  # Plan 5: per-format generations, size in the fingerprint
@@ -63,13 +64,15 @@ def frame_times(inp: ClipInput) -> list[float]:
 
 
 def fingerprint(inp: ClipInput, path: CameraPath, cfg: ReframeConfig, size: tuple[int, int],
-                sweep: Sweep | None = None) -> str:
+                sweep: Sweep | None = None, push: float = 0.0) -> str:
     """`path` is the format's own (camera.path_for): other formats' overrides are not part of its identity."""
     payload = {"v": REFRAME_VERSION, "key": inp.key, "stamp": inp.stamp, "frames": [inp.f0, inp.f1], "rate": fps_str(inp.rate),
                "path": path.model_dump(mode="json", exclude={"overrides"}), "cfg": cfg.model_dump(mode="json"),
                "size": list(size)}
     if sweep is not None:  # a whip transition (#37) at its head or tail
         payload["sweep"] = sweep.as_dict()
+    if push:  # a push-in effect (#38)
+        payload["push_in"] = push
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -88,6 +91,10 @@ def reframe_cmd(inp: ClipInput, first_pose, cfg: ReframeConfig, size: tuple[int,
     return ffmpeg_argv(*source, "-vf", vf, "-frames:v", str(inp.frames), "-an", "-c:v", "libx264",
                        "-preset", cfg.preset, "-crf", str(cfg.crf), "-pix_fmt", "yuv420p", "-color_range", "tv",
                        "-f", "mp4", str(out))
+
+
+def push_of(clip) -> float:
+    return clip.effects.push_in if clip.effects is not None else 0.0
 
 
 def clip_sweeps(project: Project, plan, camera, inputs: list[ClipInput], aspect: str, cfg: Config) -> dict[str, Sweep]:
@@ -120,9 +127,9 @@ def clip_sweeps(project: Project, plan, camera, inputs: list[ClipInput], aspect:
 
 def render_clip(inp: ClipInput, path: CameraPath, cfg: ReframeConfig, size: tuple[int, int], out: Path,
                 run: BytesRunner = run_bytes, count: Callable[[Path], int] | None = None,
-                sweep: Sweep | None = None) -> tuple[int, int]:
+                sweep: Sweep | None = None, push: float = 0.0) -> tuple[int, int]:
     """Render one clip at `size` to `out` (atomically); returns (sendcmd lines, frames capped by the lens)."""
-    poses = apply_sweep(poses_for(path, frame_times(inp), float(inp.rate), cfg.angle_step), sweep)
+    poses = apply_sweep(apply_push(poses_for(path, frame_times(inp), float(inp.rate), cfg.angle_step), push), sweep)
     script_text = sendcmd_script(poses, float(inp.rate), *size)
     with tempfile.TemporaryDirectory(prefix="editz-reframe-") as tmp:
         script = None
@@ -218,7 +225,8 @@ def run_reframe(project: Project, reel: int, cfg: Config, force: bool = False, r
     size = cfg.output.size(aspect)
     paths = {i.clip.id: path_for(camera.clips[i.clip.id], aspect) for i in inputs}
     swept = clip_sweeps(project, plan, camera, inputs, aspect, cfg)
-    prints = {i.clip.id: fingerprint(i, paths[i.clip.id], cfg.reframe, size, swept.get(i.clip.id)) for i in inputs}
+    prints = {i.clip.id: fingerprint(i, paths[i.clip.id], cfg.reframe, size, swept.get(i.clip.id), push_of(i.clip))
+              for i in inputs}
 
     def reusable(cid: str) -> bool:
         o = old.get(cid)
@@ -239,7 +247,7 @@ def run_reframe(project: Project, reel: int, cfg: Config, force: bool = False, r
                 commands, capped, reused = old[cid]["commands"], old[cid].get("capped_frames", 0), True
             else:
                 (commands, capped), reused = render_clip(inp, paths[cid], cfg.reframe, size, out, run, count,
-                                                         swept.get(cid)), False
+                                                         swept.get(cid), push_of(inp.clip)), False
             meta[cid] = {"file": out.name, "frames": inp.frames, "fps": inp.fps, "fingerprint": prints[cid],
                          "key": inp.key, "frame_range": [inp.f0, inp.f1], "commands": commands,
                          "capped_frames": capped}

@@ -255,6 +255,18 @@ sync; the length is `frames` (even) or `beats` of the track (default half a beat
 {"id": "c04", "source": "VID_..._055", "in_s": 45.0, "out_s": 47.4, "transition": {"type": "whip", "direction": "right"}}
 ```
 
+### Effects and kinetic text
+
+Opt-in, subtle and deterministic: a clip's `effects` can push in through the field of view (`push_in`, a real
+optical push on the sphere), pulse a vignette on the beat (`vignette_pulse`), brighten briefly on a drop
+(`flash`), add a soft glow (`glow`) or seeded film grain (`grain`). Text styles add kinetic `animation`s: `words`
+(each word appears on its own beat), `bounce` (scale bounce) and `mask` (a masked slide-up reveal).
+
+```json
+{"id": "c03", "source": "VID_..._054", "in_s": 14.0, "out_s": 16.4, "effects": {"push_in": 0.1, "vignette_pulse": true}}
+"styles": {"hook": {"font": "display", "animation": "words"}}
+```
+
 Compose and export check every video for black frames (`blackdetect`) and black edges; export refuses a file
 that has any.
 
