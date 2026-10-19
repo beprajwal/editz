@@ -5,6 +5,11 @@ These are the schemas Plan 3's agents emit, so they are strict and versioned:
 - files are always parsed as JSON text (model_validate_json), so arrays become tuples where a field is a tuple;
 - `version` is a literal, bumped on any breaking change; `editz schema plan|camera` prints the JSON Schema.
 
+Output formats (Plan 5) are additive and optional, so `version` stays 1: a plan without `aspect` is 9:16 only,
+exactly as before. `aspect` is the format the edit is composed for, `formats` the extra ones made from the same
+edit; a camera path may give `overrides` (other keyframes) for one format, and a cue's auto placement in each
+extra format is kept in `placements`. An older editz refuses these keys (extra="forbid"): never a silent misread.
+
 Times: clip in/out, speed segments and camera keyframes are SOURCE seconds (Plan 2b's contract); text cues and
 ducking are REEL seconds (0 = first frame of the reel). Camera angles must be in "stitched" space: measured on
 the final stitched range (`editz track --stitched`), never on a proxy (proxy angles are scouting hints only).
@@ -17,6 +22,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 
+from editz.aspects import DEFAULT_ASPECT, Aspect
 from editz.fsutil import write_json
 
 STRICT = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
@@ -32,6 +38,7 @@ MAX_STAB_KEYS = 16
 MAX_STAB_TEXT = 64
 MAX_SECONDS = 86_400.0  # a day
 MAX_FRAME = 10**9
+MAX_FORMATS = 5  # extra output formats per plan
 # Text length caps per role (characters); constants so a project can change them in one place.
 TEXT_LIMITS: dict[str, int] = {"hook": 120, "caption": 240, "cta": 80}
 
@@ -66,7 +73,9 @@ class Keyframe(BaseModel):
     t: Seconds
     yaw: Annotated[float, Field(ge=-180, le=180)]  # degrees, +right (ffmpeg v360 / editz.views)
     pitch: Annotated[float, Field(ge=-90, le=90)]  # degrees, +up
-    fov: Annotated[float, Field(ge=20, le=120)] = 70.0  # HORIZONTAL field of view of the 9:16 frame, degrees
+    # HORIZONTAL field of view of a 9:16 frame, degrees, in every format: other formats keep that frame's vertical
+    # field of view (editz.camera.lens), so a subject is the same height in the frame whatever the format
+    fov: Annotated[float, Field(ge=20, le=120)] = 70.0
     roll: Annotated[float, Field(ge=-45, le=45)] = 0.0  # degrees, v360's sign: + turns the picture anticlockwise
     ease: Ease = "smooth"
 
@@ -82,6 +91,9 @@ class CameraPath(BaseModel):
     smoothing_s: Annotated[float, Field(ge=0, le=5)] = 0.25  # zero-phase smoothing time constant (0 = off)
     track: str | None = None  # tracks/<source>/stitched-....json: subjects caption placement keeps clear of
     subjects: Annotated[list[Annotated[int, Field(ge=0, le=MAX_FRAME)]], Field(max_length=MAX_SUBJECTS)] | None = None  # track ids to keep clear of (default: every track in the file)
+    # keyframes for one output format instead of `keyframes` (e.g. a 16:9 shot holding two riders); same rules
+    overrides: Annotated[dict[Aspect, Annotated[list[Keyframe], Field(min_length=1, max_length=MAX_KEYFRAMES)]],
+                         Field(max_length=MAX_FORMATS + 1)] = {}
 
     @field_validator("space", mode="before")
     @classmethod
@@ -115,9 +127,10 @@ class CameraPath(BaseModel):
 
     @model_validator(mode="after")
     def _ascending(self) -> "CameraPath":
-        times = [k.t for k in self.keyframes]
-        if any(b <= a for a, b in zip(times, times[1:])):
-            raise ValueError("keyframe times must be strictly increasing")
+        for name, kfs in [("keyframes", self.keyframes)] + [(f"overrides {a}", k) for a, k in self.overrides.items()]:
+            times = [k.t for k in kfs]
+            if any(b <= a for a, b in zip(times, times[1:])):
+                raise ValueError(f"{name}: keyframe times must be strictly increasing")
         if self.track is not None and Path(self.track).parts[1] != self.source:
             raise ValueError(f"track must be under tracks/{self.source}/ (the clip's source)")
         return self
@@ -240,7 +253,8 @@ class TextCue(BaseModel):
     position: Mode | Point | None = None  # None: the reel's placement, else [placement] mode
     align: Align | None = None
     max_width: Annotated[float, Field(ge=0.3, le=1.0)] | None = None
-    placed: Placed | None = None
+    placed: Placed | None = None  # in the plan's `aspect`
+    placements: Annotated[dict[Aspect, Placed], Field(max_length=MAX_FORMATS)] = {}  # in its extra `formats`
 
     @model_validator(mode="after")
     def _check(self) -> "TextCue":
@@ -321,6 +335,8 @@ class ReelPlan(BaseModel):
     placement: Mode | None = None  # reel default for cues without a position
     platforms: Annotated[list[PlatformName], Field(max_length=MAX_PLATFORMS)] = []  # export targets (empty: [platforms] defaults)
     platform: PlatformName | None = None  # optimise for one platform (its safe zone and cap)
+    aspect: Aspect = DEFAULT_ASPECT  # the output format the edit is composed for (Plan 5)
+    formats: Annotated[list[Aspect], Field(max_length=MAX_FORMATS)] = []  # more formats from the same edit
     notes: Annotated[str, Field(max_length=2000)] = ""
 
     @model_validator(mode="after")
@@ -339,7 +355,16 @@ class ReelPlan(BaseModel):
             raise ValueError("platforms must not repeat")
         if self.platforms and self.platform:
             raise ValueError("give platforms or platform, not both")
+        if len(set(self.formats)) != len(self.formats) or self.aspect in self.formats:
+            raise ValueError("formats must not repeat (and must not repeat aspect)")
         return self
+
+    def outputs(self) -> list[str]:
+        """Every format this plan is made in: aspect first."""
+        return [self.aspect, *self.formats]
+
+    def placed_in(self, cue: TextCue, aspect: str) -> Placed | None:
+        return cue.placed if aspect == self.aspect else cue.placements.get(aspect)
 
     def style_for(self, cue: TextCue) -> CueStyle:
         name = cue.style or cue.role
