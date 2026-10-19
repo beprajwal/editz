@@ -3,7 +3,8 @@
 Every plan is normalised (reel number, run options), snapped to the beat grid (cuts.snap_plan) and checked
 (length, hook, platform cap, music long enough, fonts and track from the catalogs, sources from --use, --must
 ranges, no overlapping clips) before it is accepted; several reels must keep their overlap low and their
-hooks distinct. The same checks back the agent's `check_plan` tool, so it can fix problems before submitting.
+hooks distinct; the first clip must open on one of the most dynamic moments (editz.agents.hook, #57). The same
+checks back the agent's `check_plan` tool, so it can fix problems before submitting.
 """
 import json
 from pathlib import Path
@@ -11,6 +12,7 @@ from pathlib import Path
 from editz.agents.binding import Binding, Bound, binder
 from editz.agents.context import MustSpec, RunContext
 from editz.agents.cuts import SourceInfo, check_reel, snap_plan
+from editz.agents.hook import HookSignals, hook_problems
 from editz.agents.prompting import feedback_block, image, task, untrusted
 from editz.agents.runner import scrub
 from editz.agents.schemas import DirectorOutput, ScoutFile
@@ -80,8 +82,10 @@ class PlanChecker:
     """The Director's checks, shared by submit_result and the check_plan tool."""
 
     def __init__(self, ctx: RunContext, tracks: dict[str, Path], reels: list[int], existing: dict[int, ReelPlan],
-                 pool_size: int):
+                 pool_size: int, hook_pool: list[tuple[str, float, float]] | None = None):
         self.ctx, self.tracks, self.reels, self.existing, self.pool_size = ctx, tracks, reels, existing, pool_size
+        self.hook_pool = hook_pool or []  # (source, in_s, out_s) of the candidates the Director was shown
+        self.hook = HookSignals(ctx.project)
         self.sources: dict[str, SourceInfo] = ctx.source_info()
         self.fonts = load_font_catalog(fonts_root(ctx.cfg))
         self._beats: dict[str, BeatInfo] = {}
@@ -164,6 +168,10 @@ class PlanChecker:
             errors.append(f"the track is {info.duration_s:.1f}s; from start_s {plan.music.start_s:g} it can't cover "
                           f"{rc.length_s:.1f}s")
         errors += self.must_errors(plan)
+        if plan.clips and self.hook_pool and not self.ctx.opts.must:  # #57 (a --must range may have to open)
+            first = plan.clips[0]
+            errors += hook_problems(self.hook, self.hook_pool, first.source, first.in_s, first.out_s,
+                                    cfg.agents.hook_max_s)
         return plan, errors
 
     def must_errors(self, plan: ReelPlan) -> list[str]:
@@ -243,10 +251,16 @@ def run_director(ctx: RunContext, scout: ScoutFile, reels: list[int], existing: 
         + (f" The font pair is fixed: {ctx.opts.font[0]} + {ctx.opts.font[1]}." if ctx.opts.font else "")
         + (" Every reel must include: " + ", ".join(m.label() for m in ctx.opts.must) + "." if ctx.opts.must else "")
         + (" Earlier reels exist (see existing_reels): keep new reels distinct from them." if existing else ""))]
+    hook = HookSignals(ctx.project)
+    openings = {c.id: hook.best_opening(c.source, c.in_s, c.out_s, ctx.cfg.agents.hook_max_s) for c, _ in pairs}
+    order = sorted((o.energy, cid) for cid, o in openings.items() if o is not None)[::-1]
+    hook_rank = {cid: i + 1 for i, (_, cid) in enumerate(order)}
     content.append(untrusted("candidates", [
         {"id": c.id, "source": c.source, "in_s": c.in_s, "out_s": c.out_s, "peak_s": c.peak_s,
          "scout_score": s.score, "tags": s.tags, "description": s.description, "content_type": c.content_type,
-         "golden_hour": c.golden_hour} for c, s in pairs]))
+         "golden_hour": c.golden_hour,
+         **({"hook_energy": openings[c.id].energy, "hook_rank": hook_rank[c.id],
+             "best_opening_s": openings[c.id].start_s} if openings.get(c.id) else {})} for c, s in pairs]))
     info = ctx.source_info()
     content.append(untrusted("sources", [{"id": sid, "duration_s": round(info[sid].duration_s, 3), "fps": info[sid].fps}
                                          for sid in ctx.sources if sid in info]))
@@ -272,7 +286,7 @@ def run_director(ctx: RunContext, scout: ScoutFile, reels: list[int], existing: 
             content.append(image(p, f"must-{i} ({m.label()})"))
     params = {"tracks": {k: str(v) for k, v in tracks.items()}, "stills": {k: str(v) for k, v in stills.items()},
               "reels": list(reels), "existing": {str(r): p.model_dump(mode="json") for r, p in existing.items()},
-              "pool_size": len(pairs)}
+              "pool_size": len(pairs), "hook_pool": [[c.source, c.in_s, c.out_s] for c, _ in pairs]}
     req, bound = ctx.bound("director", "director", "director", None, content, Binding("director", params),
                            SUBMIT_HELP)
     ctx.call(req)
@@ -284,7 +298,8 @@ def bind_director(ctx: RunContext, tctx, params: dict) -> Bound:
     tracks = {k: Path(v) for k, v in params["tracks"].items()}
     stills = {k: Path(v) for k, v in params["stills"].items()}
     existing = {int(r): ReelPlan.model_validate_json(json.dumps(p)) for r, p in params["existing"].items()}
-    checker = PlanChecker(ctx, tracks, list(params["reels"]), existing, params["pool_size"])
+    checker = PlanChecker(ctx, tracks, list(params["reels"]), existing, params["pool_size"],
+                          [tuple(x) for x in params.get("hook_pool", [])])
     tools = [beats_tool(tctx, tracks), text_preview_tool(tctx, stills),
              check_tool("check_plan", DOCS["check_plan"], ReelPlan, checker.dry_run, tctx)]
     return Bound(DirectorOutput, tools, checker.all, checker)

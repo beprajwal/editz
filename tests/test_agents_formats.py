@@ -230,11 +230,11 @@ def test_cameraman_must_override_a_format_that_loses_the_subject(tmp_path: Path,
         stitched[c.id] = StitchedClip(r["key"], 10.0, round(c.in_s * 10), round(c.out_s * 10))
         tf, path = fake_track()(project, stitched_input(project, r["key"]), cfg, c.in_s, c.out_s)
         tracks[c.id] = ClipTrack(tf, str(path.relative_to(project.root)))
-    shared = {"clips": [{"clip": c.id, "keyframes": [{"t": c.in_s, "yaw": 33.0, "pitch": 0.0}]} for c in plan.clips]}
-    fixed = {"clips": [{"clip": c.id, "keyframes": [{"t": c.in_s, "yaw": 33.0, "pitch": 0.0}],
-                        "overrides": {"1:2": [{"t": c.in_s, "yaw": 0.0, "pitch": 0.0}]}} for c in plan.clips]}
+    shared = {"clips": [{"clip": c.id, "keyframes": [{"t": c.in_s, "yaw": 33.0, "pitch": 0.0, "fov": 70.0}]} for c in plan.clips]}
+    fixed = {"clips": [{"clip": c.id, "keyframes": [{"t": c.in_s, "yaw": 33.0, "pitch": 0.0, "fov": 70.0}],
+                        "overrides": {"1:2": [{"t": c.in_s, "yaw": 0.0, "pitch": 0.0, "fov": 70.0}]}} for c in plan.clips]}
     runner = FakeRunner({"cameraman": [lambda call: [
-        FakeStep("stitched_view", {"clip": "a", "t": plan.clips[0].in_s, "yaw": 33.0, "pitch": 0.0, "aspect": "1:2"}),
+        FakeStep("stitched_view", {"clip": "a", "t": plan.clips[0].in_s, "yaw": 33.0, "pitch": 0.0, "fov": 70.0, "aspect": "1:2"}),
         FakeStep("submit_result", shared), FakeStep("submit_result", fixed)]]})
     camera = run_cameraman(context(project, cfg, runner, platforms=None, aspects=["9:16", "1:2"]), 1, plan,
                            stitched, tracks, {}, [])
