@@ -1,0 +1,21 @@
+editz/platforms.py
+  s_e84bd860941f2b::t_f87bc38ff12ba6 1,5-9,13,17-20,40-88,121-126
+tests/test_platforms.py
+  s_e84bd860941f2b::t_9bf8aecec72f59 4-5,36-67
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "b9142de67148acf24f2b963135fff8b6ab11c35b",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
