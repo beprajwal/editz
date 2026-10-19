@@ -1,0 +1,25 @@
+README.md
+  s_e84bd860941f2b::t_d580ceb51a69fc 18,25,115,118,121-134,151,294,299
+config.toml
+  s_e84bd860941f2b::t_57b625f5d6b56c 68-72,91-100,159
+docs/superpowers/specs/2026-10-18-editz-design.md
+  s_e84bd860941f2b::t_1710bfb7759aae 8,118,177,185-186
+tests/test_reel_sample.py
+  s_e84bd860941f2b::t_beeb0e2f3673e1 9-10,23,30,53,59,77-78,80-83,92,114-119,123-140
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7b0432dde4fdc789c6491034e1dd1f7087e77532",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
