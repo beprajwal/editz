@@ -246,7 +246,8 @@ and sanitised against a whitelist: no scripts, `foreignObject`, images, styles, 
 
 Cuts are hard cuts unless a clip names a `transition` (into it from the clip before): `dissolve`, `slide`
 (`direction`), `zoom`, `blur` (ffmpeg `xfade`) or `whip`, a 360-native whip pan: between two clips of the same
-source, reframe sweeps the camera fast from the first clip's view to the second's and compose adds motion blur.
+source, reframe sweeps the camera fast out of the first clip's view and into the second's (never round the back of
+the sphere, where a bike-mounted camera sees the rider) and compose adds motion blur.
 Every transition is centred on its cut, so cuts stay on the beat and the reel keeps its exact frame count and
 sync; the length is `frames` (even) or `beats` of the track (default half a beat, a quarter for whip).
 
