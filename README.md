@@ -150,7 +150,10 @@ gl = "xvfb"             # or "egl"
 
 ## Install
 
-editz runs on macOS (Apple silicon) and Linux. The editz repository is private, so releases are published to the public tap repo `beprajwal/homebrew-tap`; installing needs no login. Standalone binaries (Python and all libraries bundled, ~60 MB download) exist for the platforms listed in each release (`install.sh` says which).
+editz runs on macOS (Apple silicon) and Linux. The editz repository is private, so full releases are published to the public tap repo `beprajwal/homebrew-tap`; installing needs no login.
+
+> **Status:** binaries and the tap are not published yet. Releases since v0.1.0 are notes-only (see `docs/RELEASING.md`); the first full release will carry the binaries, `install.sh` and the formula. Until then use the v0.1.0 wheel (below) or install from source.
+ Standalone binaries (Python and all libraries bundled, ~60 MB download) exist for the platforms listed in each release (`install.sh` says which).
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/beprajwal/homebrew-tap/main/install.sh | bash
