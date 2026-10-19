@@ -1,0 +1,41 @@
+scripts/publish-tap.sh
+  s_8592c3d57b3ccd::t_36396d8482d4d7 65
+  s_e84bd860941f2b::t_de446bf9eb4e4a 32,35-40
+tests/test_release_local.py
+  s_8592c3d57b3ccd::t_36396d8482d4d7 147
+  s_e84bd860941f2b::t_04095ffe66a66c 208
+install.sh
+  s_8592c3d57b3ccd::t_36396d8482d4d7 43-44,79,194-211,214-217,221-225
+  s_e84bd860941f2b::t_a5834bce9d964a 212-213
+scripts/release.sh
+  s_8592c3d57b3ccd::t_36396d8482d4d7 191
+  s_e84bd860941f2b::t_fd6583ff546309 174-175,201,206,209
+scripts/validated.py
+  s_e84bd860941f2b::t_5a38eb93a78721 7-8,87-124,126-127
+tests/test_publish_manifest.py
+  s_e84bd860941f2b::t_290304df1c00d8 1-156
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "8cf3372c37793b1021e9f75e7f0e9666bbfd69a0",
+  "prompts": {},
+  "sessions": {
+    "s_8592c3d57b3ccd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a14fef-db9d-7ee1-8034-0241fde77e49",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    },
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
