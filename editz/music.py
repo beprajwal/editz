@@ -4,22 +4,34 @@
 content changed. It never touches title/artist/mood/genre/tags of an existing entry, so hand edits to
 music.json survive re-scans. Files under music/trending/ are tagged `trending`, the rest
 `no-copyright`. "Trending" is per platform: `platforms` lists where (reels, shorts, tiktok); empty means
-any. Mood tags start from a BPM/energy heuristic and are meant to be edited.
+any. Mood tags start from a BPM/energy heuristic and are meant to be edited. Tags, moods and genres are free-form
+(normalised to lower-case-with-dashes); `attribution` is the credit line a CC BY track needs (audio_cue.txt).
 """
 import re
 import shutil
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Literal
+from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field
 
 from editz.beats import BeatInfo, BeatsError, beats_for
 from editz.fsutil import read_json, write_json
 
 AUDIO_EXTS = {".mp3", ".m4a", ".aac", ".wav", ".flac", ".ogg", ".opus"}
-Tag = Literal["trending", "no-copyright"]
+KNOWN_TAGS = ("trending", "no-copyright")  # the ones editz itself sets and reads; any other tag is free-form
+
+
+def _tag(v: str) -> str:
+    """Free-form tag/mood/genre: lower case, words joined by '-', up to 40 characters."""
+    t = re.sub(r"[^a-z0-9]+", "-", v.strip().lower()).strip("-")
+    if not t or len(t) > 40:
+        raise ValueError(f"tag {v!r} must have 1-40 letters/digits")
+    return t
+
+
+Tag = Annotated[str, AfterValidator(_tag)]
 Platform = Literal["reels", "shorts", "tiktok"]
 PLATFORMS: tuple[str, ...] = ("reels", "shorts", "tiktok")
 Analyser = Callable[[Path, Path], BeatInfo]
@@ -36,13 +48,14 @@ class Track(BaseModel):
     path: str  # relative to the music folder
     title: str
     artist: str | None = None
-    tags: list[Tag]
+    tags: Annotated[list[Tag], Field(max_length=24)]  # trending / no-copyright, plus any free-form tags
     platforms: list[Platform] = []  # where the track is trending / meant for; empty = any platform
-    mood: list[str] = []
-    genre: list[str] = []
+    mood: Annotated[list[Tag], Field(max_length=24)] = []
+    genre: Annotated[list[Tag], Field(max_length=24)] = []
     source: Literal["local", "jamendo"] = "local"
     jamendo_id: str | None = None
     license_url: str | None = None
+    attribution: Annotated[str, Field(max_length=500)] | None = None  # credit line to post with the reel (CC BY)
     sha256: str
     duration_s: float
     bpm: float

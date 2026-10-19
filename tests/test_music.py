@@ -166,3 +166,19 @@ def test_plan_tracks_stay_inside_the_music_folder(tmp_path):
             resolve_plan_track(music, bad)
     with pytest.raises(MusicError, match="no such file"):
         resolve_plan_track(music, "nope.mp3")
+
+
+def test_free_form_tags_and_attribution(tmp_path: Path):
+    """Run report (#53): hand-edited catalogs use tags like "funk" / "cc-by" and need an attribution line."""
+    from editz.music import Catalog
+    entry = {"id": "funkorama", "path": "Funkorama.mp3", "title": "Funkorama", "artist": "Kevin MacLeod",
+             "tags": ["no-copyright", "Funk", "cc-by 4.0"], "mood": ["Upbeat", "sunny"], "genre": ["funk", "Retro Funk"],
+             "license_url": "https://creativecommons.org/licenses/by/4.0/",
+             "attribution": "Funkorama by Kevin MacLeod (incompetech.com), CC BY 4.0", "sha256": "x",
+             "duration_s": 201.0, "bpm": 100.0, "energy_mean": 0.5}
+    t = Catalog.model_validate({"version": 1, "tracks": [entry]}).tracks[0]
+    assert t.tags == ["no-copyright", "funk", "cc-by-4-0"] and t.mood == ["upbeat", "sunny"]
+    assert t.genre == ["funk", "retro-funk"]
+    assert t.attribution.startswith("Funkorama by Kevin MacLeod")
+    with pytest.raises(ValueError):
+        Catalog.model_validate({"version": 1, "tracks": [{**entry, "tags": ["x" * 80]}]})
