@@ -123,7 +123,24 @@ def test_candidates_with_telemetry_parquet(cli, tmp_path: Path):
     assert Config()  # config model still importable alongside
 
 
-def test_mcp_selftest_when_available(cli):
-    if "mcp-serve" not in cli("--help").stdout:
-        pytest.skip("editz mcp-serve not in this build yet (Plan 4)")
-    cli("mcp-serve", "--selftest")
+def test_mcp_serve_selftest_is_mandatory(cli):
+    """Plan 4: `editz-bin mcp-serve --selftest` must exist and pass (it starts the binary again as an MCP server for
+    all five agents, over stdio, from a temp dir outside the checkout). A missing command is a failure, not a skip:
+    this is part of the release validation, so a binary that can't serve MCP is never published."""
+    assert "mcp-serve" in cli("--help").stdout, "this binary has no `mcp-serve` command"
+    r = cli("mcp-serve", "--selftest")
+    data = json.loads(r.stdout.strip().splitlines()[-1])
+    assert data["ok"] is True and sorted(data["agents"]) == ["cameraman", "colorist", "director", "qa", "scout"]
+
+
+def test_export_defs_from_the_binary_writes_the_session_files(cli, tmp_path: Path):
+    """The prompts and the /editz-reel skill + AGENTS.md block are package data: the binary must carry them."""
+    work = tmp_path / "workspace"
+    work.mkdir()
+    cli("agents", "export-defs", "--root", str(work))
+    cli("agents", "export-defs", "--root", str(work), "--check")
+    for rel in (".mcp.json", "AGENTS.md", ".claude/skills/editz-reel/SKILL.md", ".claude/agents/editz-director.md",
+                ".codex/agents/editz-qa.toml"):
+        assert (work / rel).is_file(), rel
+    server = json.loads((work / ".mcp.json").read_text())["mcpServers"]["editz_scout"]
+    assert Path(server["command"]).name == "editz-bin" and server["args"][:1] == ["mcp-serve"]
