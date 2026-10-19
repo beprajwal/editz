@@ -1,0 +1,25 @@
+editz/agents/director.py
+  s_e84bd860941f2b::t_1a7194ce3d0e6c 55
+editz/export.py
+  s_e84bd860941f2b::t_00eb4d1f1d733e 183-184
+editz/music.py
+  s_e84bd860941f2b::t_ce350f3d4a6823 7-8,15,17,23-34,51,53-54,58
+tests/test_music.py
+  s_e84bd860941f2b::t_cc05f582e3df90 169-184
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e1f2c678d61048e539cdc184a0c35b9fe16b6f55",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
