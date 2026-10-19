@@ -187,7 +187,8 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
     for inp in inputs:
         cid = inp.clip.id
         meta = rmeta["clips"].get(cid)
-        if meta is None or meta["fingerprint"] != reframe_fingerprint(inp, camera.clips[cid], cfg.reframe):
+        if meta is None or meta["fingerprint"] != reframe_fingerprint(inp, camera.clips[cid], cfg.reframe,
+                                                                  (rmeta["width"], rmeta["height"])):
             raise ComposeError(f"clip {cid} changed since it was reframed; run `editz reframe {project.name} "
                                f"--reel {reel}`")
     size = (rmeta["width"], rmeta["height"])

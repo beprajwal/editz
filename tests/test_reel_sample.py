@@ -136,7 +136,7 @@ def test_coordinate_contract_a_tracked_subject_stays_framed(tmp_path: Path):
     pytest.importorskip("ultralytics")
     import numpy as np
 
-    from editz.config import ReframeConfig
+    from editz.config import OutputConfig, ReframeConfig
     from editz.track import run_track, stitched_input
     from editz.vision import YoloDetector
 
@@ -145,7 +145,7 @@ def test_coordinate_contract_a_tracked_subject_stays_framed(tmp_path: Path):
     models = Path(__file__).resolve().parent.parent / "models"
     cfg = Config(paths=PathsConfig(music_dir=tmp_path / "music", fonts_dir=tmp_path / "fonts",
                                    luts_dir=tmp_path / "luts", models_dir=models),
-                 reframe=ReframeConfig(width=540, height=960, preset="ultrafast"))
+                 output=OutputConfig(sizes={"9:16": "540x960"}), reframe=ReframeConfig(preset="ultrafast"))
     run_probe(project, cfg.sdk)
     (result,) = run_stitch_jobs(project, cfg.sdk, [StitchJob(source=sid, frame_ranges=[(a, b)],
                                                                params=StitchParams(output_width=1920,

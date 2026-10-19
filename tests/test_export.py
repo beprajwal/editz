@@ -6,7 +6,7 @@ from media import SID, click_track, equirect_clip, needs_ffmpeg
 from reelfix import KEY_A, camera_dict, frames_entry, plan_dict, project_with_probe, write_reel
 
 from editz.compose import run_compose
-from editz.config import Config, PathsConfig, PlacementConfig, PlatformConfig, ReframeConfig, SafeZone
+from editz.config import Config, OutputConfig, PathsConfig, PlacementConfig, PlatformConfig, ReframeConfig, SafeZone
 from editz.export import ExportError, atoms, export_cmd, faststart, gop, out_fps, run_export, video_filter
 from editz.mediainfo import count_frames, ffprobe_json
 from editz.reframe import run_reframe
@@ -31,18 +31,19 @@ def test_atoms_and_faststart(tmp_path: Path):
 def test_export_command():
     p = PlatformConfig(safe_zone=ZONE)
     assert gop(p, 30) == 15 and gop(p, 25) == 12 and gop(PlatformConfig(safe_zone=ZONE, gop_s=2), 25) == 50
-    assert video_filter((1080, 1920), 30, p) == "format=yuv420p"  # fps "source": never re-timed
-    assert video_filter((216, 384), 25, p) == "scale=1080:1920:flags=lanczos,setsar=1,format=yuv420p"
+    full = (1080, 1920)
+    assert video_filter(full, 30, p, full) == "format=yuv420p"  # fps "source": never re-timed
+    assert video_filter((216, 384), 25, p, full) == "scale=1080:1920:flags=lanczos,setsar=1,format=yuv420p"
     thirty = PlatformConfig(safe_zone=ZONE, fps=30)  # an explicit rate converts (25 -> 30 repeats frames)
-    assert video_filter((1080, 1920), 25, thirty) == "fps=30,format=yuv420p"
+    assert video_filter(full, 25, thirty, full) == "fps=30,format=yuv420p"
     assert out_fps(p, 25) == 25 and out_fps(thirty, 25) == 30
-    cmd = export_cmd(Path("d.mp4"), Path("o.mp4"), p, (1080, 1920), 30, None)
+    cmd = export_cmd(Path("d.mp4"), Path("o.mp4"), p, full, 30, None, full)
     for pair in (("-profile:v", "high"), ("-level:v", "4.1"), ("-b:v", "12000k"), ("-maxrate", "18000k"),
                  ("-bufsize", "24000k"), ("-g", "15"), ("-bf", "2"), ("-b:a", "192k"), ("-ar", "48000"),
                  ("-movflags", "+faststart")):
         assert cmd[cmd.index(pair[0]) + 1] == pair[1], pair
     assert "0:a:0" in cmd  # the draft's own (already normalised) music
-    cmd = export_cmd(Path("d.mp4"), Path("o.mp4"), p, (1080, 1920), 30, Path("a.m4a"))
+    cmd = export_cmd(Path("d.mp4"), Path("o.mp4"), p, full, 30, Path("a.m4a"), full)
     assert cmd[cmd.index("-i", cmd.index("-i") + 1) + 1] == "a.m4a" and "1:a:0" in cmd
 
 
@@ -97,9 +98,8 @@ def test_export_defaults_to_the_draft_frame_rate(tmp_path: Path):
 
 @needs_ffmpeg
 def test_export_one_custom_platform(tmp_path: Path):
-    square = PlatformConfig(safe_zone=ZONE, width=720, height=1280, fps=25, loudness_lufs=-16.0,
-                            filename="vertical-25")
-    project, cfg = _drafted(tmp_path, platforms={"custom": square})
+    square = PlatformConfig(safe_zone=ZONE, fps=25, loudness_lufs=-16.0, filename="vertical-25")
+    project, cfg = _drafted(tmp_path, platforms={"custom": square}, output=OutputConfig(sizes={"9:16": "720x1280"}))
     result = run_export(project, 1, cfg, platform="custom")
     (entry,) = result["platforms"].values()
     gen = Path(result["dir"])
@@ -137,7 +137,7 @@ def test_odd_frame_rates_and_lengths_export_cleanly(tmp_path: Path, rate: str, f
             "yuv420p", "-c:v", "libx264", "-preset", "ultrafast", str(clip))
     cfg = Config(paths=PathsConfig(music_dir=tmp_path / "music", luts_dir=tmp_path / "luts",
                                    fonts_dir=tmp_path / "fonts"),
-                 reframe=ReframeConfig(width=216, height=384, interp="line", preset="ultrafast"))
+                 output=OutputConfig(sizes={"9:16": "216x384"}), reframe=ReframeConfig(interp="line", preset="ultrafast"))
     project = project_with_probe(tmp_path, fps=float(exact), duration_s=float((frames + 30) / exact))
     frames_entry(project, KEY_A, clip, [(0, frames + 20)])
     (tmp_path / "music").mkdir()
@@ -195,5 +195,5 @@ def test_export_checks_the_true_peak(tmp_path: Path):
     assert result["platforms"]["reels"]["checks"]["file"]["true_peak"]["ok"]
     file = Path(result["dir"]) / "reels.mp4"
     tight = PlatformConfig(safe_zone=ZONE, true_peak_db=-9.0, loudness_lufs=-14.0)
-    got = check(file, tight, 4.0, False, 30)
+    got = check(file, tight, (1080, 1920), 4.0, False, 30)
     assert not got["true_peak"]["ok"] and got["true_peak"]["got"] > -8.5

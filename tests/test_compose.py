@@ -11,7 +11,7 @@ from reelfix import KEY_A, camera_dict, frames_entry, plan_dict, project_with_pr
 from editz import generations
 from editz.audio import loudness
 from editz.compose import ComposeError, clip_graph, load_draft, rate_filter, run_compose, video_graph
-from editz.config import Config, PathsConfig, PlacementConfig, ReframeConfig
+from editz.config import Config, OutputConfig, PathsConfig, PlacementConfig, ReframeConfig
 from editz.edit import ClipPlan, load_plan
 from editz.ffprobe import probe_file
 from editz.fonts import add_font
@@ -30,7 +30,8 @@ FILTERS = b" T.C ass               V->V       Render ASS subtitles onto input vi
 def cfg_for(tmp_path: Path, **kw) -> Config:
     return Config(paths=PathsConfig(music_dir=tmp_path / "music", luts_dir=tmp_path / "luts",
                                     fonts_dir=tmp_path / "fonts"),
-                  reframe=ReframeConfig(width=216, height=384, interp="line", preset="ultrafast"),
+                  output=OutputConfig(sizes={"9:16": "216x384"}),
+                  reframe=ReframeConfig(interp="line", preset="ultrafast"),
                   placement=PlacementConfig(analysis_width=108), **kw)
 
 

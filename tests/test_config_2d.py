@@ -11,7 +11,7 @@ def test_export_presets_default_to_the_spec():
     assert (p["reels"].max_duration_s, p["shorts"].max_duration_s, p["tiktok"].max_duration_s) == (180, 180, 600)
     for name in ("reels", "shorts", "tiktok"):
         pc = p[name]
-        assert (pc.width, pc.height, pc.fps, pc.video_kbps, pc.level) == (1080, 1920, "source", 12000, "4.1")
+        assert (pc.aspects, pc.fps, pc.video_kbps, pc.level) == (["9:16"], "source", 12000, "4.1")
         assert (pc.loudness_lufs, pc.true_peak_db, pc.gop_s, pc.filename) == (-14.0, -1.0, 0.5, None)
     assert (p["shorts"].audio_kbps, p["reels"].audio_kbps) == (384, 192)
     assert p["tiktok"].safe_zone.bottom == 0.22  # Plan 2c's zones are untouched
@@ -28,7 +28,7 @@ def test_preset_override_keeps_other_defaults(tmp_path: Path):
 
 def test_reel_sections_defaults():
     cfg = Config()
-    assert (cfg.reframe.width, cfg.reframe.height, cfg.reframe.interp) == (1080, 1920, "cubic")
+    assert (cfg.output.size("9:16"), cfg.reframe.interp) == ((1080, 1920), "cubic")
     assert (cfg.compose.loudness_lufs, cfg.compose.base_blend, cfg.compose.slow_blend) == (-14.0, "none", "blend")
     assert (cfg.placement.mode, cfg.placement.rows, cfg.placement.hysteresis) == ("auto", 9, 0.15)
 

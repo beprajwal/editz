@@ -20,6 +20,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from editz import generations
+from editz.aspects import DEFAULT_ASPECT
 from editz.audio import AudioError, loudness, renormalise
 from editz.compose import ComposeError, load_draft, plan_digest
 from editz.config import Config, PlatformConfig, music_root
@@ -61,16 +62,17 @@ def video_args(p: PlatformConfig, fps: int | Fraction) -> list[str]:
             "-color_range", "tv"]
 
 
-def video_filter(size: tuple[int, int], fps: int | Fraction, p: PlatformConfig) -> str:
-    return chain(f"scale={p.width}:{p.height}:flags=lanczos,setsar=1" if size != (p.width, p.height) else "",
+def video_filter(size: tuple[int, int], fps: int | Fraction, p: PlatformConfig, target: tuple[int, int]) -> str:
+    """Scale only when the draft isn't already the output size (its format's [output.sizes] entry)."""
+    return chain(f"scale={target[0]}:{target[1]}:flags=lanczos,setsar=1" if tuple(size) != tuple(target) else "",
                  f"fps={fps_str(out_fps(p, fps))}" if Fraction(fps) != out_fps(p, fps) else "", "format=yuv420p")
 
 
 def export_cmd(draft: Path, out: Path, p: PlatformConfig, size: tuple[int, int], fps: int | Fraction,
-               audio: Path | None) -> list[str]:
+               audio: Path | None, target: tuple[int, int]) -> list[str]:
     inputs = ["-i", str(draft)] + (["-i", str(audio)] if audio else [])
     amap = "1:a:0" if audio else "0:a:0"
-    return ffmpeg_argv(*inputs, "-map", "0:v:0", "-map", amap, "-vf", video_filter(size, fps, p), *video_args(p, out_fps(p, fps)),
+    return ffmpeg_argv(*inputs, "-map", "0:v:0", "-map", amap, "-vf", video_filter(size, fps, p, target), *video_args(p, out_fps(p, fps)),
                        "-c:a", "aac", "-b:a", f"{p.audio_kbps}k", "-ar", "48000", "-ac", "2",
                        "-movflags", "+faststart", "-f", "mp4", str(out))
 
@@ -111,8 +113,8 @@ def _same_rate(text: str | None, want: Fraction) -> bool:
         return False
 
 
-def check(path: Path, p: PlatformConfig, duration_s: float, silent: bool, fps: int | Fraction,
-          run: BytesRunner = run_bytes) -> dict:
+def check(path: Path, p: PlatformConfig, target: tuple[int, int], duration_s: float, silent: bool,
+          fps: int | Fraction, run: BytesRunner = run_bytes) -> dict:
     """ffprobe the file against the preset: {check: {"ok", "got"}}."""
     try:
         info = ffprobe_json(path, run)
@@ -127,7 +129,7 @@ def check(path: Path, p: PlatformConfig, duration_s: float, silent: bool, fps: i
         "codec": (v.get("codec_name") == "h264" and v.get("profile") == "High",
                   f"{v.get('codec_name')} {v.get('profile')}"),
         "level": (v.get("level") == level, v.get("level")),
-        "size": ((v.get("width"), v.get("height")) == (p.width, p.height), f"{v.get('width')}x{v.get('height')}"),
+        "size": ((v.get("width"), v.get("height")) == tuple(target), f"{v.get('width')}x{v.get('height')}"),
         "pix_fmt": (v.get("pix_fmt") == "yuv420p", v.get("pix_fmt")),
         "fps": (_same_rate(v.get("avg_frame_rate"), rate) and _same_rate(v.get("r_frame_rate"), rate),
                 v.get("avg_frame_rate")),
@@ -179,6 +181,7 @@ def final_base(project: Project, reel: int) -> Path:
 def export_fingerprint(cfg: Config, names: list[str], report: dict) -> str:
     presets = {n: cfg.platforms[n].model_dump(mode="json") for n in names}
     blob = json.dumps({"v": EXPORT_VERSION, "draft": report["fingerprint"], "presets": presets,
+                       "size": list(cfg.output.size(DEFAULT_ASPECT)),
                        "music": [report["music"]["track_id"], report["music"]["start_s"]]}, sort_keys=True)
     return hashlib.sha256(blob.encode()).hexdigest()[:16]
 
@@ -257,6 +260,7 @@ def run_export(project: Project, reel: int, cfg: Config, platforms: str | None =
     try:
         out: dict = {}
         size, fps = tuple(report["size"]), exact_fps(report["fps_exact"])
+        out_size = cfg.output.size(DEFAULT_ASPECT)
         target = report["music"]["target_lufs"]
         exact_duration = float(Fraction(report["frames"]) / fps)  # frames / rate: not the report's rounded seconds
         for n in names:
@@ -270,13 +274,14 @@ def run_export(project: Project, reel: int, cfg: Config, platforms: str | None =
                     raise ExportError(str(e)) from e
             file, silent = gen / f"{stems[n]}.mp4", gen / f"{stems[n]}_silent.mp4"
             try:
-                render_to(file, lambda t: export_cmd(draft, t, p, size, fps, audio), run, timeout=TIMEOUT)
+                render_to(file, lambda t: export_cmd(draft, t, p, size, fps, audio, out_size), run, timeout=TIMEOUT)
                 render_to(silent, lambda t: silent_cmd(file, t), run, timeout=TIMEOUT)
             except RasterError as e:
                 raise ExportError(f"export for {n} failed: {e}") from e
             if audio:
                 audio.unlink()
-            checks = {"file": check(file, p, duration, False, fps, run), "silent": check(silent, p, duration, True, fps, run)}
+            checks = {"file": check(file, p, out_size, duration, False, fps, run),
+                      "silent": check(silent, p, out_size, duration, True, fps, run)}
             bad = [f"{which}.{k}: {v['got']}" for which, c in checks.items() for k, v in c.items() if not v["ok"]]
             if bad:
                 raise ExportError(f"{n}: the export doesn't meet its preset: {'; '.join(bad)}")
