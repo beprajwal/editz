@@ -137,7 +137,11 @@ def check_cmd() -> None:
         typer.echo(f"[ok  ] claude-agent-sdk {claude_agent_sdk.__version__} (Claude Code CLI {__cli_version__})")
     except ImportError:
         ok = False
-        typer.echo("[FAIL] claude-agent-sdk not installed: run `uv sync --extra agents`")
+        if "__compiled__" in globals():  # the standalone binary is built without the agents extra
+            typer.echo("[FAIL] claude-agent-sdk is not part of the standalone binary; "
+                       "use `uv tool install \"editz[agents]\"` (install.sh --extras agents) for the SDK runner")
+        else:
+            typer.echo("[FAIL] claude-agent-sdk not installed: run `uv sync --extra agents`")
     has_key = bool(os.environ.get("ANTHROPIC_API_KEY"))
     ok &= has_key
     typer.echo(f"[{'ok  ' if has_key else 'FAIL'}] ANTHROPIC_API_KEY {'is set' if has_key else 'is not set'}")

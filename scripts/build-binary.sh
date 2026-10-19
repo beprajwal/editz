@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Build the standalone (Nuitka) editz binary for this OS/arch:
-#   scripts/build-binary.sh [--out dist] [--numba-jit yes|no]
+#   scripts/build-binary.sh [--out dist] [--numba-disable-jit yes|no]
 # Output: <out>/editz-vX.Y.Z-<macos|linux>-<arm64|x86_64>.tar.gz and a .sha256 next to it. The tarball unpacks to
 # editz-vX.Y.Z-<os>-<arch>/ holding the `editz-bin` executable (not `editz`: the package-data dir has that name)
 # plus its libraries. Install it with install.sh, Homebrew, or symlink editz-bin as `editz`.
@@ -10,13 +10,13 @@ set -euo pipefail
 
 NUITKA_VERSION="4.3.1"
 out="dist"
-numba_jit="no"
+numba_disable_jit="yes"
 
 while [ $# -gt 0 ]; do
   case "$1" in
     -h|--help) sed -n '2,9p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --out) out="${2:?--out needs a dir}"; shift 2 ;;
-    --numba-jit) numba_jit="${2:?}"; shift 2 ;;
+    --numba-disable-jit) numba_disable_jit="${2:?}"; shift 2 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -60,7 +60,7 @@ echo "==> nuitka (${name})"
     --include-package=editz --include-package-data=editz \
     --include-package=librosa --include-package-data=librosa \
     --include-package-data=pyarrow \
-    "--module-parameter=numba-disable-jit=${numba_jit}" \
+    "--module-parameter=numba-disable-jit=${numba_disable_jit}" \
     --noinclude-pytest-mode=nofollow --noinclude-setuptools-mode=nofollow \
     editz_entry.py
 )

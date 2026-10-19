@@ -117,3 +117,12 @@ def test_cli_hands_the_configured_prices_to_the_runner(tmp_path: Path, built: Pa
     runner.invoke(app, ["run", "trip", "--auto"])
     runner.invoke(app, ["agents", "eval", "trip"])
     assert len(seen) == 2 and all(kw["prices"]["claude-sonnet-5-5"].input == 9.0 for kw in seen)
+
+
+def test_agents_check_without_the_sdk_is_a_clean_failure(monkeypatch):
+    import sys
+
+    monkeypatch.setitem(sys.modules, "claude_agent_sdk", None)  # as in a core-only or standalone install
+    result = runner.invoke(app, ["agents", "check"])
+    assert "claude-agent-sdk" in result.output and "Traceback" not in result.output
+    assert result.exit_code == 1
