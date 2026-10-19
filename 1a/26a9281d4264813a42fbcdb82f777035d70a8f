@@ -1,0 +1,55 @@
+editz/__main__.py
+  s_e84bd860941f2b::t_bf7720c43cfb5b 2
+editz/agents/callfile.py
+  s_e84bd860941f2b::t_aa85b6ea9daebc 1-65
+editz/agents/external.py
+  s_e84bd860941f2b::t_47e2271531d648 1-109
+editz/agents/mcpserve.py
+  s_e84bd860941f2b::t_f65ef36e6a9914 1-277
+editz/agents/pending.py
+  s_e84bd860941f2b::t_f30f8f802e4592 1-46
+editz/agents/pricing.py
+  s_e84bd860941f2b::t_6e0c83d87db3dc 1-24
+editz/agents/sdk.py
+  s_e84bd860941f2b::t_1569561bf92308 21-23,45,49-50,56,110,113-114,152,158-159
+editz/agents/served.py
+  s_e84bd860941f2b::t_dbbce5b7f8a788 1-218
+editz/agents/stdio_mcp.py
+  s_e84bd860941f2b::t_728fc440981422 1-92
+editz/agents/wire.py
+  s_e84bd860941f2b::t_5152cb60c34538 1-36
+editz/cli_agents.py
+  s_e84bd860941f2b::t_7fea27a2207775 1-2,152-176
+editz/proc.py
+  s_e84bd860941f2b::t_b7744b40f319e2 6,8,202-364
+editz/selfexe.py
+  s_e84bd860941f2b::t_aa23ec3a10db3e 1-18
+tests/mcpfix.py
+  s_e84bd860941f2b::t_3525b08a578805 1-89
+tests/test_agents_mcpserve.py
+  s_e84bd860941f2b::t_9027977e7b74f1 1-143
+tests/test_agents_process.py
+  s_e84bd860941f2b::t_80fbef2d2a9b36 1-113
+tests/test_agents_stdio_mcp.py
+  s_e84bd860941f2b::t_5bf4590d663a83 1-80
+tests/test_agents_stop_interrupt.py
+  s_e84bd860941f2b::t_71b0ea77277517 1-48
+tests/test_agents_timeout_lock.py
+  s_e84bd860941f2b::t_37b42c46e590c2 1-46
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1a26a9281d4264813a42fbcdb82f777035d70a8f",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}

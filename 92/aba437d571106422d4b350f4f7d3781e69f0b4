@@ -1,0 +1,53 @@
+.claude/agents/editz-cameraman.md
+  s_e84bd860941f2b::t_b5cf1f4ef1c928 1-64
+.claude/agents/editz-colorist.md
+  s_e84bd860941f2b::t_da1f3185f1d5dc 1-70
+.claude/agents/editz-director.md
+  s_e84bd860941f2b::t_a47a6ea21d7fb4 1-82
+.claude/agents/editz-qa.md
+  s_e84bd860941f2b::t_4aef950dd91e70 1-58
+.claude/agents/editz-scout.md
+  s_e84bd860941f2b::t_4e14e765328d9b 1-59
+.claude/skills/editz-reel/SKILL.md
+  s_e84bd860941f2b::t_a5a3f39f406ac8 1-48
+.codex/agents/editz-cameraman.toml
+  s_e84bd860941f2b::t_f76c7474cf8838 1-63
+.codex/agents/editz-colorist.toml
+  s_e84bd860941f2b::t_88f46f9e0c978d 1-69
+.codex/agents/editz-director.toml
+  s_e84bd860941f2b::t_cd4c8217982334 1-81
+.codex/agents/editz-qa.toml
+  s_e84bd860941f2b::t_044743f6b0c19d 1-57
+.codex/agents/editz-scout.toml
+  s_e84bd860941f2b::t_a31945f020e951 1-58
+.mcp.json
+  s_e84bd860941f2b::t_e16137d7b518af 1-69
+AGENTS.md
+  s_e84bd860941f2b::t_b2bd51f17d7d15 1-35
+editz/agents/defs.py
+  s_e84bd860941f2b::t_b6de584cd9ec5f 1-175
+editz/cli_agents.py
+  s_e84bd860941f2b::t_738c3f0816e4a2 2,382-444
+editz/fsutil.py
+  s_e84bd860941f2b::t_3948070b3a678c 28-43
+tests/test_agents_installed.py
+  s_e84bd860941f2b::t_459439a95acd6a 1-113
+tests/test_agents_repo_files.py
+  s_e84bd860941f2b::t_5aec7944444212 1-105
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "92aba437d571106422d4b350f4f7d3781e69f0b4",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}

@@ -1,0 +1,39 @@
+editz/agents/binding.py
+  s_e84bd860941f2b::t_0974fd88b5e4d7 1-99
+editz/agents/cameraman.py
+  s_e84bd860941f2b::t_b593f9ab5c9076 11,14,20,37,54-74,78,80,91,93-96,98-101,103,107,116
+editz/agents/colorist.py
+  s_e84bd860941f2b::t_c6943125cfc31b 8,91-93,101-112,151,160-162,185-199
+editz/agents/context.py
+  s_e84bd860941f2b::t_037cc1a5d98d7a 9,81-98,137-148,165-176
+editz/agents/director.py
+  s_e84bd860941f2b::t_061f26379ad8ec 8,11,15,19,230,268-272,274-285
+editz/agents/qa.py
+  s_e84bd860941f2b::t_613bc903ee8004 8,72-80,82-85,91,95
+editz/agents/runner.py
+  s_e84bd860941f2b::t_9ff20ca0acd1c0 10,29,79-84,96-104,122-125,137-138,253-255,260-277,297,304-306,310-311,315,320-322
+editz/agents/scout.py
+  s_e84bd860941f2b::t_35a7d54b35d261 8,67-75,86
+editz/agents/tools.py
+  s_e84bd860941f2b::t_43086a4540e7f7 118,161,183,218,245,278,291-324
+tests/conftest.py
+  s_e84bd860941f2b::t_c9dd1b96cb9c87 21-33
+tests/test_agents_binding.py
+  s_e84bd860941f2b::t_5dc751a727bcf6 1-112
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9dd98b5cc72ca258a1b9203a12874c3d7458669f",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
