@@ -8,3 +8,9 @@ def _isolate_config(monkeypatch, tmp_path):
     """No test may pick up the developer's EDITZ_CONFIG or the repo's config.toml."""
     monkeypatch.delenv("EDITZ_CONFIG", raising=False)
     monkeypatch.setattr(config_mod, "REPO_ROOT", tmp_path / "no-repo")
+    # Stable CLI output: no ANSI styling and no Rich line wrapping, whatever the CI/terminal environment.
+    monkeypatch.setenv("NO_COLOR", "1")
+    monkeypatch.setenv("TERM", "dumb")
+    monkeypatch.setenv("COLUMNS", "200")
+    for var in ("FORCE_COLOR", "CLICOLOR_FORCE", "GITHUB_ACTIONS"):
+        monkeypatch.delenv(var, raising=False)
