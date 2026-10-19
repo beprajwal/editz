@@ -1,0 +1,27 @@
+tests/sandbox.py
+  s_e84bd860941f2b::t_bb701214c566ba 1-8
+tests/test_ci_local.py
+  s_e84bd860941f2b::t_f3e1c936859c26 15,86
+tests/test_install_release.py
+  s_e84bd860941f2b::t_c66c0509ef9148 11,41
+tests/test_install_sh.py
+  s_e84bd860941f2b::t_d8671d5d53b921 8,37
+tests/test_publish_manifest.py
+  s_e84bd860941f2b::t_5ad9ade5662ce1 11,54
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f028b2d19c3549130e2a54d544a86c8a83d82a60",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
