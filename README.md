@@ -144,22 +144,25 @@ gl = "xvfb"             # or "egl"
 
 ## Install
 
-editz targets macOS on Apple silicon. The editz repository is private, so release files are published to the public tap repo `beprajwal/homebrew-tap`; installing needs no login.
+editz targets macOS on Apple silicon. The repository is private for now, so authenticate first (`gh auth login`, or export `GITHUB_TOKEN`); anonymous `raw.githubusercontent.com` and release URLs return 404 until it is public.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/beprajwal/homebrew-tap/main/install.sh | bash
-curl -fsSL https://raw.githubusercontent.com/beprajwal/homebrew-tap/main/install.sh | bash -s -- --version v0.1.0 --extras agents,vision --dry-run
-brew install beprajwal/tap/editz        # Homebrew alternative (no extras)
+curl -fsSL https://raw.githubusercontent.com/beprajwal/editz/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/beprajwal/editz/main/install.sh | bash -s -- --version v0.1.0 --extras agents,vision --dry-run
 ```
 
-The script installs uv if needed, then the release wheel with `uv tool install`, and finally reports missing runtime tools (ffmpeg, `ffmpeg-full` for libass text, apple/container, Rosetta) with the commands to install them; it installs none of them itself. If the tap is unreachable it falls back to the private source repo through `gh auth login` or `GITHUB_TOKEN`.
+It installs uv if needed, then the release wheel with `uv tool install`, and finally reports missing runtime tools (ffmpeg, `ffmpeg-full` for libass text, apple/container, Rosetta) with the commands to install them; it installs none of them itself. While the repo is private the raw URL 404s; fetch the script through your `gh` login instead (the script then uses `gh release download` too):
 
-`EDITZ_TAP`, `EDITZ_REPO` and `EDITZ_RELEASE_URL` override the tap, fallback repo and download base; `install.sh --help` lists everything.
+```bash
+gh api repos/beprajwal/editz/contents/install.sh -H "Accept: application/vnd.github.raw" | bash
+```
+
+`EDITZ_REPO` and `EDITZ_RELEASE_URL` override the repo and download base; `install.sh --help` lists everything.
 
 **From a release wheel**
 
 ```bash
-gh release download v0.1.0 --repo beprajwal/editz --pattern '*.whl'   # or from the tap: gh release download editz-v0.1.0 --repo beprajwal/homebrew-tap
+gh release download v0.1.0 --repo beprajwal/editz --pattern '*.whl'
 uv tool install ./editz-0.1.0-py3-none-any.whl            # add extras: "editz[agents] @ ./editz-0.1.0-py3-none-any.whl"
 ```
 
@@ -172,7 +175,7 @@ uv sync --extra agents && uv run editz --version
 
 Notes for an installed wheel: projects, music, models, luts and fonts default to the current directory (a checkout uses the repo root). `editz build-image` needs your own Insta360 SDK files: `editz build-image --vendor <dir>` (or `[paths] vendor_dir` in `config.toml`); the directory holds `mediasdk.deb`, `metadatasdk/` and `mediasdk-dev/include/` as produced by `scripts/vendor-sdks.sh`.
 
-The Homebrew formula (`packaging/homebrew/editz.rb.tmpl`, rendered by `scripts/render-formula.sh`) installs editz and its PyPI wheels into a libexec virtualenv with `uv pip`, since building librosa/numba/pyarrow as Homebrew resources is impractical; it needs network at install time.
+Homebrew is not active yet: the tap is `https://github.com/beprajwal/homebrew-tap` but stays empty until the release sources are public (or the tap uses token auth). Once published: `brew install beprajwal/tap/editz`. The formula template is `packaging/homebrew/editz.rb.tmpl`; `scripts/render-formula.sh vX.Y.Z` fills in the url and sha256 for `Formula/editz.rb`.
 
 ## Development
 
@@ -197,7 +200,7 @@ scripts/release.sh minor        # or major | patch | X.Y.Z; add --push to push m
 git push origin main vX.Y.Z     # what the script prints otherwise
 ```
 
-The script bumps `editz/__init__.py` (the single version source), rolls `[Unreleased]` into a dated section, commits `release: vX.Y.Z` and tags it. Pushing the tag runs `.github/workflows/release.yml`: it checks the tag equals the package version, runs the tests, `uv build`s, and creates the GitHub Release with the wheel, sdist, `install.sh` and the changelog section as notes, then publishes the same files to the tap release `editz-vX.Y.Z` and updates the tap's `Formula/editz.rb` and `install.sh` (needs the `TAP_GITHUB_TOKEN` secret: a fine-grained PAT with Contents read/write on `beprajwal/homebrew-tap` only; `gh secret set TAP_GITHUB_TOKEN -R beprajwal/editz`; without it that step is skipped; publish by hand with `GH_TOKEN=$(gh auth token) scripts/publish-tap.sh vX.Y.Z`). CI (`ci.yml`) runs the tests on Linux for every PR.
+The script bumps `editz/__init__.py` (the single version source), rolls `[Unreleased]` into a dated section, commits `release: vX.Y.Z` and tags it. Pushing the tag runs `.github/workflows/release.yml`: it checks the tag equals the package version, runs the tests, `uv build`s, and creates the GitHub Release with the wheel, sdist, `install.sh` and the changelog section as notes. CI (`ci.yml`) runs the tests on Linux for every PR.
 
 Brand assets live in `docs/assets/`: `logo.svg`, `banner.svg` (README header), `cover.svg`, and `social-preview.png` (1280×640, for GitHub's social preview).
 
