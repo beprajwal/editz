@@ -37,10 +37,20 @@ files+=("$root/install.sh")
 notes_args=(--notes "editz ${tag}: standalone binaries for macOS arm64 and Linux x86_64/arm64, plus install.sh.")
 [ -z "$notes" ] || notes_args=(--notes-file "$notes")
 
+# vX.Y.Z-rc1 and friends: a prerelease on the tap; the stable formula, install.sh and README stay untouched, and
+# install.sh's "latest" never picks a prerelease (an explicit --version vX.Y.Z-rc1 still works).
+pre=()
+case "$tag" in *-*) pre=(--prerelease) ;; esac
+
 if gh release view "$rtag" --repo "$tap" >/dev/null 2>&1; then
   gh release upload "$rtag" "${files[@]}" --repo "$tap" --clobber
 else
-  gh release create "$rtag" "${files[@]}" --repo "$tap" --title "editz ${tag}" "${notes_args[@]}"
+  gh release create "$rtag" "${files[@]}" --repo "$tap" --title "editz ${tag}" "${pre[@]}" "${notes_args[@]}"
+fi
+
+if [ "${#pre[@]}" -gt 0 ]; then
+  echo "prerelease ${tag}: published the release assets only; Formula/editz.rb and install.sh unchanged"
+  exit 0
 fi
 
 work="$(mktemp -d)"

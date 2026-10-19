@@ -10,3 +10,6 @@ container/vendor/
 .pytest_cache/
 .shimbin/
 models/
+build/
+dist/
+dist-bin/
