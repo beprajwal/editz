@@ -8,7 +8,11 @@ permissions:
   contents: write
 
 jobs:
+  binaries:
+    uses: ./.github/workflows/binary.yml
+
   release:
+    needs: binaries
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4.2.2
@@ -30,11 +34,32 @@ jobs:
         run: uv sync --locked --extra agents && uv run pytest -q
       - name: Build
         run: uv build
+      - uses: actions/download-artifact@v8.0.2
+        with:
+          pattern: binary-*
+          path: dist-bin
+          merge-multiple: true
       - name: Create GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           prerelease=""
           case "${GITHUB_REF_NAME}" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "${GITHUB_REF_NAME}" dist/*.whl dist/*.tar.gz install.sh \
+          gh release create "${GITHUB_REF_NAME}" dist/*.whl dist/*.tar.gz dist-bin/* install.sh \
             --title "${GITHUB_REF_NAME}" --notes-file release-notes.md ${prerelease}
+      - name: Publish binaries and formula to the Homebrew tap
+        env:
+          TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
+        run: |
+          if [ -z "${TAP_GITHUB_TOKEN}" ]; then
+            cat <<'EOF'
+          TAP_GITHUB_TOKEN is not set, so the Homebrew tap step is skipped (the editz release above succeeded).
+          To enable it: create a fine-grained PAT limited to beprajwal/homebrew-tap with Repository permissions
+          "Contents: Read and write" (Metadata: read is implied), then run:
+            gh secret set TAP_GITHUB_TOKEN -R beprajwal/editz
+          Publish this version by hand with the three binary tarballs and their .sha256 files in a directory:
+            GH_TOKEN=$(gh auth token) scripts/publish-tap.sh <tag> --dist <dir>
+          EOF
+            exit 0
+          fi
+          GH_TOKEN="${TAP_GITHUB_TOKEN}" scripts/publish-tap.sh "${GITHUB_REF_NAME}" --dist dist-bin --notes release-notes.md

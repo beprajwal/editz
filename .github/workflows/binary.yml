@@ -1,0 +1,59 @@
+name: Binaries
+
+# Standalone (Nuitka) builds. Runs on PRs that touch packaging or code, and is reused by the release workflow.
+on:
+  pull_request:
+    paths:
+      - "editz/**"
+      - "pyproject.toml"
+      - "uv.lock"
+      - "scripts/build-binary.sh"
+      - "tests/test_binary.py"
+      - ".github/workflows/binary.yml"
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: binary (${{ matrix.target }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: macos-arm64, runner: macos-14 }
+          # Older glibc (2.35) so the binaries run on current LTS distros.
+          - { target: linux-x86_64, runner: ubuntu-22.04 }
+          - { target: linux-arm64, runner: ubuntu-22.04-arm }
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - name: Install build tools and ffmpeg (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends build-essential patchelf ccache ffmpeg
+      - name: Install ffmpeg (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ffmpeg ffmpeg-full
+      - uses: astral-sh/setup-uv@v6.8.0
+        with:
+          enable-cache: true
+      - uses: actions/cache@v6.1.0
+        with:
+          path: |
+            ~/.cache/Nuitka
+            ~/Library/Caches/Nuitka
+          key: nuitka-${{ matrix.target }}-${{ hashFiles('uv.lock', 'scripts/build-binary.sh') }}
+          restore-keys: nuitka-${{ matrix.target }}-
+      - name: Build
+        run: scripts/build-binary.sh --out dist-bin
+      - name: Smoke-test the binary (from outside the checkout)
+        run: |
+          uv sync --locked
+          tar -xzf dist-bin/editz-v*-${{ matrix.target }}.tar.gz -C "$RUNNER_TEMP"
+          EDITZ_BIN="$(echo "$RUNNER_TEMP"/editz-v*-${{ matrix.target }}/editz-bin)" uv run pytest -q -m binary tests/test_binary.py
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: binary-${{ matrix.target }}
+          path: dist-bin/*
+          if-no-files-found: error
