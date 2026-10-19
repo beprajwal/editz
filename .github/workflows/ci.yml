@@ -31,3 +31,9 @@ jobs:
         run: uv sync --locked ${{ matrix.extras }}
       - name: Test
         run: uv run pytest -q
+
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.2.2
+      - run: shellcheck install.sh scripts/*.sh
