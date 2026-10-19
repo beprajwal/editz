@@ -1,0 +1,27 @@
+CHANGELOG.md
+  s_e84bd860941f2b::t_fe4c0701bfa603 12
+README.md
+  s_e84bd860941f2b::t_edc24792bc95ab 210,213-214
+docs/RELEASING.md
+  s_e84bd860941f2b::t_d75338a15011ff 1-110
+scripts/release.sh
+  s_e84bd860941f2b::t_6ce305957363e8 3,5,20,26-31,48,54,60,89,96,124-127,171-210
+tests/test_release_local.py
+  s_e84bd860941f2b::t_d36ec3df69e787 248-301
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4dbbf29f5ed87b2862bee71598a1bf52824d2121",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
