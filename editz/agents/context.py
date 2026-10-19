@@ -86,7 +86,8 @@ class RunOptions:
                                                 for m in self.must],
                 "look": self.look, "font": list(self.font) if self.font else None,
                 "captions": self.captions.model_dump() if isinstance(self.captions, Point) else self.captions,
-                "music": self.music, "platforms": self.platforms, "platform": self.platform}
+                "music": self.music, "platforms": self.platforms, "platform": self.platform,
+                "aspects": list(self.aspects)}
 
     @classmethod
     def from_json(cls, data: dict) -> "RunOptions":
@@ -142,24 +143,33 @@ class RunContext:
 
     @classmethod
     def reopen(cls, project: Project, cfg: Config, opts: RunOptions, run_dir: Path, sources: list[str],
-               platforms: list[str]) -> "RunContext":
-        """The run a call file belongs to, in another process (`editz mcp-serve`): no runner, no ledger."""
-        return cls(project, cfg, opts, None, None, run_dir, list(sources), list(platforms))
+               platforms: list[str], aspects: list[str] | None = None,
+               outputs: dict[str, list[str]] | None = None) -> "RunContext":
+        """The run a call file belongs to, in another process (`editz mcp-serve`): no runner, no ledger. A call
+        file written before Plan 5 has no aspects/outputs: 9:16 with the run's platforms."""
+        aspects = list(aspects or [cfg.output.default_aspect])
+        outputs = {a: list(n) for a, n in (outputs or {aspects[0]: list(platforms)}).items()}
+        return cls(project, cfg, opts, None, None, run_dir, list(sources), list(platforms), aspects, outputs)
 
     def scope(self) -> dict:
         """What reopen() needs, as JSON: written into every call file (editz/agents/callfile.py)."""
         return {"project": str(self.project.root), "run_dir": str(self.run_dir),
                 "config": self.cfg.model_dump(mode="json"), "options": self.opts.to_json(),
-                "sources": list(self.sources), "platforms": list(self.platforms)}
+                "sources": list(self.sources), "platforms": list(self.platforms),
+                "aspects": list(self.aspects), "outputs": {a: list(n) for a, n in self.outputs.items()}}
+
+    def tool_context(self, out_dir: Path, budget: ImageBudget) -> ToolContext:
+        """Tools see the run's own format and its platforms (Plan 5); the same in-process and in mcp-serve."""
+        main = self.aspects[0] if self.aspects else self.cfg.output.default_aspect
+        return ToolContext(self.project, self.cfg, out_dir, budget, list(self.outputs.get(main, self.platforms)),
+                           main)
 
     def agent(self, name: str) -> AgentConfig:
         return getattr(self.cfg.agents, name)
 
     def tools(self, budget: ImageBudget) -> ToolContext:
         self._tool_sets += 1  # one folder per tool set: file counters restart per set, so nothing is overwritten
-        main = self.aspects[0] if self.aspects else self.cfg.output.default_aspect
-        return ToolContext(self.project, self.cfg, self.run_dir / "tools" / f"{self._tool_sets:03d}", budget,
-                           list(self.outputs.get(main, self.platforms)), main)
+        return self.tool_context(self.run_dir / "tools" / f"{self._tool_sets:03d}", budget)
 
     def request(self, agent: str, prompt: str, stage: str, reel: int | None, content: list[Block], output,
                 submit_help: str, tools: list[ToolSpec] | None = None, check=None,

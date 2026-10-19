@@ -28,7 +28,7 @@ TITLES = {"scout": "Scout", "director": "Director", "colorist": "Colorist", "cam
 WHAT = {"scout": "scores candidate moments from their keyframes",
         "director": "plans the reels: clips, beat-synced cuts, hook and captions, music and fonts",
         "colorist": "picks the base colour per clip (pass 1) or three looks (pass 2)",
-        "cameraman": "frames each clip's 9:16 view inside the stitched 360° frames",
+        "cameraman": "frames each clip inside the stitched 360° frames (9:16 by default, every output format)",
         "qa": "checks the draft's sampled frames and reports issues per stage"}
 
 

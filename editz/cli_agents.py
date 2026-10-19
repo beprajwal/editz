@@ -17,6 +17,7 @@ from editz.agents.sdk import SdkRunner
 from editz.agents.select import AGENTS, RUNNERS, RoutedRunner, make_runner, resolve
 from editz.agents.usage import BudgetExceeded
 from editz.cli import ProjectArg, _fail, _load_config, _project, app
+from editz.aspects import parse_aspects
 from editz.cli_reel import parse_captions, parse_formats
 from editz.config import configured_prices, luts_root, music_root
 from editz.library import LibraryError, load_entry
@@ -91,6 +92,7 @@ def saved_flags(saved: dict) -> dict:
             "font": ",".join(o["font"]) if o.get("font") else None,
             "captions": f"{cap['x']:g},{cap['y']:g}" if isinstance(cap, dict) else cap, "music": o["music"],
             "platforms": o["platforms"], "platform": o["platform"], "auto": True if o["auto"] else None,
+            "aspects": ",".join(o.get("aspects") or []) or None,
             "runner": saved.get("runner"), "budget_usd": saved.get("budget_usd")}
 
 
@@ -99,6 +101,8 @@ def _same(key: str, a, b) -> bool:
         return b is not None and float(a) == float(b)
     if key == "font":
         return b is not None and _font(a) == _font(b)
+    if key == "aspects":  # "9:16, 16:9" and "9:16,16:9" are the same formats
+        return b is not None and parse_aspects(a) == parse_aspects(b)
     return a == b
 
 
@@ -158,12 +162,12 @@ def run_cmd(
             raise _fail("--resume carries on where the run stopped; it can't be combined with --from", 2)
         given = {"length": length, "reels": reels, "use": use or None, "must": must or None, "look": look,
                  "font": font, "captions": captions, "music": music, "platforms": platforms, "platform": platform,
-                 "auto": True if auto else None, "runner": runner, "budget_usd": budget_usd}
+                 "auto": True if auto else None, "runner": runner, "budget_usd": budget_usd, "aspects": aspects}
         r = resumed(project, given, override_options)
         length, reels, use, must, look, font, captions = (r["length"], r["reels"], r["use"], r["must"], r["look"],
                                                           r["font"], r["captions"])
         music, platforms, platform, auto = r["music"], r["platforms"], r["platform"], bool(r["auto"])
-        runner, budget_usd = r["runner"], r["budget_usd"]
+        runner, budget_usd, aspects = r["runner"], r["budget_usd"], r["aspects"]
     if budget_usd is not None:
         cfg = cfg.model_copy(update={"agents": cfg.agents.model_copy(update={"max_usd_per_run": budget_usd})})
     opts = _options(cfg, project, from_stage, auto, length, reels, use, must, look, font, captions, music,

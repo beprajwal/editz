@@ -25,7 +25,6 @@ from editz.agents.binding import Binding, bind
 from editz.agents.callfile import CallFile, read_call
 from editz.agents.context import RunContext, RunOptions
 from editz.agents.runner import SUBMIT, ImageBudget, Submission, ToolResult, ToolSpec
-from editz.agents.tools import ToolContext
 from editz.config import Config
 from editz.fsutil import write_json
 from editz.project import load_project
@@ -125,7 +124,7 @@ def reopen(cf: CallFile) -> RunContext:
     project = load_project(root.parent, str(root))
     cfg = Config.model_validate(sc["config"])
     return RunContext.reopen(project, cfg, RunOptions.from_json(sc["options"]), Path(sc["run_dir"]), sc["sources"],
-                             sc["platforms"])
+                             sc["platforms"], sc.get("aspects"), sc.get("outputs"))
 
 
 class ServedCall:
@@ -134,8 +133,7 @@ class ServedCall:
         self.cf = cf or read_call(workdir)
         self.ctx = reopen(self.cf)
         self.budget = ImageBudget(self.cf.max_images - self.cf.prompt_images)
-        tctx = ToolContext(self.ctx.project, self.ctx.cfg, workdir / "tools" / f"session-{self.cf.session}",
-                           self.budget, list(self.ctx.platforms))
+        tctx = self.ctx.tool_context(workdir / "tools" / f"session-{self.cf.session}", self.budget)
         self.bound = bind(self.ctx, tctx, Binding.from_json(self.cf.binding))
         self.sub = Submission(self.bound.output, self.bound.check)
         self.replayed = 0
