@@ -8,6 +8,14 @@ what it saw), and reused while the basis matches, so a re-run is repeatable; `re
 --replace-text, the QA loop's re-placement) always places again. Then the text colour and style come from the
 worst-case background behind the final box over the same frames (Plan 2c's contrast.pick), and the cue
 becomes one ASS event with its entry animation. Rendering is compose's job (libass).
+
+Output formats (Plan 5): compose builds the captions once per format, on that format's own textless video,
+safe rect and subject boxes (the subjects projected through that format's lens and camera path), so nothing is
+stretched from 9:16. A format's auto placement is kept in the cue's `placed` (the plan's own format) or
+`placements[<format>]` (the others). Every size is derived from the format's OWN frame, never from another
+format's: an explicit style size is px at a 1080 short side (the 1080x1920 reference frame) and, like the role
+defaults and minimums, scales with the frame's short side (ass.reference_height). So resizing one format never
+changes another's text, and a format's fingerprint (its frame size) covers everything its text depends on.
 """
 import hashlib
 import json
@@ -19,7 +27,8 @@ from pathlib import Path
 import numpy as np
 
 from editz import ass
-from editz.camera import poses_for
+from editz.aspects import DEFAULT_ASPECT
+from editz.camera import path_for, poses_for
 from editz.config import Config
 from editz.contrast import pick
 from editz.edit import CameraFile, CameraPath, Placed, Point, ReelPlan
@@ -69,13 +78,14 @@ def load_tracks(project: Project, path: CameraPath) -> tuple[list[SubjectTrack],
 
 
 def subject_lookup(project: Project, camera: CameraFile, inputs: list[ClipInput], timings: list[ClipTiming],
-                   frame: tuple[int, int], step: float = 0.01) -> Subjects:
-    """reel time -> subject boxes in the reframed frame (through each clip's per-frame camera poses)."""
+                   frame: tuple[int, int], step: float = 0.01, aspect: str = DEFAULT_ASPECT) -> Subjects:
+    """reel time -> subject boxes in one format's reframed frame (through the per-frame poses of the camera path
+    that format follows)."""
     per_clip = []
     for inp, tm in zip(inputs, timings):
         path = camera.clips[inp.clip.id]
         tracks, fps = load_tracks(project, path)
-        poses = poses_for(path, frame_times(inp), float(inp.rate), step) if tracks else []
+        poses = poses_for(path_for(path, aspect), frame_times(inp), float(inp.rate), step) if tracks else []
         per_clip.append((tm, inp, tracks, fps, poses))
 
     def at(t: float) -> tuple[Box, ...]:
@@ -115,7 +125,8 @@ def _basis(**parts) -> str:
 def build_captions(plan: ReelPlan, cfg: Config, fonts_root: Path, video: Path, video_fingerprint: str,
                    duration_s: float, rect: SafeRect, frame: tuple[int, int], subjects: Subjects,
                    mode: str | Point | None = None, replace: bool = False, run: BytesRunner = run_bytes,
-                   track_shas: dict | None = None) -> Captions:
+                   track_shas: dict | None = None, aspect: str | None = None) -> Captions:
+    aspect = aspect or plan.aspect
     if not plan.cues:
         return Captions(ass.document(frame, {}, []), [], {}, [])
     try:
@@ -125,7 +136,7 @@ def build_captions(plan: ReelPlan, cfg: Config, fonts_root: Path, video: Path, v
         raise CaptionError(str(e)) from e
     pc = cfg.placement
     w, h = frame
-    aw = pc.analysis_width
+    aw = max(16, round(pc.analysis_width * w / min(w, h) / 2) * 2)  # analysis_width is for the short side
     ah = max(2, round(aw * h / w / 2) * 2)
     styles: dict[str, tuple[str, float, bool, ass.TextStyle]] = {}
     events: list[ass.Event] = []
@@ -145,8 +156,9 @@ def build_captions(plan: ReelPlan, cfg: Config, fonts_root: Path, video: Path, v
         if not fpath.is_file():
             raise CaptionError(f"font file missing: {fpath} (run `editz fonts sync`)")
         metrics = ass.load_metrics(fpath)
-        size = st.size or ass.default_size(cue.role, ass.reference_height(frame))
-        floor = ass.min_size(cue.role, ass.reference_height(frame))
+        ref = ass.reference_height(frame)
+        size = round(st.size * ref / ass.REFERENCE_HEIGHT) if st.size else ass.default_size(cue.role, ref)
+        floor = ass.min_size(cue.role, ref)
         if size < floor:
             raise CaptionError(f"{cue.role} text must be at least {floor} px at this frame height (got {size})")
         cap = round(MAX_SIZE_FRACTION * h)
@@ -179,9 +191,9 @@ def build_captions(plan: ReelPlan, cfg: Config, fonts_root: Path, video: Path, v
                            max_width=max_width, file=file.sha256, tracks=track_shas or {}, placement=pc.model_dump(mode="json"),
                            obstacles=[[round(v, 1) for v in b] for b in obstacles],
                            previous=list(previous.key) if previous is not None and cue.role == "caption" else None)
-            if cue.placed is not None and cue.placed.basis == basis and not replace:
-                spot = Spot(cue.placed.x, cue.placed.y, cue.placed.align, lay((cue.placed.x, cue.placed.y),
-                                                                              cue.placed.align))
+            old = plan.placed_in(cue, aspect)
+            if old is not None and old.basis == basis and not replace:
+                spot = Spot(old.x, old.y, old.align, lay((old.x, old.y), old.align))
                 scored, reused = score(spot, samples, frame, pc, cfg.text.min_contrast), True
             else:
                 scored = choose(spots(lay, rect, frame, cue.role, pc.rows, align), samples, frame, pc, cue.role,

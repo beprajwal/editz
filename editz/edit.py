@@ -218,7 +218,8 @@ class CueStyle(BaseModel):
 
     font: Literal["display", "body"]  # which font of the reel's pair
     preset: Literal["auto", "outline", "shadow", "box"] = "auto"  # auto: outline, or a box when contrast is low
-    size: Annotated[int, Field(ge=8, le=400)] | None = None  # px at the output height (default: Plan 2c's per role)
+    # px at a 1080 short side (the 1080x1920 frame); each format scales it with its own short side (Plan 5)
+    size: Annotated[int, Field(ge=8, le=400)] | None = None  # default: Plan 2c's per role
     weight: Annotated[int, Field(ge=100, le=900)] | None = None
     animation: Literal["none", "pop", "slide", "fade", "typewriter"] = "none"
 
