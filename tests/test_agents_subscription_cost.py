@@ -86,8 +86,18 @@ def test_billing_is_detected_from_the_logins_status():
     assert mk().auth("codex") == "subscription" and mk().auth("codex") == "api_key"
 
 
-def test_make_runner_hands_the_detected_billing_and_the_right_prices():
+def test_make_runner_hands_the_detected_billing_and_the_right_prices(tmp_path, monkeypatch):
+    import os
+
     from editz.agents.select import Probe, make_runner
+
+    bin_dir = tmp_path / "bin"  # fake CLIs on an isolated PATH: the runners look their executable up
+    bin_dir.mkdir()
+    for name in ("claude", "codex"):
+        (bin_dir / name).write_text("#!/bin/sh\nexit 0\n")
+        (bin_dir / name).chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ.get("PATH", ""))
+    monkeypatch.setenv("HOME", str(tmp_path))  # and no CLI from the host's usual install folders
 
     cfg = Config()  # the default price table, not set by the user
 
