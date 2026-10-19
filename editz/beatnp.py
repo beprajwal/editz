@@ -5,6 +5,8 @@ The same recipe as librosa's default beat tracker, so results are comparable:
   (Slaney mel scale, 128 bands, 2048-point FFT, 512 hop);
 - tempo: autocorrelation of the onset envelope over 8.9 s windows, averaged, weighted by a log-normal prior
   centred on 120 BPM (1 octave wide), parabolic peak refinement;
+- octave correction (issue #56): halve or double the estimate towards 110 BPM when the onsets half-way between
+  the beats say so (octave_correct);
 - beats: Ellis (2007) dynamic programming with a tightness-100 log-ratio penalty, then weak beats trimmed at both ends.
 Frame t is centred on sample t * hop (reflect padding), as in librosa.
 """
@@ -14,6 +16,7 @@ N_FFT = 2048
 N_MELS = 128
 RMS_FRAME = 2048
 TIGHTNESS = 100.0
+LOCAL_STD_OCTAVES = 0.5
 
 
 def _hz_to_mel(f: np.ndarray) -> np.ndarray:
@@ -145,14 +148,21 @@ def tempo_curve(onset: np.ndarray, sr: int, hop: int, global_bpm: float, win: in
     centers, bpms = [], []
     for s in range(0, n - win + 1, step):
         ac = _autocorr(onset[s:s + win])
-        b = _bpm_from_autocorr(ac, sr, hop, start_bpm, std_octaves, 40.0, 240.0) if ac is not None else 0.0
+        # local windows lean on the global tempo (a 0.35-octave prior around it): a breakdown or a busy fill must not
+        # read as 4/3 or 2/3 of the tempo (Funkorama's intro did), while a real change (120 -> 150) still wins
+        b = (_bpm_from_autocorr(ac, sr, hop, global_bpm, LOCAL_STD_OCTAVES, 40.0, 240.0) if ac is not None
+             else 0.0)
+        while b > 0 and b > global_bpm * 1.414:  # the same octave as the (octave-corrected) global tempo
+            b /= 2
+        while b > 0 and b < global_bpm / 1.414:
+            b *= 2
         if b > 0:
             centers.append(s + win // 2)
             bpms.append(b)
     if len(bpms) < 3:
         return None
     arr = np.array(bpms)
-    smooth = np.array([np.median(arr[max(0, i - 1):i + 2]) for i in range(len(arr))])
+    smooth = np.array([np.median(arr[max(0, i - 2):i + 3]) for i in range(len(arr))])
     curve = np.interp(np.arange(n), centers, smooth)
     if float(np.max(np.abs(curve / global_bpm - 1.0))) <= 0.04:
         return None
@@ -215,10 +225,64 @@ def track_beats(onset: np.ndarray, bpm: float | np.ndarray, sr: int, hop: int,
     return frames
 
 
+OCTAVE_CENTRE_BPM = 110.0  # where a short-form edit wants its beat: walking-to-dancing tempo
+OCTAVE_RANGE = (55.0, 210.0)
+SUBDIVISION_RATIO = 0.85  # halve only when the off-beats are weaker than this share of the beats (a subdivision)
+DOUBLE_RATIO = 0.5  # double only when the in-between onsets reach this share (beats 2 and 4 under-read as off-beats)
+
+
+def _strength_at(onset: np.ndarray, frames: np.ndarray) -> np.ndarray:
+    n = len(onset)
+    return np.array([onset[max(0, f - 2):min(n, f + 3)].max() for f in frames if 0 <= f < n])
+
+
+def offbeat_ratio(onset: np.ndarray, bpm: float, sr: int, hop: int) -> float | None:
+    """Track beats at `bpm` and compare the onsets half-way between them with the onsets on them (medians):
+    ~1 when the half-way points are beats too (the tempo is really twice this), well under 1 when they are a
+    weaker subdivision or empty. None when the grid is too short to tell."""
+    frames = track_beats(onset, bpm, sr, hop)
+    if len(frames) < 8:
+        return None
+    on = _strength_at(onset, frames)
+    off = _strength_at(onset, (frames[:-1] + frames[1:]) // 2)
+    med_on = float(np.median(on))
+    return float(np.median(off)) / med_on if med_on > 1e-12 else None
+
+
+def _octaves_from_centre(bpm: float) -> float:
+    return abs(float(np.log2(bpm / OCTAVE_CENTRE_BPM)))
+
+
+def octave_correct(onset: np.ndarray, bpm: float, sr: int, hop: int) -> tuple[float, str]:
+    """Fix a tempo estimate that is off by an octave (issue #56: Funkorama, ~100 BPM, came out 200.8).
+
+    The autocorrelation can't tell a beat from its eighth notes when the eighths are busy, so the two candidates
+    next to the estimate are weighed on the beat grid itself:
+    - halve (T -> T/2) when T/2 is nearer the 110 BPM centre AND, on the T/2 grid, the in-between onsets are
+      clearly weaker than the beats (median ratio < 0.85): the fast pulse is a subdivision;
+    - double (T -> 2T) when 2T is nearer the centre AND there are real onsets in between (ratio >= 0.5; a snare on
+      2 and 4 under a kick on 1 and 3 reads about 0.6): the estimate locked onto every other beat.
+    Both sides need the prior: a 120 BPM drum loop's half grid also reads ~0.75, but 60 is further from 110.
+    A tempo whose alternative is outside 55-210 BPM, or whose evidence is ambiguous, is kept as it is."""
+    lo, hi = OCTAVE_RANGE
+    if bpm <= 0:
+        return bpm, "none"
+    half, double = bpm / 2, bpm * 2
+    if half >= lo and _octaves_from_centre(half) < _octaves_from_centre(bpm):
+        r = offbeat_ratio(onset, half, sr, hop)
+        if r is not None and r < SUBDIVISION_RATIO:
+            return half, f"halved (off-beats at {r:.2f} of the beats)"
+    if double <= hi and _octaves_from_centre(double) < _octaves_from_centre(bpm):
+        r = offbeat_ratio(onset, bpm, sr, hop)
+        if r is not None and r >= DOUBLE_RATIO:
+            return double, f"doubled (in-between onsets at {r:.2f} of the beats)"
+    return bpm, "kept"
+
+
 def analyse_audio(y: np.ndarray, sr: int, hop: int) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
-    """(onset envelope, beat frames, rms per frame, tempo estimate in BPM)."""
+    """(onset envelope, beat frames, rms per frame, tempo estimate in BPM, octave-corrected)."""
     onset = onset_strength(y, sr, hop)
-    bpm = estimate_bpm(onset, sr, hop)
+    bpm, _how = octave_correct(onset, estimate_bpm(onset, sr, hop), sr, hop)
     if bpm <= 0:
         return onset, np.array([], dtype=int), rms(y, hop), bpm
     curve = tempo_curve(onset, sr, hop, bpm)
