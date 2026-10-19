@@ -1,89 +1,197 @@
 #!/usr/bin/env bash
 # Cut a release: bump the version, roll CHANGELOG [Unreleased] into a dated section, commit and tag.
-# Usage: scripts/release.sh <major|minor|patch|X.Y.Z> [--push]
-# If X.Y.Z already is the package version and CHANGELOG has that section, only the tag is created.
+#   scripts/release.sh <major|minor|patch|X.Y.Z> [--push | --local-publish]
+# --push           push main and the tag (GitHub Actions' release workflow is manual-only now).
+# --local-publish  the whole release from this machine: validate -> tag -> push -> private GitHub release ->
+#                  public tap release -> tap formula. See usage().
+# If X.Y.Z already is the package version and CHANGELOG has that section, no bump commit is made.
+# Environment (injectable for tests): EDITZ_GH (gh), EDITZ_GIT (git), EDITZ_UV (uv), EDITZ_CI_LOCAL (the local CI
+# script), EDITZ_REQUIRE (comma-separated platforms that MUST have a validated binary, e.g. macos-arm64,linux-arm64).
 set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: scripts/release.sh <major|minor|patch|X.Y.Z> [--push]
+Usage: scripts/release.sh <major|minor|patch|X.Y.Z> [--push | --local-publish]
 
 Refuses on a dirty tree, outside main, or when main is behind origin/main.
 Bumps editz/__init__.py, moves CHANGELOG.md [Unreleased] into "[X.Y.Z] - <date>",
 commits "release: vX.Y.Z" and tags vX.Y.Z. Prints the push command; --push runs it.
+
+--local-publish (needs gh authenticated for the source repo and the tap):
+  1. bump + commit locally (no tag yet)
+  2. validate: scripts/ci-local.sh --binaries (macOS + Linux suites, shellcheck, binary builds + smoke tests),
+     wheel + sdist build, dist/validated.json listing exactly the artifacts that were built AND smoke-tested.
+     Any failure stops here and undoes the bump commit: nothing is tagged or published.
+  3. tag, push main + tag
+  4. private GitHub release (wheel, sdist, install.sh, binaries, checksums, validated.json)
+  5. public tap release editz-vX.Y.Z and Formula/editz.rb, install.sh, README.md (validated platforms only)
+Every step is idempotent: re-running after a partial failure resumes instead of duplicating releases.
 EOF
 }
 
 die() { echo "error: $*" >&2; exit 1; }
 
-bump=""
-push=0
-for arg in "$@"; do
-  case "$arg" in
-    -h|--help) usage; exit 0 ;;
-    --push) push=1 ;;
-    -*) usage >&2; die "unknown option: $arg" ;;
-    *) [ -z "$bump" ] || die "only one version argument allowed"; bump="$arg" ;;
+main() {
+  local bump="" push=0 local_publish=0 arg
+  for arg in "$@"; do
+    case "$arg" in
+      -h|--help) usage; exit 0 ;;
+      --push) push=1 ;;
+      --local-publish) local_publish=1 ;;
+      -*) usage >&2; die "unknown option: $arg" ;;
+      *) [ -z "$bump" ] || die "only one version argument allowed"; bump="$arg" ;;
+    esac
+  done
+  [ -n "$bump" ] || { usage >&2; exit 2; }
+  [ "$push" = 0 ] || [ "$local_publish" = 0 ] || die "--push and --local-publish are exclusive (--local-publish pushes)"
+
+  local root git="${EDITZ_GIT:-git}" gh="${EDITZ_GH:-gh}" uv="${EDITZ_UV:-uv}"
+  root="$(cd "$(dirname "$0")/.." && pwd)"
+  cd "$root"
+  local init="editz/__init__.py" changelog="CHANGELOG.md"
+
+  [ -z "$("$git" status --porcelain)" ] || die "working tree is not clean"
+  [ "$("$git" rev-parse --abbrev-ref HEAD)" = "main" ] || die "not on main"
+  "$git" fetch --quiet origin main
+  [ "$("$git" rev-list --count HEAD..origin/main)" = "0" ] || die "main is behind origin/main; pull first"
+
+  local current major minor patch new tag
+  current="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' "$init")"
+  [[ "$current" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || die "cannot parse current version '$current'"
+  major="${BASH_REMATCH[1]}"; minor="${BASH_REMATCH[2]}"; patch="${BASH_REMATCH[3]}"
+  case "$bump" in
+    major) new="$((major + 1)).0.0" ;;
+    minor) new="${major}.$((minor + 1)).0" ;;
+    patch) new="${major}.${minor}.$((patch + 1))" ;;
+    *)
+      [[ "$bump" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "not major|minor|patch|X.Y.Z: $bump"
+      new="$bump"
+      ;;
   esac
-done
-[ -n "$bump" ] || { usage >&2; exit 2; }
+  tag="v${new}"
 
-root="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$root"
-init="editz/__init__.py"
-changelog="CHANGELOG.md"
+  # A resumed --local-publish: HEAD already is the unpushed release commit for this very version.
+  local resuming=0
+  if [ "$local_publish" = 1 ] && [ "$new" = "$current" ] \
+      && [ "$("$git" log -1 --format=%s)" = "release: ${tag}" ]; then
+    resuming=1
+  fi
+  if [ "$resuming" = 0 ]; then
+    [ "$("$git" rev-list --count origin/main..HEAD)" = "0" ] || die "main has unpushed commits; push or reset first"
+  fi
+  if [ "$resuming" = 0 ] && [ "$local_publish" = 0 ]; then
+    if "$git" rev-parse -q --verify "refs/tags/${tag}" > /dev/null; then die "tag ${tag} already exists"; fi
+  fi
 
-[ -z "$(git status --porcelain)" ] || die "working tree is not clean"
-[ "$(git rev-parse --abbrev-ref HEAD)" = "main" ] || die "not on main"
-git fetch --quiet origin main
-[ "$(git rev-list --count HEAD..origin/main)" = "0" ] || die "main is behind origin/main; pull first"
-[ "$(git rev-list --count origin/main..HEAD)" = "0" ] || die "main has unpushed commits; push or reset first"
+  local base_head created_commit=0
+  base_head="$("$git" rev-parse HEAD)"
+  if [ "$new" = "$current" ]; then
+    "$root/scripts/changelog-section.sh" "$new" > /dev/null || die "version is already ${new} but CHANGELOG has no section for it"
+    echo "version is already ${new}; no bump commit"
+  else
+    local newest unreleased today tmp
+    newest="$(printf '%s\n%s\n' "$current" "$new" | sort -V | tail -1)"
+    [ "$newest" = "$new" ] || die "${new} is lower than the current version ${current}"
+    unreleased="$(awk '/^## \[Unreleased\]/ {f=1; next} /^## \[/ {f=0} f' "$changelog")"
+    [ -n "$(printf '%s' "$unreleased" | tr -d '[:space:]')" ] || die "CHANGELOG [Unreleased] is empty; add notes first"
+    today="$(date +%Y-%m-%d)"
+    tmp="$(mktemp)"
+    awk -v v="$new" -v d="$today" '
+      /^## \[Unreleased\]/ && !done { print; print ""; print "## [" v "] - " d; done = 1; next }
+      { print }
+    ' "$changelog" > "$tmp"
+    mv "$tmp" "$changelog"
+    sed -i.bak "s/^__version__ = \".*\"$/__version__ = \"${new}\"/" "$init" && rm -f "${init}.bak"
+    "$git" add "$init" "$changelog"
+    "$git" commit -q -m "release: ${tag}"
+    created_commit=1
+  fi
 
-current="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' "$init")"
-[[ "$current" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+)$ ]] || die "cannot parse current version '$current'"
-major="${BASH_REMATCH[1]}"; minor="${BASH_REMATCH[2]}"; patch="${BASH_REMATCH[3]}"
+  if [ "$local_publish" = 1 ]; then
+    local_publish_steps "$root" "$new" "$tag" "$created_commit" "$base_head"
+    return 0
+  fi
 
-case "$bump" in
-  major) new="$((major + 1)).0.0" ;;
-  minor) new="${major}.$((minor + 1)).0" ;;
-  patch) new="${major}.${minor}.$((patch + 1))" ;;
-  *)
-    [[ "$bump" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "not major|minor|patch|X.Y.Z: $bump"
-    new="$bump"
-    ;;
-esac
-tag="v${new}"
-git rev-parse -q --verify "refs/tags/${tag}" >/dev/null && die "tag ${tag} already exists"
+  if "$git" rev-parse -q --verify "refs/tags/${tag}" > /dev/null; then die "tag ${tag} already exists"; fi
+  "$git" tag -a "$tag" -m "$tag"
+  echo "created ${tag}$([ "$created_commit" = 1 ] && echo " (commit 'release: ${tag}')")"
+  local cmd="git push origin main ${tag}"
+  if [ "$push" = 1 ]; then
+    echo "+ ${cmd}"
+    "$git" push origin main "$tag"
+  else
+    echo "push with: ${cmd}"
+  fi
+}
 
-if [ "$new" = "$current" ]; then
-  scripts/changelog-section.sh "$new" >/dev/null || die "version is already ${new} but CHANGELOG has no section for it"
-  echo "version is already ${new}; tagging only"
-  commit=0
-else
-  newest="$(printf '%s\n%s\n' "$current" "$new" | sort -V | tail -1)"
-  [ "$newest" = "$new" ] || die "${new} is lower than the current version ${current}"
-  unreleased="$(awk '/^## \[Unreleased\]/ {f=1; next} /^## \[/ {f=0} f' "$changelog")"
-  [ -n "$(printf '%s' "$unreleased" | tr -d '[:space:]')" ] || die "CHANGELOG [Unreleased] is empty; add notes first"
-  today="$(date +%Y-%m-%d)"
-  tmp="$(mktemp)"
-  awk -v v="$new" -v d="$today" '
-    /^## \[Unreleased\]/ && !done { print; print ""; print "## [" v "] - " d; done = 1; next }
-    { print }
-  ' "$changelog" > "$tmp"
-  mv "$tmp" "$changelog"
-  sed -i.bak "s/^__version__ = \".*\"$/__version__ = \"${new}\"/" "$init" && rm -f "${init}.bak"
-  git add "$init" "$changelog"
-  git commit -q -m "release: ${tag}"
-  commit=1
-fi
+# Undo the bump commit made by this run (never one from an earlier run) when validation fails.
+abort_unreleased() { # abort_unreleased <created_commit> <base_head> <message>
+  if [ "$1" = 1 ]; then "${EDITZ_GIT:-git}" reset -q --hard "$2"; echo "undid the release commit" >&2; fi
+  die "$3"
+}
 
-git tag -a "$tag" -m "$tag"
-echo "created ${tag}$([ "$commit" = 1 ] && echo " (commit 'release: ${tag}')")"
+local_publish_steps() { # local_publish_steps <root> <version> <tag> <created_commit> <base_head>
+  local root="$1" new="$2" tag="$3" created="$4" base="$5"
+  local git="${EDITZ_GIT:-git}" gh="${EDITZ_GH:-gh}" uv="${EDITZ_UV:-uv}"
+  local ci="${EDITZ_CI_LOCAL:-$root/scripts/ci-local.sh}" dist="$root/dist" results="$root/build/ci-local/results.json"
+  local head
+  head="$("$git" rev-parse HEAD)"
 
-cmd="git push origin main ${tag}"
-if [ "$push" = 1 ]; then
-  echo "+ ${cmd}"
-  git push origin main "$tag"
-else
-  echo "push with: ${cmd}"
-fi
+  echo "==> 1/5 validate ${tag}"
+  local have=0
+  if [ -f "$results" ] && python3 -c "
+import json, sys
+r = json.load(open(sys.argv[1]))
+sys.exit(0 if r.get('sha') == sys.argv[2] and r.get('ok') else 1)" "$results" "$head"; then
+    have=1
+    echo "local CI results for ${head:0:7} already exist and passed; reusing them"
+  fi
+  if [ "$have" = 0 ]; then
+    "$ci" --binaries || abort_unreleased "$created" "$base" "local CI failed; nothing was tagged or published"
+  fi
+  rm -rf "$dist"
+  mkdir -p "$dist"
+  "$uv" build --out-dir "$dist" "$root" > /dev/null || abort_unreleased "$created" "$base" "uv build failed"
+  local f
+  for f in "$root"/build/ci-local/bin/editz-"${tag}"-*; do
+    if [ -f "$f" ]; then cp "$f" "$dist/"; fi
+  done
+  python3 "$root/scripts/validated.py" make "$results" "$dist" "$tag" ${EDITZ_REQUIRE:+--require "$EDITZ_REQUIRE"} \
+    || abort_unreleased "$created" "$base" "validation failed; nothing was tagged or published"
+  local manifest="$dist/validated.json" platforms
+  platforms="$(python3 "$root/scripts/validated.py" platforms "$manifest" | tr '\n' ' ' | sed 's/ $//')"
+  sed "s/^SUPPORTED_TARGETS=.*/SUPPORTED_TARGETS=\"${platforms}\"/" "$root/install.sh" > "$dist/install.sh"
+  "$root/scripts/changelog-section.sh" "$new" > "$dist/release-notes.md"
+  printf '\nValidated binaries (built and smoke-tested locally): %s.\n' "$platforms" >> "$dist/release-notes.md"
+
+  echo "==> 2/5 tag ${tag}"
+  if "$git" rev-parse -q --verify "refs/tags/${tag}" > /dev/null; then
+    [ "$("$git" rev-parse "${tag}^{commit}")" = "$head" ] || die "tag ${tag} exists but is not at HEAD"
+    echo "tag ${tag} already at HEAD"
+  else
+    "$git" tag -a "$tag" -m "$tag"
+  fi
+
+  echo "==> 3/5 push main and ${tag}"
+  "$git" push origin main "$tag"
+
+  echo "==> 4/5 private GitHub release"
+  local -a assets=("$dist/$(python3 "$root/scripts/validated.py" get "$manifest" wheel)"
+                   "$dist/$(python3 "$root/scripts/validated.py" get "$manifest" sdist)" "$dist/install.sh" "$manifest")
+  for f in "$dist"/editz-"${tag}"-*.tar.gz "$dist"/editz-"${tag}"-*.tar.gz.sha256; do
+    if [ -f "$f" ]; then assets+=("$f"); fi
+  done
+  local -a pre=()
+  case "$tag" in *-*) pre=(--prerelease) ;; esac
+  if "$gh" release view "$tag" > /dev/null 2>&1; then
+    "$gh" release upload "$tag" "${assets[@]}" --clobber
+  else
+    "$gh" release create "$tag" "${assets[@]}" --title "$tag" --notes-file "$dist/release-notes.md" ${pre[@]+"${pre[@]}"}
+  fi
+
+  echo "==> 5/5 public tap"
+  "$root/scripts/publish-tap.sh" "$tag" --manifest "$manifest" --notes "$dist/release-notes.md"
+  echo "released ${tag}: $("$gh" release view "$tag" --json url -q .url 2> /dev/null || echo "(see gh release view ${tag})")"
+}
+
+main "$@"
