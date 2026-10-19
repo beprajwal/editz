@@ -1,0 +1,42 @@
+scripts/ci-local-linux.sh
+  s_8592c3d57b3ccd::t_5c18897758c35a 11-17
+tests/test_ci_local.py
+  s_8592c3d57b3ccd::t_5c18897758c35a 1-147
+scripts/ci-local.sh
+  s_8592c3d57b3ccd::t_cfc3ac711fc6e6 10-12,36-38,46,48,55,62-72,75,91-96,112-114,120-122,126-127,133,163,177-178,180,188,196,199,203
+  s_8592c3d57b3ccd::t_5c18897758c35a 123,128
+.github/workflows/binary.yml
+  s_e84bd860941f2b::t_bdb8b54bcf3f11 8-13,36-43
+.github/workflows/release.yml
+  s_e84bd860941f2b::t_98186bde779fb3 17-18,29-31
+scripts/release.sh
+  s_e84bd860941f2b::t_0bdf7de1dfdc1a 127-150,157-159,161,166-167,169,172,174-176,178-181,187,195,197-198,204,208,223
+tests/test_release_local.py
+  s_e84bd860941f2b::t_4d81e720b725f3 17,31,192-247
+tests/test_workflows.py
+  s_e84bd860941f2b::t_b699e258b91ae1 32-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c4ddbeeb472c2230d464c35d46a2257e73b879ae",
+  "prompts": {},
+  "sessions": {
+    "s_8592c3d57b3ccd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a14fef-db9d-7ee1-8034-0241fde77e49",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    },
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "unknown"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
