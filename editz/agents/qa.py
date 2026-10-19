@@ -69,6 +69,10 @@ def _caption_issues(report: dict) -> list[QAIssue]:
             out.append(QAIssue(stage="director", time_s=t, issue=f"{text!r} has characters the font lacks"))
         if not item.get("contrast_ok", True):
             out.append(QAIssue(stage="compose", time_s=t, severity="minor", issue=f"{text!r} has low contrast"))
+    black = report.get("black")
+    if black and not black.get("ok", True):
+        out.append(QAIssue(stage="cameraman" if black.get("edge_hits") and not black.get("black") else "compose",
+                           issue=f"black frames: {black.get('summary')}"))
     for item in report.get("graphics", []):  # #36: graphics sit inside the safe zone and clear of the text
         t, name = item["start_s"], item["template"]
         if not item.get("inside_safe_zone", True):

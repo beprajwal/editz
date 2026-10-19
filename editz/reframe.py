@@ -34,6 +34,7 @@ from editz.project import Project
 from editz.rate import fps_str
 from editz.raster import BytesRunner, RasterError, chain, ffmpeg_argv, filter_path, render_to, run_bytes
 from editz.reel import ClipInput, load_reel, plan_path, reel_dir, resolve_reel
+from editz.transitions import Sweep, apply_sweep, resolve, sweeps
 
 REFRAME_VERSION = 2  # Plan 5: per-format generations, size in the fingerprint
 TIMEOUT = 6 * 3600
@@ -61,11 +62,14 @@ def frame_times(inp: ClipInput) -> list[float]:
     return [(inp.f0 + k) / float(inp.rate) for k in range(inp.frames)]
 
 
-def fingerprint(inp: ClipInput, path: CameraPath, cfg: ReframeConfig, size: tuple[int, int]) -> str:
+def fingerprint(inp: ClipInput, path: CameraPath, cfg: ReframeConfig, size: tuple[int, int],
+                sweep: Sweep | None = None) -> str:
     """`path` is the format's own (camera.path_for): other formats' overrides are not part of its identity."""
     payload = {"v": REFRAME_VERSION, "key": inp.key, "stamp": inp.stamp, "frames": [inp.f0, inp.f1], "rate": fps_str(inp.rate),
                "path": path.model_dump(mode="json", exclude={"overrides"}), "cfg": cfg.model_dump(mode="json"),
                "size": list(size)}
+    if sweep is not None:  # a whip transition (#37) at its head or tail
+        payload["sweep"] = sweep.as_dict()
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode()).hexdigest()[:16]
 
 
@@ -86,10 +90,39 @@ def reframe_cmd(inp: ClipInput, first_pose, cfg: ReframeConfig, size: tuple[int,
                        "-f", "mp4", str(out))
 
 
+def clip_sweeps(project: Project, plan, camera, inputs: list[ClipInput], aspect: str, cfg: Config) -> dict[str, Sweep]:
+    """The whip transitions' camera sweeps (editz.transitions), per clip id; {} without whips."""
+    if not any(c.transition is not None and c.transition.type == "whip" for c in plan.clips):
+        return {}
+    from fractions import Fraction
+
+    from editz.beats import BeatsError, beats_for
+    from editz.config import music_root
+    from editz.music import MusicError, cache_dir, resolve_plan_track
+    from editz.timeline import reel_timeline
+
+    fps = Fraction(plan.fps) if plan.fps != "source" else inputs[0].rate
+    timings = reel_timeline([(i.clip, i.rate, i.f0, i.f1) for i in inputs], fps, cfg.compose.base_blend,
+                            cfg.compose.slow_blend)
+    try:
+        bpm = beats_for(resolve_plan_track(music_root(cfg), plan.music.track), cache_dir(music_root(cfg)),
+                        backend=cfg.music.beat_backend).bpm
+    except (MusicError, BeatsError, OSError):
+        bpm = None
+    trs = resolve(plan, [t.out_frames for t in timings], bpm, fps)
+    first_last = {}
+    for inp in inputs:
+        poses = poses_for(path_for(camera.clips[inp.clip.id], aspect), frame_times(inp), float(inp.rate),
+                          cfg.reframe.angle_step)
+        first_last[inp.clip.id] = (poses[0], poses[-1])
+    return sweeps(plan, first_last, {i.clip.id: float(i.rate) for i in inputs}, trs, fps)
+
+
 def render_clip(inp: ClipInput, path: CameraPath, cfg: ReframeConfig, size: tuple[int, int], out: Path,
-                run: BytesRunner = run_bytes, count: Callable[[Path], int] | None = None) -> tuple[int, int]:
+                run: BytesRunner = run_bytes, count: Callable[[Path], int] | None = None,
+                sweep: Sweep | None = None) -> tuple[int, int]:
     """Render one clip at `size` to `out` (atomically); returns (sendcmd lines, frames capped by the lens)."""
-    poses = poses_for(path, frame_times(inp), float(inp.rate), cfg.angle_step)
+    poses = apply_sweep(poses_for(path, frame_times(inp), float(inp.rate), cfg.angle_step), sweep)
     script_text = sendcmd_script(poses, float(inp.rate), *size)
     with tempfile.TemporaryDirectory(prefix="editz-reframe-") as tmp:
         script = None
@@ -184,7 +217,8 @@ def run_reframe(project: Project, reel: int, cfg: Config, force: bool = False, r
     old = read_json(live / "meta.json")["clips"] if live and (live / "meta.json").is_file() else {}
     size = cfg.output.size(aspect)
     paths = {i.clip.id: path_for(camera.clips[i.clip.id], aspect) for i in inputs}
-    prints = {i.clip.id: fingerprint(i, paths[i.clip.id], cfg.reframe, size) for i in inputs}
+    swept = clip_sweeps(project, plan, camera, inputs, aspect, cfg)
+    prints = {i.clip.id: fingerprint(i, paths[i.clip.id], cfg.reframe, size, swept.get(i.clip.id)) for i in inputs}
 
     def reusable(cid: str) -> bool:
         o = old.get(cid)
@@ -204,7 +238,8 @@ def run_reframe(project: Project, reel: int, cfg: Config, force: bool = False, r
                 _link(live / f"{cid}.cmd", out.with_suffix(".cmd"))
                 commands, capped, reused = old[cid]["commands"], old[cid].get("capped_frames", 0), True
             else:
-                (commands, capped), reused = render_clip(inp, paths[cid], cfg.reframe, size, out, run, count), False
+                (commands, capped), reused = render_clip(inp, paths[cid], cfg.reframe, size, out, run, count,
+                                                         swept.get(cid)), False
             meta[cid] = {"file": out.name, "frames": inp.frames, "fps": inp.fps, "fingerprint": prints[cid],
                          "key": inp.key, "frame_range": [inp.f0, inp.f1], "commands": commands,
                          "capped_frames": capped}
