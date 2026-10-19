@@ -6,6 +6,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Literal
 
+from editz.agents.binding import Binding, Bound, bind
 from editz.agents.cuts import SourceInfo
 from editz.agents.prompting import system_prompt
 from editz.agents.runner import AgentRequest, AgentRunner, Block, ImageBudget, ToolSpec, run_agent
@@ -77,6 +78,24 @@ class RunOptions:
     platforms: str | None = None
     platform: str | None = None
 
+    def to_json(self) -> dict:
+        """Plain JSON (call files, run.json); from_json() reads it back."""
+        return {"length_s": self.length_s, "reels": self.reels, "auto": self.auto, "from_stage": self.from_stage,
+                "use": list(self.use), "must": [{"source": m.source, "in_s": m.in_s, "out_s": m.out_s}
+                                                for m in self.must],
+                "look": self.look, "font": list(self.font) if self.font else None,
+                "captions": self.captions.model_dump() if isinstance(self.captions, Point) else self.captions,
+                "music": self.music, "platforms": self.platforms, "platform": self.platform}
+
+    @classmethod
+    def from_json(cls, data: dict) -> "RunOptions":
+        d = dict(data)
+        d["must"] = [MustSpec(**m) for m in d.get("must") or []]
+        d["font"] = tuple(d["font"]) if d.get("font") else None
+        if isinstance(d.get("captions"), dict):
+            d["captions"] = Point.model_validate(d["captions"])
+        return cls(**d)
+
 
 @dataclass
 class RunContext:
@@ -115,6 +134,18 @@ class RunContext:
         probe = load_probe(self.project)
         return {sid: SourceInfo(p.fps, p.frame_count) for sid, p in probe.sources.items() if p.ok and p.fps > 0}
 
+    @classmethod
+    def reopen(cls, project: Project, cfg: Config, opts: RunOptions, run_dir: Path, sources: list[str],
+               platforms: list[str]) -> "RunContext":
+        """The run a call file belongs to, in another process (`editz mcp-serve`): no runner, no ledger."""
+        return cls(project, cfg, opts, None, None, run_dir, list(sources), list(platforms))
+
+    def scope(self) -> dict:
+        """What reopen() needs, as JSON: written into every call file (editz/agents/callfile.py)."""
+        return {"project": str(self.project.root), "run_dir": str(self.run_dir),
+                "config": self.cfg.model_dump(mode="json"), "options": self.opts.to_json(),
+                "sources": list(self.sources), "platforms": list(self.platforms)}
+
     def agent(self, name: str) -> AgentConfig:
         return getattr(self.cfg.agents, name)
 
@@ -131,7 +162,18 @@ class RunContext:
                             max_turns=a.max_turns, max_usd=a.max_usd, max_images=a.max_images,
                             timeout_s=self.cfg.agents.timeout_s, system=system_prompt(prompt), content=content,
                             output=output, submit_help=submit_help, tools=tools or [], check=check,
-                            budget=budget or ImageBudget(0))
+                            budget=budget or ImageBudget(0), max_tokens=a.max_tokens)
+
+    def bound(self, agent: str, prompt: str, stage: str, reel: int | None, content: list[Block], binding: Binding,
+              submit_help: str) -> tuple[AgentRequest, Bound]:
+        """A request whose tools and checks come from its Binding (editz/agents/binding.py), so any runner can
+        rebuild them. Returns the Bound too: some stages read its state after the answer is accepted."""
+        budget = ImageBudget(0)
+        b = bind(self, self.tools(budget), binding)
+        req = self.request(agent, prompt, stage, reel, content, b.output, submit_help, tools=b.tools, check=b.check,
+                           budget=budget)
+        req.binding, req.scope = binding, self.scope()
+        return req, b
 
     def call(self, req: AgentRequest):
         self._calls += 1

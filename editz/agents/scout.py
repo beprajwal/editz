@@ -5,6 +5,7 @@ scout_keyframes). Each batch must score exactly its own candidates. scout.json r
 fingerprint it was made from, so new or changed candidates re-run Scout."""
 from pathlib import Path
 
+from editz.agents.binding import Binding, Bound, binder
 from editz.agents.context import RunContext
 from editz.agents.prompting import image, task, untrusted
 from editz.agents.schemas import ScoutFile, ScoutItem, ScoutOutput
@@ -63,7 +64,15 @@ def scout_batch(ctx: RunContext, batch: list[Candidate], index: int, total: int)
     for c in batch:
         for i, k in enumerate(keyframes(c, n)):
             content.append(image(ctx.project.root / k.path, f"{c.id} kf{i}"))
-    want = {c.id for c in batch}
+    req, _ = ctx.bound("scout", "scout", "scout", None, content, Binding("scout", {"want": [c.id for c in batch]}),
+                       SUBMIT_HELP)
+    return ctx.call(req).items
+
+
+@binder("scout", "scout", ScoutOutput)
+def bind_scout(ctx: RunContext, tctx, params: dict) -> Bound:
+    """No tools: Scout scores what it sees. The check: exactly this batch's candidates."""
+    want = set(params["want"])
 
     def check(out: ScoutOutput) -> list[str]:
         got = [i.candidate for i in out.items]
@@ -74,8 +83,7 @@ def scout_batch(ctx: RunContext, batch: list[Candidate], index: int, total: int)
                           + (", duplicates" if len(got) != len(set(got)) else ""))
         return errors
 
-    req = ctx.request("scout", "scout", "scout", None, content, ScoutOutput, SUBMIT_HELP, check=check)
-    return ctx.call(req).items
+    return Bound(ScoutOutput, [], check)
 
 
 def run_scout(ctx: RunContext, out: Path | None = None, rescore: bool = False) -> ScoutFile:

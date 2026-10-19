@@ -116,8 +116,7 @@ def beats_tool(ctx: ToolContext, tracks: dict[str, Path]) -> ToolSpec:
                                       "downbeats": pick(info.downbeats), "phrases": pick(info.phrases),
                                       "drops": pick(info.drops), "energy_2hz": energy}))
 
-    return _tool("beats", "Beat grid of a catalog track in a window of track seconds: beats, downbeats (bar "
-                 "starts), phrase boundaries, drops and a 2 Hz energy curve (0..1).", BeatsArgs, run, ctx)
+    return _tool("beats", DOCS["beats"], BeatsArgs, run, ctx)
 
 
 # ---- text -------------------------------------------------------------------------------------------------
@@ -160,8 +159,7 @@ def text_preview_tool(ctx: ToolContext, stills: dict[str, Path]) -> ToolSpec:
             return ToolResult(json.dumps({"note": f"not rendered ({e})", "items": report["items"]}))
         return _image(ctx, out, f"text preview on {a.still}", {"items": report["items"]})
 
-    return _tool("text_preview", "Render a hook (display font) and optional caption (body font) on a still, as the "
-                 "final video will draw them; fonts by family name from the catalog.", TextArgs, run, ctx)
+    return _tool("text_preview", DOCS["text_preview"], TextArgs, run, ctx)
 
 
 # ---- colour -----------------------------------------------------------------------------------------------
@@ -183,8 +181,7 @@ def grade_preview_tool(ctx: ToolContext, stills: dict[str, Path]) -> ToolSpec:
         grade_preview(src, out, base=a.color)
         return _image(ctx, out, f"{a.still} with base {a.color.model_dump()}")
 
-    return _tool("grade_preview", "Show a still with MediaSDK base colour params applied (an ffmpeg "
-                 "approximation of the stitch-time result).", GradeArgs, run, ctx)
+    return _tool("grade_preview", DOCS["grade_preview"], GradeArgs, run, ctx)
 
 
 class LookArgs(BaseModel):
@@ -219,8 +216,7 @@ def look_preview_tool(ctx: ToolContext, stills: dict[str, Path]) -> ToolSpec:
         grade_preview(src, out, look=applied_look(ctx, a.library, a.look))
         return _image(ctx, out, f"{a.still} in look {a.library or a.look.name}")
 
-    return _tool("look_preview", "Show a still in a library look (by name) or in a new look (LUT colour part + "
-                 "grain + vignette), as compose will render it.", LookArgs, run, ctx)
+    return _tool("look_preview", DOCS["look_preview"], LookArgs, run, ctx)
 
 
 # ---- camera -----------------------------------------------------------------------------------------------
@@ -247,8 +243,7 @@ def stitched_view_tool(ctx: ToolContext, clips: dict[str, StitchedClip]) -> Tool
         return _image(ctx, out, f"clip {a.clip} at {t:.2f}s yaw {a.yaw:g} pitch {a.pitch:g} fov {a.fov:g}",
                       {"t_used": round(t, 3)})
 
-    return _tool("stitched_view", "Render the 9:16 view a keyframe would show: clip id, source time t, yaw, pitch "
-                 "and horizontal fov (stitched space).", ViewArgs, run, ctx)
+    return _tool("stitched_view", DOCS["stitched_view"], ViewArgs, run, ctx)
 
 
 class TrackArgs(BaseModel):
@@ -281,8 +276,7 @@ def track_query_tool(ctx: ToolContext, tracks: dict[str, TrackFile]) -> ToolSpec
         tf = _lookup(tracks, a.clip, "clip with a stitched track")
         return ToolResult(json.dumps(summarise_track(tf, a.from_s, a.to_s, a.track_id)))
 
-    return _tool("track_query", "Tracked subjects of a clip in stitched space: per track id, samples of "
-                 "[t, yaw, pitch, width_deg, height_deg] (source seconds, degrees).", TrackArgs, run, ctx)
+    return _tool("track_query", DOCS["track_query"], TrackArgs, run, ctx)
 
 
 # ---- checking ---------------------------------------------------------------------------------------------
@@ -295,3 +289,37 @@ def check_tool(name: str, description: str, model: type[BaseModel], check: Calla
         return ToolResult(json.dumps(check(value)))
 
     return _tool(name, description, model, run, ctx)
+
+
+# ---- what the tools are, without a call (the interactive MCP server lists them before any task exists) --------
+
+DOCS = {
+    "beats": "Beat grid of a catalog track in a window of track seconds: beats, downbeats (bar starts), phrase "
+              "boundaries, drops and a 2 Hz energy curve (0..1).",
+    "text_preview": "Render a hook (display font) and optional caption (body font) on a still, as the final "
+                     "video will draw them; fonts by family name from the catalog.",
+    "grade_preview": "Show a still with MediaSDK base colour params applied (an ffmpeg approximation of the "
+                      "stitch-time result).",
+    "look_preview": "Show a still in a library look (by name) or in a new look (LUT colour part + grain + "
+                     "vignette), as compose will render it.",
+    "stitched_view": "Render the 9:16 view a keyframe would show: clip id, source time t, yaw, pitch and "
+                      "horizontal fov (stitched space).",
+    "track_query": "Tracked subjects of a clip in stitched space: per track id, samples of [t, yaw, pitch, "
+                    "width_deg, height_deg] (source seconds, degrees).",
+    "check_plan": "Dry-run one ReelPlan: snaps its cuts to the beat grid and lists every problem submit_result "
+                  "would reject.",
+}
+
+
+def tool_args() -> dict[str, type[BaseModel]]:
+    """Each tool's argument model, by name."""
+    from editz.edit import ReelPlan
+
+    return {"beats": BeatsArgs, "text_preview": TextArgs, "grade_preview": GradeArgs, "look_preview": LookArgs,
+            "stitched_view": ViewArgs, "track_query": TrackArgs, "check_plan": ReelPlan}
+
+
+def static_spec(name: str) -> ToolSpec:
+    """The tool's name, description and input schema, with a handler that refuses (no call is bound)."""
+    return ToolSpec(name, DOCS[name], tool_schema(tool_args()[name]),
+                    lambda _args: ToolResult("no task is bound to this tool", is_error=True))

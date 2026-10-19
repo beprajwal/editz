@@ -7,6 +7,7 @@ them in the same session. The spec's rule holds: one retry with the validation e
 - at most 2 sessions: a session that ends with no accepted submission (e.g. out of turns, or it never
   submitted) gets one more session whose prompt carries the last errors.
 """
+import hashlib
 import json
 import re
 import time
@@ -25,7 +26,7 @@ SUBMIT = "submit_result"
 MAX_SUBMISSIONS = 2
 MAX_SESSIONS = 2
 MAX_RETRY_ERRORS = 12  # validation errors carried into a retry session
-FATAL_SUBTYPES = ("error_max_budget_usd",)  # never retried: the budget is a hard stop
+FATAL_SUBTYPES = ("error_max_budget_usd", "error_max_tokens")  # never retried: budgets are hard stops
 
 
 class AgentFailed(Exception):
@@ -75,7 +76,12 @@ class ImageBudget:
 
 @dataclass
 class AgentCall:
-    """Everything a runner needs for one session. `content` is the user message, in order."""
+    """Everything a runner needs for one session. `content` is the user message, in order.
+
+    The fields after `tools` are for runners that serve the tools out of process (claude-code, codex,
+    interactive): the call's Binding and scope (editz/agents/callfile.py) rebuild the same tools there, `key`
+    names the request across sessions and re-runs, and `budget` is the call's image budget (the runner sets
+    what the out-of-process session used, for the ledger)."""
 
     agent: str
     stage: str
@@ -87,6 +93,15 @@ class AgentCall:
     system: str
     content: list[Block]
     tools: list[ToolSpec]
+    reel: int | None = None
+    session: int = 1
+    key: str = ""
+    max_images: int = 0
+    max_tokens: int = 0  # per session (0: no cap)
+    binding: object = None  # editz.agents.binding.Binding
+    scope: dict | None = None
+    budget: ImageBudget | None = None
+    submit_help: str = ""
 
     @property
     def images(self) -> int:
@@ -104,7 +119,10 @@ class CallUsage:
     cache_read_tokens: int = 0
     cache_write_tokens: int = 0
     turns: int = 0
-    cost_source: str = "sdk"  # sdk (reported) | estimated (tokens x list price) | cap (unknown: the call's cap)
+    # sdk (the SDK reported it) | subscription (a subscription runner's list-price estimate: claude-code on a
+    # login; interactive calls, which editz can't see, are 0) | estimated (tokens x [agents.prices]) | cap
+    # (unknown: the call's cap). Never "free" when tokens were used.
+    cost_source: str = "sdk"
 
 
 @dataclass
@@ -116,6 +134,8 @@ class RunOutcome:
     error: str | None = None
     is_error: bool = False  # the SDK's ResultMessage.is_error, or a failure before any result
     note: str | None = None  # e.g. the cost is an estimate
+    runner: str | None = None  # which runner ran the session (sdk, claude-code, codex, interactive)
+    model: str | None = None  # the model the runner used, when it isn't the request's Claude model (codex)
 
 
 class AgentRunner(Protocol):
@@ -230,9 +250,30 @@ class AgentRequest(Generic[T]):
     tools: list[ToolSpec] = field(default_factory=list)
     check: Callable[[T], list[str]] | None = None
     budget: ImageBudget = field(default_factory=lambda: ImageBudget(0))
+    binding: object = None  # editz.agents.binding.Binding: lets a runner rebuild the tools out of process
+    max_tokens: int = 0  # per session (0: no cap); enforced by the claude-code and codex runners
+    scope: dict | None = None  # the run the call belongs to (RunContext.scope())
 
     def prompt_images(self) -> int:
         return sum(isinstance(b, ImageBlock) for b in self.content)
+
+    def key(self) -> str:
+        """Stable across sessions and re-runs of the same request: what the agent is asked, not when. Images count
+        by content (sha256 of their bytes), so a frame re-rendered at the same path with other pixels is a new
+        request and never reuses an answer given about the old one."""
+        blocks = [{"image": str(b.path), "label": b.label, "sha256": _digest(b.path)} if isinstance(b, ImageBlock)
+                  else b for b in self.content]
+        binding = self.binding.to_json() if self.binding is not None else None
+        data = json.dumps([self.agent, self.stage, self.reel, self.system, blocks, binding], sort_keys=True,
+                          default=str)
+        return hashlib.sha256(data.encode()).hexdigest()[:16]
+
+
+def _digest(path: Path) -> str:
+    try:
+        return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+    except OSError:
+        return "missing"
 
 
 def retry_note(sub: Submission) -> str:
@@ -253,27 +294,32 @@ def run_agent(req: AgentRequest[T], runner: AgentRunner, ledger: Ledger, workdir
         raise AgentFailed(f"{req.agent}: {req.prompt_images()} prompt images exceed max_images={req.max_images}")
     sub: Submission[T] = Submission(req.output, req.check)
     submit = sub.tool(req.submit_help)
+    key = req.key()
     last = None
     for session in range(1, MAX_SESSIONS + 1):
         ledger.check(req.agent)
         req.budget.left = req.max_images - req.prompt_images()
         content = list(req.content) + ([retry_note(sub)] if session > 1 else [])
         call = AgentCall(req.agent, req.stage, req.model, req.effort, req.max_turns, ledger.cap(req.max_usd),
-                         req.timeout_s, req.system, content, [*req.tools, submit])
+                         req.timeout_s, req.system, content, [*req.tools, submit], reel=req.reel, session=session,
+                         key=key, max_images=req.max_images, max_tokens=req.max_tokens, binding=req.binding,
+                         scope=req.scope, budget=req.budget, submit_help=req.submit_help)
         started, t0 = datetime.now(UTC), time.monotonic()
         last = runner.run(call, workdir)
         u = last.usage
-        ledger.record(agent=req.agent, stage=req.stage, reel=req.reel, model=req.model, session=session,
-                      subtype=last.subtype, accepted=sub.accepted is not None, cost_usd=u.cost_usd,
+        ledger.record(agent=req.agent, stage=req.stage, reel=req.reel, model=last.model or req.model,
+                      session=session, subtype=last.subtype, accepted=sub.accepted is not None, cost_usd=u.cost_usd,
                       input_tokens=u.input_tokens, output_tokens=u.output_tokens,
                       cache_read_tokens=u.cache_read_tokens, cache_write_tokens=u.cache_write_tokens,
                       turns=u.turns, cost_source=u.cost_source, images=req.max_images - req.budget.left,
-                      tool_calls=last.tool_calls, is_error=last.is_error, note=last.note,
+                      tool_calls=last.tool_calls, is_error=last.is_error, note=last.note, runner=last.runner,
                       duration_s=round(time.monotonic() - t0, 3), started_at=started)
         if sub.accepted is not None:
             return sub.accepted
         if last.subtype in FATAL_SUBTYPES:
-            raise AgentFailed(f"{req.agent}: the call hit its budget (${call.max_usd:.2f}) before submitting")
+            cap = (f"token cap ({call.max_tokens} tokens)" if last.subtype == "error_max_tokens"
+                   else f"budget (${call.max_usd:.2f})")
+            raise AgentFailed(f"{req.agent}: the call hit its {cap} before submitting")
         if sub.attempts >= MAX_SUBMISSIONS:
             break
     detail = "; ".join(sub.errors) if sub.errors else (last.error or f"ended with {last.subtype}") if last else ""

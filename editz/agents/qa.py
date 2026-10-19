@@ -5,6 +5,7 @@ compose.json already measures beats, duration caps, music length, caption safe z
 overlap and contrast; those become automatic issues, so QA can't pass a draft that fails them."""
 from pathlib import Path
 
+from editz.agents.binding import Binding, Bound, binder
 from editz.agents.context import RunContext
 from editz.agents.prompting import image, task, untrusted
 from editz.agents.schemas import QAIssue, QAOutput
@@ -68,21 +69,27 @@ def run_qa(ctx: RunContext, reel: int, plan: ReelPlan) -> QAOutput:
                                                   "inside_safe_zone", "subject_overlap", "contrast_ok")}
                                                   for c in report.get("captions", [])]})]
     content += [image(p, f"t={t:.2f}s") for t, p in frames]
-    ids = {c.id for c in plan.clips}
-
-    room = MAX_ISSUES - len(auto)  # the merged list is one QAOutput (at most MAX_ISSUES): the agent gets the rest
-
-    def check(out: QAOutput) -> list[str]:
-        errors = [f"issue clip {i.clip!r} is not a clip id of this reel" for i in out.issues
-                  if i.clip is not None and i.clip not in ids]
-        if len(out.issues) > room:
-            errors.append(f"at most {max(room, 0)} issues (the automatic checks already list {len(auto)}); "
-                          "keep the most important")
-        return errors
-
-    req = ctx.request("qa", "qa", "qa", reel, content, QAOutput, HELP, check=check)
+    # the merged list is one QAOutput (at most MAX_ISSUES): the agent gets the rest
+    params = {"ids": [c.id for c in plan.clips], "room": MAX_ISSUES - len(auto), "auto": len(auto)}
+    req, _ = ctx.bound("qa", "qa", "qa", reel, content, Binding("qa", params), HELP)
     out = ctx.call(req)
     passed = out.passed and not any(i.severity == "major" for i in auto_all)
     merged = QAOutput(passed=passed, issues=[*auto, *out.issues], notes=out.notes)
     write_json(qa_path(ctx, reel), merged.model_dump(mode="json"))
     return merged
+
+
+@binder("qa", "qa", QAOutput)
+def bind_qa(ctx: RunContext, tctx, params: dict) -> Bound:
+    """No tools: QA judges the frames it is given."""
+    ids, room, auto = set(params["ids"]), params["room"], params["auto"]
+
+    def check(out: QAOutput) -> list[str]:
+        errors = [f"issue clip {i.clip!r} is not a clip id of this reel" for i in out.issues
+                  if i.clip is not None and i.clip not in ids]
+        if len(out.issues) > room:
+            errors.append(f"at most {max(room, 0)} issues (the automatic checks already list {auto}); "
+                          "keep the most important")
+        return errors
+
+    return Bound(QAOutput, [], check)
