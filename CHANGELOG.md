@@ -4,6 +4,8 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-10-19
+
 ### Added
 - **Output formats.** 9:16 stays the default; one edit can also render 16:9, 4:5, 1:1, 4:3 or a custom `W:H` (`editz run --aspects 9:16,16:9,4:5`, `--aspect` on reframe/compose/export). New export presets: `youtube` (16:9), `feed` (4:5, 1:1), `master` (any). Each format keeps the 9:16 vertical field of view (wide formats capped at 120° horizontal), has its own safe zones, caption sizes, generations and fingerprints; agents plan, frame, QA and approve every format.
 - **Pre-stitched footage.** Sources already stitched by the camera/app (EAC cubemap or equirect `.insv`) are detected at probe time and stitched with ffmpeg `v360` instead of MediaSDK (`[sources.<id>] layout` overrides).
