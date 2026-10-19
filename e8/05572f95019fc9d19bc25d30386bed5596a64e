@@ -1,0 +1,37 @@
+editz/beatnp.py
+  s_e84bd860941f2b::t_5f32bcf8a8ab3f 224-256
+editz/beats.py
+  s_8592c3d57b3ccd::t_ea29d8489123c0 28,53,143-146,154-156
+tests/test_beat_timing.py
+  s_8592c3d57b3ccd::t_210114fe724002 1-58
+tests/test_beat_timing_adversarial.py
+  s_8592c3d57b3ccd::t_315fc7b994d615 1-44
+tests/test_beats_np.py
+  s_e84bd860941f2b::t_ded7e655449755 159
+tests/test_compose.py
+  s_8592c3d57b3ccd::t_b660880b07c926 107,111
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e805572f95019fc9d19bc25d30386bed5596a64e",
+  "prompts": {},
+  "sessions": {
+    "s_8592c3d57b3ccd": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a14fef-db9d-7ee1-8034-0241fde77e49",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    },
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
