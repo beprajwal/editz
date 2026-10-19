@@ -290,7 +290,7 @@ Brand assets live in `docs/assets/`: `logo.svg`, `banner.svg` (README header), `
 | 2c | Looks and `.cube` LUT library, font library, text previews | ✅ done |
 | 2d | `reframe`, `compose` (dynamic captions, beat sync), `export` | ✅ done (real X5 reel exported for all three platforms) |
 | 3 | Agent orchestrator, five subagents, checkpoints, `--reels` / `--auto` | ✅ done (scripted agents end to end; live run opt-in) |
-| 4 | Agents without an API key: `claude-code`, `codex` and `interactive` runners, `editz mcp-serve`, `/editz-reel` | planned |
+| 4 | Agents without an API key: `claude-code`, `codex` and `interactive` runners, `editz mcp-serve`, `/editz-reel` | ✅ done (v0.2.0) |
 | 5 | Output formats: 9:16 default, 16:9, 4:5, 1:1, 4:3, custom W:H from one edit | ✅ done (9:16 + 16:9 + 4:5 from one real X5 edit) |
 
 ## Notes
