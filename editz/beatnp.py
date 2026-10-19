@@ -221,3 +221,36 @@ def analyse_audio(y: np.ndarray, sr: int, hop: int) -> tuple[np.ndarray, np.ndar
     curve = tempo_curve(onset, sr, hop, bpm)
     frames = track_beats(onset, bpm if curve is None else curve, sr, hop)
     return onset, frames, rms(y, hop), bpm
+
+
+def refine_beats(y: np.ndarray, beats_s: np.ndarray, sr: int, search_before: float = 0.045,
+                 search_after: float = 0.10) -> np.ndarray:
+    """Move beat times (taken from centred STFT frames, which lead the sound by up to half a window) onto the
+    attack itself: within the search window around each beat, the first time the short-term energy (5 ms, ~1.4 ms
+    steps) jumps to >= 85% of that window's biggest jump. Beats with no real attack nearby (an energy rise under
+    a factor of 2) keep their frame time plus the mean half-window lead, so the grid never gets worse."""
+    if len(beats_s) == 0:
+        return beats_s
+    block = max(2, int(round(0.005 * sr)))
+    step = max(1, block // 4)
+    c = np.concatenate([[0.0], np.cumsum(y.astype(np.float64) ** 2)])
+    ends = np.arange(block, len(y) + 1, step)  # window (end - block, end]
+    energy = c[ends] - c[ends - block]
+    log_e = np.log(energy + 1e-9)
+    shift = block // step  # compare with the window that ended one block earlier
+    attack = np.full(len(ends), -np.inf)
+    attack[shift:] = log_e[shift:] - log_e[:-shift]
+    out = []
+    lead = N_FFT / 4.0 / sr
+    for t in beats_s:
+        lo = int(np.searchsorted(ends, (t - search_before) * sr))
+        hi = int(np.searchsorted(ends, (t + search_after) * sr))
+        seg = attack[lo:hi]
+        if len(seg) == 0 or not np.isfinite(seg.max()) or seg.max() < np.log(2.0):
+            out.append(t + lead)
+            continue
+        k = lo + int(np.argmax(seg >= 0.85 * seg.max()))
+        out.append(float(ends[k]) / sr)
+    refined = np.array(out)
+    keep = np.concatenate([[True], np.diff(refined) > 0.05])  # two beats collapsed onto one attack
+    return refined[keep]

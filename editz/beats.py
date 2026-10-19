@@ -25,7 +25,7 @@ from editz.signals import per_second
 SR = 22050
 HOP = 512
 ENERGY_HZ = 10
-ANALYSIS_VERSION = 2
+ANALYSIS_VERSION = 3
 Backend = Literal["editz", "librosa"]
 
 
@@ -50,7 +50,7 @@ class BeatsError(Exception):
 class BeatInfo(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
-    version: Literal[2] = 2
+    version: Literal[3] = 3
     backend: Backend = "editz"
     sha256: str
     duration_s: float
@@ -140,6 +140,10 @@ def analyse(y: np.ndarray, sha: str, backend: Backend = "editz") -> BeatInfo:
         onset, frames, rms, tempo_bpm = analyse_audio(y, SR, HOP)
     frames = np.asarray(frames, dtype=int)
     beats = frames * HOP / SR
+    if backend == "editz":
+        from editz.beatnp import refine_beats
+
+        beats = refine_beats(y, beats, SR)  # frame times lead the sound; snap each beat onto its attack
     if len(beats) >= 2:
         k = min(8, len(beats) - 1)
         bpm = 60.0 / float(np.median((beats[k:] - beats[:-k]) / k))
@@ -147,7 +151,9 @@ def analyse(y: np.ndarray, sha: str, backend: Backend = "editz") -> BeatInfo:
         bpm = tempo_bpm
     if not np.isfinite(bpm) or bpm <= 0:
         raise BeatsError("no beat found in this track (silence or no rhythm)")
-    strength = onset[np.minimum(frames, len(onset) - 1)] if len(frames) else np.array([])
+    # onset strength at each beat: the flux peak sits up to ~2 frames before the refined (attack) time
+    at = np.round(beats * SR / HOP).astype(int)
+    strength = np.array([onset[max(0, a - 3):a + 1].max() for a in np.minimum(at, len(onset) - 1)]) if len(beats) else np.array([])
     phase = downbeat_phase(strength) if len(beats) >= 4 else 0
     downbeats = beats[phase::4]
     rms_t = np.arange(len(rms)) * HOP / SR
