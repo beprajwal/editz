@@ -14,6 +14,19 @@ Nothing is written to your Codex config. The role files are generated from `edit
 
 Then, for a project `<p>`:
 
+0. Before the first run, unless the user already gave a full direction, ask everything up front in one batch
+   (two at most), each question with a default and a "skip / you decide" option: the idea and story arc, mood,
+   audience; which footage (files, a description or dates/times) and moments that must or must not appear;
+   platforms, formats, length and number of reels; the hook, captions (on/off, tone, language, exact text) and
+   CTA; music (mood/genre, a track or none) and voice/ambient audio; look, fonts/style and effects intensity
+   (none/subtle/bold); budget and whether to auto-approve the checkpoints. `uv run editz footage list <p> --json`
+   gives each source's capture time (local; `origin` filename/metadata/mtime), duration and resolution: map the
+   footage answer to `--use <glob>` and/or `--since`/`--until` (ISO date or datetime; a date-only `--until`
+   covers that day). Map the rest to flags where one exists (`--length`, `--reels`, `--platforms`, `--aspects`,
+   `--music`, `--look`, `--font`, `--captions`, `--budget-usd`, `--auto`); write everything else as a structured
+   brief to `projects/<p>/brief.md` and pass `--brief-file projects/<p>/brief.md`. Show the user the resolved
+   file list (`uv run editz footage list <p>` with the same filters) and the settings, and start only once they
+   confirm.
 1. The first time, run `uv run editz run <p> --runner interactive [options]`; after each step below, run
    `uv run editz run <p> --resume` (it reuses the saved options, budget and runner; add no other flags). It may
    need to run outside the sandbox (it writes `projects/<p>/` and the stitch stage starts a container).

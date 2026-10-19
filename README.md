@@ -153,7 +153,37 @@ uv run editz run trip --from cameraman  # redo from a stage (finished stages are
 uv run editz agents eval trip --runs 3  # Scout + Director evals (real model calls, capped by --budget-usd)
 ```
 
-Inside a Claude Code session, `/editz-reel trip` runs everything there: `editz run trip --runner interactive`
+Tell the agents what you want, and which footage to use:
+
+```bash
+uv run editz footage list trip          # capture time (and its origin: filename/metadata/mtime), duration, resolution
+uv run editz footage list trip --since 2025-07-12 --until 2025-07-12 --json
+uv run editz run trip --brief "Golden-hour ride with friends, chill; English captions; end on the lake" \
+  --since 2025-07-12T16:00 --until 2025-07-12 --use 'VID_*_00_*'
+uv run editz run trip --brief-file brief.md        # a longer, structured brief (Markdown)
+```
+
+- `--brief "<text>"` / `--brief-file <path>` (one or the other): the creative direction (idea, story arc, mood,
+  audience, hook, captions and their language, exact text, CTA, music mood, look, effects, moments to include or
+  avoid). Every agent gets it as your trusted intent: Scout scores for it, the Director builds the story, hook,
+  captions, music and clips around it, the Colorist matches its mood, the Cameraman favours what it asks for, and
+  QA checks the draft delivers it. It is saved with the run, so `--resume` keeps it.
+- `--since` / `--until`: only footage shot in that range (ISO date or datetime, local time; a date-only `--until`
+  covers that whole day). The capture time comes from the Insta360 file name (`VID_YYYYMMDD_HHMMSS_*`), else the
+  container's `creation_time`, else the file's mtime. Combines with `--use` (both must match); a range that
+  matches nothing is an error. (`editz footage list` also takes them as `--from` / `--to`; on `editz run`,
+  `--from` is the stage to redo from.)
+- Run `editz run` in a terminal without `--brief`, `--auto` or `--resume` and it first asks a short
+  questionnaire: idea, mood and audience, footage (words, globs, dates), moments, length, reels, platforms,
+  formats, hook/captions/CTA, music and audio, look and style, and whether to auto-approve the checkpoints.
+  Enter skips any question (the default, or the agents decide). Answers become the run's flags plus a
+  structured brief (saved as `runs/<ts>/brief.md`). It never asks with `--auto`, when stdin isn't a terminal,
+  or with the `interactive` runner.
+
+Inside a Claude Code session, `/editz-reel trip` first asks you everything up front (one or two batches of
+questions with defaults: direction, footage, formats, text, music, look, budget, auto-approve), writes the brief
+to `projects/trip/brief.md`, shows the footage it resolved (`editz footage list`) and the settings, and starts
+once you confirm (Codex does the same from `AGENTS.md`). Then it runs everything there: `editz run trip --runner interactive`
 exits with code 10 when an agent task waits (the skill dispatches the matching `editz-<agent>` subagent, which
 talks to `editz mcp-serve --interactive` from `.mcp.json`) and 11 at a checkpoint (it shows you the plan or the
 draft and records your answer with `editz checkpoint trip --approve | --edit | --feedback "..." | --look <name>`),
