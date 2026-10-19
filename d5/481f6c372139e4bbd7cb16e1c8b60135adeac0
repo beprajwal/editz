@@ -1,0 +1,43 @@
+editz/effects.py
+  s_e84bd860941f2b::t_d786dcd0279a08 1-68
+.claude/agents/editz-director.md
+  s_e84bd860941f2b::t_87afa955dab931 97-102
+.codex/agents/editz-director.toml
+  s_e84bd860941f2b::t_e2b3347f514df5 95-100
+CHANGELOG.md
+  s_e84bd860941f2b::t_b8245ac14feeae 8
+README.md
+  s_e84bd860941f2b::t_de41856992d27b 228-239
+editz/agents/prompts/director.md
+  s_e84bd860941f2b::t_0d981ada72b245 54-59
+editz/ass.py
+  s_e84bd860941f2b::t_d335b1b7e8dcd0 31,42-43,256,271-289,302-313
+editz/captions.py
+  s_e84bd860941f2b::t_06c0548fe85c61 144-145,237-238
+editz/compose.py
+  s_e84bd860941f2b::t_4b16d333d5273e 52,54-55,96-98,112-113,116-119,122,126,318,339-340,360-362,378,394,436,457-458
+editz/edit.py
+  s_e84bd860941f2b::t_37325b6e5d39a2 193-210,223,270-272
+editz/reframe.py
+  s_e84bd860941f2b::t_2d20bd8e7b0856 37,67,74-75,96-99,130,132,228-229,250
+tests/snapshots/agents/director.txt
+  s_e84bd860941f2b::t_28db286b89fa6d 77-82
+tests/test_effects.py
+  s_e84bd860941f2b::t_f3fd958477764a 1-87
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "d5481f6c372139e4bbd7cb16e1c8b60135adeac0",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}

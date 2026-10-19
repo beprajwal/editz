@@ -1,0 +1,196 @@
+editz/audio.py
+  s_e84bd860941f2b::t_5137aae2eed9da 3-10,67,78-106,112,114-117,120-137,139-144,149,152-153,159-160
+  s_e84bd860941f2b::t_6ebbdc4cbc8039 118-119
+editz/export.py
+  s_e84bd860941f2b::t_2f65d483538b45 8,13,51,54,377,380
+  s_e84bd860941f2b::t_00eb4d1f1d733e 187-188
+  s_e84bd860941f2b::t_6f8951c1a96e1e 5-7,89-91,93,345-358,364-365,378-379
+  s_e84bd860941f2b::t_22bc1baf0a656e 14,37,368-372
+tests/media.py
+  s_e84bd860941f2b::t_97e6a3f9e7e502 135-157
+tests/test_audio.py
+  s_e84bd860941f2b::t_21bc0223bc51c4 7,37,39,87,91,95-144
+tests/test_export.py
+  s_e84bd860941f2b::t_a11ee9e9892a53 5,50,60-65,68,94-101,103-105
+  s_e84bd860941f2b::t_e345b6b5f35c34 42,102,216-225
+editz/agents/director.py
+  s_e84bd860941f2b::t_1a7194ce3d0e6c 58
+  s_e84bd860941f2b::t_b417e0d83e4a20 6-7,15,86,88-89,179-182,262-265,269-271,299,311-312
+  s_e84bd860941f2b::t_e39c5a2e269224 24,27,168-174,277-278
+editz/music.py
+  s_e84bd860941f2b::t_ce350f3d4a6823 7-8,15,17,23-34,51,53-54,58
+  s_e84bd860941f2b::t_da5edb0fe9bfea 3-4,176-177
+tests/test_music.py
+  s_e84bd860941f2b::t_cc05f582e3df90 172-187
+  s_e84bd860941f2b::t_f63122bdf8c443 45,48-50
+editz/beatnp.py
+  s_e84bd860941f2b::t_1613debe6bf0eb 8-9,19,151-158,165,228-281,283,285
+editz/beats.py
+  s_e84bd860941f2b::t_7eeacbc890c461 28,53
+tests/fixtures/audio/ATTRIBUTION.txt
+  s_e84bd860941f2b::t_6bb9eaffb3d623 1-3
+tests/test_beats_np.py
+  s_e84bd860941f2b::t_736351dadadb92 159
+tests/test_beats_octave.py
+  s_e84bd860941f2b::t_38ad6eef425bc4 1-98
+editz/ass.py
+  s_e84bd860941f2b::t_9ebfc2b94ad041 6-10,35-36,38-39,46-50,153-154,156-158
+editz/captions.py
+  s_e84bd860941f2b::t_d9b89363b89577 17,231-232,255
+  s_e84bd860941f2b::t_cf3ca836585663 62-75,77-78,91-93
+editz/textpreview.py
+  s_e84bd860941f2b::t_b4ebf71dcef36b 121
+tests/test_ass.py
+  s_e84bd860941f2b::t_631232ff42e626 25-35,178-179,182-186
+tests/test_captions.py
+  s_e84bd860941f2b::t_bdb396af552438 71,102-103
+  s_e84bd860941f2b::t_6aeca53fa8147e 153-188
+tests/test_compose_formats.py
+  s_e84bd860941f2b::t_c21914f81987a6 173
+tests/test_textpreview.py
+  s_e84bd860941f2b::t_0a95c213d61569 115
+tests/test_textpreview_formats.py
+  s_e84bd860941f2b::t_ba8240d018a325 44-45
+editz/agents/hook.py
+  s_e84bd860941f2b::t_740e13bf92a1a5 1-115
+  s_e84bd860941f2b::t_77247877c0c90e 116
+editz/agents/variety.py
+  s_e84bd860941f2b::t_0349d0e7801edc 1-146
+editz/agents/cameraman.py
+  s_e84bd860941f2b::t_019a7df32bdf18 24,61-67,145-149
+editz/agents/prompts/cameraman.md
+  s_e84bd860941f2b::t_a9259aec0b0d02 5,9-11,14-16,20-30,32-34,39-40,45-46
+editz/agents/prompts/director.md
+  s_e84bd860941f2b::t_a9293146365ebd 9-12,18-21,43-44
+  s_e84bd860941f2b::t_9f2f40a614cfdb 54-61
+  s_e84bd860941f2b::t_f28641341eccf2 34-38
+editz/agents/schemas.py
+  s_e84bd860941f2b::t_7868bd74e5e033 113-115
+editz/agents/tools.py
+  s_e84bd860941f2b::t_d4dbea40b86ed8 236
+editz/edit.py
+  s_e84bd860941f2b::t_8e1f8d29a54b48 81
+  s_e84bd860941f2b::t_b4c5f126d544e5 42-44,307-352,405
+  s_e84bd860941f2b::t_389215c30205fc 170-192,204,429-435
+tests/test_agents_formats.py
+  s_e84bd860941f2b::t_bec1a924eff470 233-235,237
+tests/test_agents_hook.py
+  s_e84bd860941f2b::t_3cc1fdf27a572e 1-43
+tests/test_agents_variety.py
+  s_e84bd860941f2b::t_833abccf9a7556 1-77
+.claude/agents/editz-cameraman.md
+  s_e84bd860941f2b::t_bf020b3cc46ec9 48,52-54,57-59,63-73,75-77,82-83,88-89
+.claude/agents/editz-director.md
+  s_e84bd860941f2b::t_017c63de87a5e5 52-55,61-64,86-87
+  s_e84bd860941f2b::t_8deb01e82f1c0e 97-104
+  s_e84bd860941f2b::t_dbb5b131010438 77-81
+.codex/agents/editz-cameraman.toml
+  s_e84bd860941f2b::t_8e4b91e807ba23 46,50-52,55-57,61-71,73-75,80-81,86-87
+.codex/agents/editz-director.toml
+  s_e84bd860941f2b::t_827f63c35130ba 50-53,59-62,84-85
+  s_e84bd860941f2b::t_2bff0d13d039a7 95-102
+  s_e84bd860941f2b::t_9072ed458ce6a4 75-79
+CHANGELOG.md
+  s_e84bd860941f2b::t_bb4f97b7bb4b09 12-22
+  s_e84bd860941f2b::t_232b830d4ea349 7,10-11
+  s_e84bd860941f2b::t_7fcf27eeaeb20f 8-9
+tests/snapshots/agents/cameraman.txt
+  s_e84bd860941f2b::t_a13eb6e0bcd4df 28,32-34,37-39,43-53,55-57,62-63,68-69
+tests/snapshots/agents/director.txt
+  s_e84bd860941f2b::t_009b14d955b495 32-35,41-44,66-67
+  s_e84bd860941f2b::t_ee0727e4f67b7e 77-84
+  s_e84bd860941f2b::t_29eebe6819a545 57-61
+editz/svgsafe.py
+  s_e84bd860941f2b::t_8f1b01b3f268d4 60
+  s_e84bd860941f2b::t_1b073029bdbd6a 1-59,61-130
+tests/test_svgsafe.py
+  s_e84bd860941f2b::t_324dfa36f85da6 1-80
+editz/graphics.py
+  s_e84bd860941f2b::t_b2bd183dd71287 1-625
+  s_e84bd860941f2b::t_207cfa18cbe4b9 626-692
+tests/test_graphics.py
+  s_e84bd860941f2b::t_fa2a8e4a00b1a9 1-163
+  s_e84bd860941f2b::t_8cb20de08f7238 164-195
+editz/cli_graphics.py
+  s_e84bd860941f2b::t_1b89fe90236ad7 1-89
+tests/test_compose_graphics.py
+  s_e84bd860941f2b::t_6159d137a65e4b 1-71
+.gitignore
+  s_e84bd860941f2b::t_7e4f51cda76044 8
+README.md
+  s_e84bd860941f2b::t_9dbbcf32df5949 190-214
+  s_e84bd860941f2b::t_e8ff72c2283bfa 215-229
+config.toml
+  s_e84bd860941f2b::t_238e31eff58997 17
+editz/agents/qa.py
+  s_e84bd860941f2b::t_c31c96dcf12f46 76-83,170-177
+  s_e84bd860941f2b::t_605a88d8ad4d03 72-75
+editz/cli.py
+  s_e84bd860941f2b::t_d756dfc8d8c6c4 990-991
+editz/compose.py
+  s_e84bd860941f2b::t_2feec775b4a9f4 36-37,132-145,147-148,243-283,363,374-379,450-460,472-473,508
+  s_e84bd860941f2b::t_fd8753c18a1138 32,52-53,113-118,312,328,333,352,367,383,425,484-487,498,510
+editz/config.py
+  s_e84bd860941f2b::t_11c4530fb5642b 43,491-495
+editz/doctor.py
+  s_e84bd860941f2b::t_ad730b422ef516 250-269
+editz/graphics_templates/callout.json
+  s_e84bd860941f2b::t_1542e2ebe49521 1-16
+editz/graphics_templates/callout.svg
+  s_e84bd860941f2b::t_3cae2827a23dcd 1-6
+editz/graphics_templates/location-tag.json
+  s_e84bd860941f2b::t_8b302d907f9b51 1-14
+editz/graphics_templates/location-tag.svg
+  s_e84bd860941f2b::t_1dc14fb867417f 1-6
+editz/graphics_templates/lower-third.json
+  s_e84bd860941f2b::t_9b19bc68eea9e0 1-15
+editz/graphics_templates/lower-third.svg
+  s_e84bd860941f2b::t_f73ec265500670 1-6
+editz/graphics_templates/route.json
+  s_e84bd860941f2b::t_d298b554341a62 1-14
+editz/graphics_templates/route.svg
+  s_e84bd860941f2b::t_859009df808e37 1-9
+editz/graphics_templates/sticker.json
+  s_e84bd860941f2b::t_8cb454fbf13c62 1-13
+editz/graphics_templates/sticker.svg
+  s_e84bd860941f2b::t_ca043ef04906d7 1-7
+editz/graphics_templates/title-card.json
+  s_e84bd860941f2b::t_24b431b2d310f4 1-15
+editz/graphics_templates/title-card.svg
+  s_e84bd860941f2b::t_200ba825fd122c 1-12
+pyproject.toml
+  s_e84bd860941f2b::t_7e63a62e3e8eeb 13
+tests/test_agents_qa.py
+  s_e84bd860941f2b::t_3d0944447ba2bc 72-83
+  s_e84bd860941f2b::t_22b6e6f37c2b06 84-91
+tests/test_cli_text.py
+  s_e84bd860941f2b::t_27e044d826bb9b 107-108,112-125
+uv.lock
+  s_e84bd860941f2b::t_cc6be9c73bc2e1 571,604,2205-2259
+tests/test_transitions.py
+  s_e84bd860941f2b::t_a68e1574b890fa 1-128
+editz/transitions.py
+  s_e84bd860941f2b::t_6d33328067513f 1-175
+editz/blackcheck.py
+  s_e84bd860941f2b::t_8a31bb81ded666 1-85
+editz/reframe.py
+  s_e84bd860941f2b::t_165659ac6a960c 37,65-66,71-72,93-120,122-123,125,220-221,241-242
+tests/test_blackcheck.py
+  s_e84bd860941f2b::t_86620a2e576142 1-48
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "ca83823eaa04ae9ba8ee83cab0ee187b71a03bb4",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
