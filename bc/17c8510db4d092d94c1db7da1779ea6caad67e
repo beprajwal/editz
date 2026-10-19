@@ -1,0 +1,21 @@
+editz/transitions.py
+  s_e84bd860941f2b::t_6be928e0831fd0 95-96,98-99,107,109
+tests/test_transitions.py
+  s_e84bd860941f2b::t_2ceafa2dee2eaf 52-53,55,88,92
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "bc17c8510db4d092d94c1db7da1779ea6caad67e",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
