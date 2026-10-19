@@ -18,3 +18,16 @@ def _isolate_config(monkeypatch, tmp_path):
     import editz.runtime as runtime_mod
 
     monkeypatch.setattr(runtime_mod, "_auto_selection", lambda: runtime_mod.Selection("container"))
+
+
+@pytest.fixture(autouse=True)
+def _restore_binders():
+    """A test may register a binding kind (editz/agents/binding.py); the registry is restored afterwards."""
+    from editz.agents import binding
+
+    binding.kinds()  # the stage modules' own kinds are registered first
+    saved = dict(binding._KINDS)
+    yield
+    binding._KINDS.clear()
+    binding._KINDS.update(saved)
+

@@ -8,14 +8,16 @@ from dataclasses import dataclass
 
 from pydantic import ValidationError
 
+from editz.agents.binding import Binding, Bound, binder
 from editz.agents.context import RunContext
 from editz.agents.prompting import feedback_block, image, task, untrusted
-from editz.agents.runner import ImageBudget, errors_of
+from editz.agents.runner import errors_of
 from editz.agents.schemas import CameramanOutput
 from editz.agents.scout import hint_for
 from editz.agents.stills import StitchedClip, stitched_overview
 from editz.agents.tools import stitched_view_tool, summarise_track, track_query_tool
 from editz.edit import CameraFile, CameraPath, ReelPlan
+from editz.fsutil import read_json
 from editz.reel import reel_dir
 from editz.track import TrackFile
 
@@ -32,8 +34,7 @@ class ClipTrack:
 def run_cameraman(ctx: RunContext, reel: int, plan: ReelPlan, stitched: dict[str, StitchedClip],
                   tracks: dict[str, ClipTrack], stabilization: dict[str, dict], pairs,
                   feedback: str | None = None) -> CameraFile:
-    budget = ImageBudget(0)
-    tctx = ctx.tools(budget)
+
     out_dir = reel_dir(ctx.project, reel) / "stills" / "camera"
     clips_data, images = [], []
     for c in plan.clips:
@@ -50,13 +51,33 @@ def run_cameraman(ctx: RunContext, reel: int, plan: ReelPlan, stitched: dict[str
     if feedback:
         content.append(feedback_block(feedback))
     content += images
-    by_id = {c.id: c for c in plan.clips}
+    params = {"reel": reel,
+              "clips": [{"id": c.id, "source": c.source, "in_s": c.in_s, "out_s": c.out_s} for c in plan.clips],
+              "stitched": {k: {"key": v.key, "fps": v.fps, "f0": v.f0, "f1": v.f1} for k, v in stitched.items()},
+              "tracks": {k: v.rel for k, v in tracks.items()},
+              "stabilization": {k: {a: b for a, b in v.items() if isinstance(b, SCALARS)}
+                                for k, v in stabilization.items()}}
+    req, bound = ctx.bound("cameraman", "cameraman", "cameraman", reel, content, Binding("cameraman", params), HELP)
+    out = ctx.call(req)
+    make_path = bound.state
+    camera = CameraFile(version=1, reel=reel, clips={x.clip: make_path(x) for x in out.clips})
+    return CameraFile.model_validate_json(camera.model_dump_json())
+
+
+@binder("cameraman", "cameraman", CameramanOutput, ("stitched_view", "track_query"))
+def bind_cameraman(ctx: RunContext, tctx, params: dict) -> Bound:
+    reel = params["reel"]
+    by_id = {c["id"]: c for c in params["clips"]}
+    stitched = {k: StitchedClip(**v) for k, v in params["stitched"].items()}
+    tracks = {k: ClipTrack(TrackFile.model_validate(read_json(ctx.project.root / rel)), rel)
+              for k, rel in params["tracks"].items()}
+    stabilization = params["stabilization"]
 
     def make_path(x) -> CameraPath:
         c, tr = by_id[x.clip], tracks.get(x.clip)
-        stab = {k: v for k, v in (tr.file.stabilization if tr else stabilization.get(c.id, {})).items()
+        stab = {k: v for k, v in (tr.file.stabilization if tr else stabilization.get(x.clip, {})).items()
                 if isinstance(v, SCALARS)}
-        return CameraPath(space="stitched", source=c.source, measured_on=stitched[c.id].key,
+        return CameraPath(space="stitched", source=c["source"], measured_on=stitched[x.clip].key,
                           stabilization=stab or None, keyframes=x.keyframes, smoothing_s=x.smoothing_s,
                           track=tr.rel if tr else None, subjects=x.subjects if tr else None)
 
@@ -67,21 +88,23 @@ def run_cameraman(ctx: RunContext, reel: int, plan: ReelPlan, stitched: dict[str
             return [f"give exactly one path per clip {sorted(by_id)}; got {got}"]
         for x in out.clips:
             c = by_id[x.clip]
-            slack = 1 / stitched[c.id].fps
+            slack = 1 / stitched[x.clip].fps
             ts = [k.t for k in x.keyframes]
-            if ts[0] > c.in_s + 0.5:
-                errors.append(f"clip {c.id}: the first keyframe ({ts[0]:g}s) must be at the clip start ({c.in_s:g}s)")
-            bad = [t for t in ts if not c.in_s - slack <= t <= c.out_s + slack]
+            if ts[0] > c["in_s"] + 0.5:
+                errors.append(f"clip {x.clip}: the first keyframe ({ts[0]:g}s) must be at the clip start "
+                              f"({c['in_s']:g}s)")
+            bad = [t for t in ts if not c["in_s"] - slack <= t <= c["out_s"] + slack]
             if bad:
-                errors.append(f"clip {c.id}: keyframe times {bad} are outside {c.in_s:g}-{c.out_s:g}s (source seconds)")
-            if x.subjects and c.id in tracks:
-                known = {t.id for t in tracks[c.id].file.tracks}
+                errors.append(f"clip {x.clip}: keyframe times {bad} are outside {c['in_s']:g}-{c['out_s']:g}s "
+                              "(source seconds)")
+            if x.subjects and x.clip in tracks:
+                known = {t.id for t in tracks[x.clip].file.tracks}
                 if unknown := sorted(set(x.subjects) - known):
-                    errors.append(f"clip {c.id}: subjects {unknown} are not track ids ({sorted(known)})")
+                    errors.append(f"clip {x.clip}: subjects {unknown} are not track ids ({sorted(known)})")
             try:  # the exact model that gets saved: its own rules (increasing t, ...) are the agent's to fix
                 make_path(x)
             except ValidationError as e:
-                errors += [f"clip {c.id}: {m}" for m in errors_of(e)]
+                errors += [f"clip {x.clip}: {m}" for m in errors_of(e)]
         if not errors:
             try:
                 CameraFile(version=1, reel=reel, clips={x.clip: make_path(x) for x in out.clips})
@@ -90,8 +113,4 @@ def run_cameraman(ctx: RunContext, reel: int, plan: ReelPlan, stitched: dict[str
         return errors
 
     tools = [stitched_view_tool(tctx, stitched), track_query_tool(tctx, {k: v.file for k, v in tracks.items()})]
-    req = ctx.request("cameraman", "cameraman", "cameraman", reel, content, CameramanOutput, HELP, tools=tools,
-                      check=check, budget=budget)
-    out = ctx.call(req)
-    camera = CameraFile(version=1, reel=reel, clips={x.clip: make_path(x) for x in out.clips})
-    return CameraFile.model_validate_json(camera.model_dump_json())
+    return Bound(CameramanOutput, tools, check, make_path)

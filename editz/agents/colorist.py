@@ -5,6 +5,7 @@ grade.json (reels/<n>/grade.json) holds both passes; the chosen look's name goes
 what compose applies. --look <name> skips pass 2's proposals and uses that library look."""
 from pathlib import Path
 
+from editz.agents.binding import Binding, Bound, binder
 from editz.agents.context import RunContext
 from editz.agents.prompting import feedback_block, image, task, untrusted
 from editz.agents.runner import ImageBudget
@@ -75,8 +76,6 @@ def base_stills(ctx: RunContext, reel: int, plan: ReelPlan, pairs) -> dict[str, 
 
 def run_base(ctx: RunContext, reel: int, plan: ReelPlan, pairs, feedback: str | None = None) -> dict[str, BaseGrade]:
     stills = base_stills(ctx, reel, plan, pairs)
-    budget = ImageBudget(0)
-    tctx = ctx.tools(budget)
     shown = {c.id for c in shown_clips(ctx, plan.clips)}
     subset = ("" if len(shown) == len(plan.clips) else
               f" There are too many clips to show them all: stills are given for {len(shown)} of them, evenly "
@@ -89,19 +88,26 @@ def run_base(ctx: RunContext, reel: int, plan: ReelPlan, pairs, feedback: str | 
     if feedback:
         content.append(feedback_block(feedback))
     content += [image(p, label) for label, p in stills.items()]
-    want = {c.id for c in plan.clips}
-
-    def check(out: ColoristBaseOutput) -> list[str]:
-        got = [g.clip for g in out.clips]
-        return [] if sorted(got) == sorted(want) else [f"give exactly one entry per clip {sorted(want)}; got {got}"]
-
-    req = ctx.request("colorist", "colorist_base", "colorist-base", reel, content, ColoristBaseOutput, BASE_HELP,
-                      tools=[grade_preview_tool(tctx, stills)], check=check, budget=budget)
+    params = {"stills": {k: str(v) for k, v in stills.items()}, "want": [c.id for c in plan.clips]}
+    req, _ = ctx.bound("colorist", "colorist_base", "colorist-base", reel, content, Binding("colorist_base", params),
+                       BASE_HELP)
     out = ctx.call(req)
     grades = {g.clip: g for g in out.clips}
     grade = load_grade(ctx, reel)
     save_grade(ctx, reel, grade.model_copy(update={"base": grades}))
     return grades
+
+
+@binder("colorist_base", "colorist", ColoristBaseOutput, ("grade_preview",))
+def bind_base(ctx: RunContext, tctx, params: dict) -> Bound:
+    stills = {k: Path(v) for k, v in params["stills"].items()}
+    want = set(params["want"])
+
+    def check(out: ColoristBaseOutput) -> list[str]:
+        got = [g.clip for g in out.clips]
+        return [] if sorted(got) == sorted(want) else [f"give exactly one entry per clip {sorted(want)}; got {got}"]
+
+    return Bound(ColoristBaseOutput, [grade_preview_tool(tctx, stills)], check)
 
 
 def look_stills(ctx: RunContext, reel: int, plan: ReelPlan) -> dict[str, Path]:
@@ -142,8 +148,7 @@ def run_looks(ctx: RunContext, reel: int, plan: ReelPlan, feedback: str | None =
     root = luts_root(ctx.cfg)
     listing = list_entries(root)
     names = {e.look.name for e in listing.entries}
-    budget = ImageBudget(0)
-    tctx = ctx.tools(budget)
+    tctx = ctx.tools(ImageBudget(0))  # for applied_look() below; the agent's own tools come from the binding
     content = [task(f"Propose three looks for reel {reel}; stills of its reframed clips follow."),
                untrusted("library", [{"name": e.look.name, "tags": e.look.tags, "note": e.look.note}
                                      for e in listing.entries[:40]]),
@@ -152,16 +157,9 @@ def run_looks(ctx: RunContext, reel: int, plan: ReelPlan, feedback: str | None =
     if feedback:
         content.append(feedback_block(feedback))
     content += [image(p, label) for label, p in stills.items()]
-
-    def check(out: ColoristLookOutput) -> list[str]:
-        errors = [f"library look {o.library!r} doesn't exist" for o in out.options
-                  if o.library is not None and o.library not in names]
-        if len({o.name for o in out.options}) < 3:
-            errors.append("the three options need three different names")
-        return errors
-
-    req = ctx.request("colorist", "colorist_look", "colorist-look", reel, content, ColoristLookOutput, LOOK_HELP,
-                      tools=[look_preview_tool(tctx, stills)], check=check, budget=budget)
+    params = {"stills": {k: str(v) for k, v in stills.items()}, "names": sorted(names)}
+    req, _ = ctx.bound("colorist", "colorist_look", "colorist-look", reel, content, Binding("colorist_look", params),
+                       LOOK_HELP)
     out = ctx.call(req)
     first = next(iter(stills.values()))
     records = []
@@ -184,3 +182,18 @@ def run_looks(ctx: RunContext, reel: int, plan: ReelPlan, feedback: str | None =
                                                      "forced": False})
     save_grade(ctx, reel, grade)
     return plan.model_copy(update={"look": chosen}), grade
+
+
+@binder("colorist_look", "colorist", ColoristLookOutput, ("look_preview",))
+def bind_look(ctx: RunContext, tctx, params: dict) -> Bound:
+    stills = {k: Path(v) for k, v in params["stills"].items()}
+    names = set(params["names"])
+
+    def check(out: ColoristLookOutput) -> list[str]:
+        errors = [f"library look {o.library!r} doesn't exist" for o in out.options
+                  if o.library is not None and o.library not in names]
+        if len({o.name for o in out.options}) < 3:
+            errors.append("the three options need three different names")
+        return errors
+
+    return Bound(ColoristLookOutput, [look_preview_tool(tctx, stills)], check)

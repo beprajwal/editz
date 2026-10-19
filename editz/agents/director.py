@@ -5,16 +5,18 @@ Every plan is normalised (reel number, run options), snapped to the beat grid (c
 ranges, no overlapping clips) before it is accepted; several reels must keep their overlap low and their
 hooks distinct. The same checks back the agent's `check_plan` tool, so it can fix problems before submitting.
 """
+import json
 from pathlib import Path
 
+from editz.agents.binding import Binding, Bound, binder
 from editz.agents.context import MustSpec, RunContext
 from editz.agents.cuts import SourceInfo, check_reel, snap_plan
 from editz.agents.prompting import feedback_block, image, task, untrusted
-from editz.agents.runner import ImageBudget, scrub
+from editz.agents.runner import scrub
 from editz.agents.schemas import DirectorOutput, ScoutFile
 from editz.agents.scout import ranked
 from editz.agents.stills import proxy_still
-from editz.agents.tools import beats_tool, check_tool, text_preview_tool
+from editz.agents.tools import DOCS, beats_tool, check_tool, text_preview_tool
 from editz.beats import BeatInfo, BeatsError, beats_for
 from editz.candidates import load_candidates
 from editz.config import fonts_root, music_root
@@ -226,8 +228,7 @@ def run_director(ctx: RunContext, scout: ScoutFile, reels: list[int], existing: 
         raise FontError("the font catalog is empty: run `editz fonts sync` (or `editz fonts add`) first")
     if not pairs:
         raise DirectorError("no scored candidates for the selected sources (check --use and `editz candidates`)")
-    budget = ImageBudget(0)
-    tctx = ctx.tools(budget)
+
     content = [task(
         f"Plan {len(reels)} reel(s), numbered {reels}. Target length {ctx.opts.length_s:g}s "
         f"(allowed {ctx.opts.length_s - ctx.cfg.agents.length_tolerance_s:g}-"
@@ -265,14 +266,24 @@ def run_director(ctx: RunContext, scout: ScoutFile, reels: list[int], existing: 
         if len(stills) < ctx.agent("director").max_images and (p := _must_still(ctx, m, ctx.run_dir / f"must-{i}.png")):
             stills[f"must-{i}"] = p
             content.append(image(p, f"must-{i} ({m.label()})"))
-    checker = PlanChecker(ctx, tracks, reels, existing, len(pairs))
-    tools = [beats_tool(tctx, tracks), text_preview_tool(tctx, stills),
-             check_tool("check_plan", "Dry-run one ReelPlan: snaps its cuts to the beat grid and lists every "
-                        "problem submit_result would reject.", ReelPlan, checker.dry_run, tctx)]
-    req = ctx.request("director", "director", "director", None, content, DirectorOutput, SUBMIT_HELP,
-                      tools=tools, check=checker.all, budget=budget)
+    params = {"tracks": {k: str(v) for k, v in tracks.items()}, "stills": {k: str(v) for k, v in stills.items()},
+              "reels": list(reels), "existing": {str(r): p.model_dump(mode="json") for r, p in existing.items()},
+              "pool_size": len(pairs)}
+    req, bound = ctx.bound("director", "director", "director", None, content, Binding("director", params),
+                           SUBMIT_HELP)
     ctx.call(req)
-    return dict(zip(reels, checker.snapped))
+    return dict(zip(reels, bound.state.snapped))
+
+
+@binder("director", "director", DirectorOutput, ("beats", "text_preview", "check_plan"))
+def bind_director(ctx: RunContext, tctx, params: dict) -> Bound:
+    tracks = {k: Path(v) for k, v in params["tracks"].items()}
+    stills = {k: Path(v) for k, v in params["stills"].items()}
+    existing = {int(r): ReelPlan.model_validate_json(json.dumps(p)) for r, p in params["existing"].items()}
+    checker = PlanChecker(ctx, tracks, list(params["reels"]), existing, params["pool_size"])
+    tools = [beats_tool(tctx, tracks), text_preview_tool(tctx, stills),
+             check_tool("check_plan", DOCS["check_plan"], ReelPlan, checker.dry_run, tctx)]
+    return Bound(DirectorOutput, tools, checker.all, checker)
 
 
 def project_plans(project: Project, reels: list[int]) -> dict[int, ReelPlan]:
