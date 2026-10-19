@@ -94,10 +94,11 @@ def codex_def(agent: str) -> str:
 
 
 def checkout() -> Path | None:
-    """The source checkout this editz runs from, if any (pyproject.toml of editz + .git beside the package)."""
+    """The source tree this editz runs from, if any: editz's pyproject.toml beside the package (a git checkout, or an
+    archive of one as scripts/ci-local.sh tests; an installed wheel has no pyproject.toml next to site-packages)."""
     root = Path(__file__).resolve().parents[2]
     py = root / "pyproject.toml"
-    if (root / ".git").exists() and py.is_file() and 'name = "editz"' in py.read_text():
+    if py.is_file() and (root / "editz" / "__init__.py").is_file() and 'name = "editz"' in py.read_text():
         return root
     return None
 
