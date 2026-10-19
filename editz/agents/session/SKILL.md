@@ -4,10 +4,44 @@ description: Make short-form reels from an editz project with editz's five agent
 ---
 # Make reels with editz in this session
 
-Arguments: the project name, then any `editz run` options (for example `trip --reels 2 --length 25`).
+Arguments: the project name, then any `editz run` options (for example `trip --reels 2 --length 25`), and
+optionally the user's own words about what they want.
 `START` = `uv run editz run <project> --runner interactive <options>` (the first time only);
 `RESUME` = `uv run editz run <project> --resume` (every time after: it reuses the saved options, budget and
 runner; never add other flags or `--from` to it).
+
+## Before START: the intake
+
+Do this once, before `START`, unless the user already gave a full direction (or asked you to just run it). Ask
+everything up front so the checkpoints need fewer corrections: one batch of questions, two at most, multiple
+choice where it fits (AskUserQuestion if you have it), each with a sensible default and a "skip / you decide"
+option. Don't ask again what the arguments already say.
+
+1. The creative direction: the idea and the story arc; the vibe/mood; the target audience.
+2. Which footage: files, a description ("the lake loop on Saturday"), or dates/times; moments that must or must
+   not appear.
+3. Platforms (reels, shorts, tiktok) and formats (9:16, 16:9, 4:5, 1:1); length; how many reels.
+4. The hook idea; captions on or off, their tone and language, any exact text; a CTA.
+5. Music: a mood/genre, a specific track, or none; voice or ambient audio.
+6. Colour look preference; fonts/style; graphics, transitions and effects intensity (none / subtle / bold).
+7. Budget (`--budget-usd`) and whether to auto-approve both checkpoints (`--auto`; default: no, review them).
+
+Then:
+
+- Turn the footage answer into flags. `uv run editz footage list <project> --json` lists every video source with
+  its capture time (`captured`, local time, and `origin`: filename, metadata or mtime), duration and resolution:
+  use it to map a description or a day to `--use <glob>` (repeatable) and/or `--since` / `--until` (ISO date or
+  datetime, local time; a date-only `--until` covers that whole day). A specific moment every reel must use is
+  `--must <file>@<in>-<out>`.
+- Map the rest to flags where one exists (`--length`, `--reels`, `--platforms`, `--aspects`, `--music <id>` for
+  a catalog track (`uv run editz music list`), `--look <name>`, `--font "<display>,<body>"`, `--captions
+  top|middle|bottom`, `--budget-usd`, `--auto`). Everything else (idea, story, mood, audience, hook, caption tone
+  and language, exact text, CTA, music mood, audio, look and effects preferences, moments to avoid) goes into a
+  structured brief: write it to `projects/<project>/brief.md` (`# Brief`, then a `##` section per topic; leave
+  out what the user skipped) and pass `--brief-file projects/<project>/brief.md`.
+- Run `uv run editz footage list <project>` with the same `--use` / `--since` / `--until` and show the user the
+  resolved files, then a short summary of the settings and the brief. Ask them to confirm (or adjust and show
+  it again). Only then run `START` with those flags. `RESUME` keeps them all, the brief included.
 
 ## The loop
 
