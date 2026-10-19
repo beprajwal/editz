@@ -59,8 +59,23 @@ class Captions:
     fonts: list[Path]  # font files the document uses
 
 
+EGO_W_DEG = 70.0  # a track whose median box is at least this wide AND EGO_H_DEG tall is at the camera itself:
+EGO_H_DEG = 55.0  # the rider or vehicle a 360 camera is mounted on (issue #58), a detection filling its 100-degree view
+
+
+def is_ego(track: SubjectTrack) -> bool:
+    """The camera's own rider/vehicle: projected through any lens it covers most of the frame, sky included, so as
+    a caption obstacle it only produced false 'covers the subject' issues on the first real reel."""
+    if not track.samples:
+        return False
+    w = float(np.median([s.w_deg for s in track.samples]))
+    h = float(np.median([s.h_deg for s in track.samples]))
+    return w >= EGO_W_DEG and h >= EGO_H_DEG
+
+
 def load_tracks(project: Project, path: CameraPath) -> tuple[list[SubjectTrack], float]:
-    """The subjects a clip's captions keep clear of (stitched-space tracks only, Plan 2b's contract)."""
+    """The subjects a clip's captions keep clear of (stitched-space tracks only, Plan 2b's contract): the path's
+    `subjects` when it names them, else every track except the camera's own rider/vehicle (is_ego, #58)."""
     if path.track is None:
         return [], 1.0
     file = project.root / path.track
@@ -73,8 +88,9 @@ def load_tracks(project: Project, path: CameraPath) -> tuple[list[SubjectTrack],
                            "`editz track --stitched <key>`")
     if tf.source != path.source:
         raise CaptionError(f"{file} tracks {tf.source}, the clip is {path.source}")
-    tracks = [t for t in tf.tracks if path.subjects is None or t.id in path.subjects]
-    return tracks, tf.fps
+    if path.subjects is not None:
+        return [t for t in tf.tracks if t.id in path.subjects], tf.fps
+    return [t for t in tf.tracks if not is_ego(t)], tf.fps
 
 
 def subject_lookup(project: Project, camera: CameraFile, inputs: list[ClipInput], timings: list[ClipTiming],
