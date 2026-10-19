@@ -1,4 +1,5 @@
-"""CLI for the agents (Plan 3): `editz run` and `editz agents eval`. Registered on editz.cli's app."""
+"""CLI for the agents (Plan 3): `editz run`, `editz mcp-serve` and `editz agents eval`. Registered on
+editz.cli's app."""
 from typing import Annotated
 
 import typer
@@ -152,3 +153,28 @@ def check_cmd() -> None:
                    f"${x.max_usd:.2f}/call")
     typer.echo(f"       budget: ${a.max_usd_per_run:.2f} per run")
     raise typer.Exit(0 if ok else 1)
+
+
+@app.command("mcp-serve")
+def mcp_serve_cmd(
+    call: Annotated[str | None, typer.Option("--call", help="A call folder (the claude-code/codex runners).")] = None,
+    interactive: Annotated[bool, typer.Option("--interactive", help="Serve the waiting interactive task.")] = False,
+    agent: Annotated[str | None, typer.Option("--agent", help="With --interactive: the agent.")] = None,
+    projects: Annotated[str | None, typer.Option("--projects", help="With --interactive: the projects folder "
+                                                 "(default: from the config).")] = None,
+    selftest: Annotated[bool, typer.Option("--selftest", help="Start each agent's server over stdio and check "
+                                           "the handshake and tools; prints JSON, exits 0 or 1.")] = False,
+) -> None:
+    """A stdio MCP server with one agent's editz tools (started by Claude Code or Codex, not by hand)."""
+    from editz.agents.mcpserve import main
+    from editz.config import projects_root
+
+    if selftest:
+        main(["--selftest"])
+    elif interactive:
+        if projects is None:
+            cfg, _ = _load_config()
+            projects = str(projects_root(cfg))
+        main(["--interactive", "--agent", agent or "", "--projects", projects])
+    else:
+        main(["--call", call] if call else [])

@@ -3,7 +3,9 @@ import signal
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable
+from dataclasses import dataclass
 from typing import IO
 
 from editz.runtime import container_name
@@ -197,3 +199,166 @@ def run_capture(cmd: list[str], timeout: int, signaller: Signaller | None = None
         out, err = _stop_capture(proc, signaller)
         return 130, out, err
     return proc.returncode, out, err
+
+
+# ---- supervised runs: a CLI that talks over stdin/stdout, with a deadline (Plan 4's agent runners) ------------
+
+
+def group_alive(pgid: int) -> bool:
+    try:
+        os.killpg(pgid, 0)
+        return True
+    except ProcessLookupError:
+        return False
+    except PermissionError:  # a process in the group we can't signal still exists
+        return True
+
+
+def ensure_dead(proc: subprocess.Popen, wait: float = 1.0) -> None:
+    """Idempotent last step: SIGKILL whatever is left of the child's group, then reap the leader (bounded; a
+    Ctrl-C here only moves on to the next attempt)."""
+    for _ in range(3):
+        try:
+            if group_alive(proc.pid):
+                os.killpg(proc.pid, signal.SIGKILL)
+        except (ProcessLookupError, PermissionError, KeyboardInterrupt):
+            pass
+        try:
+            proc.wait(timeout=wait)
+            return
+        except (subprocess.TimeoutExpired, KeyboardInterrupt):
+            continue
+
+
+def stop_group(proc: subprocess.Popen, grace: float, settle: bool = False) -> None:
+    """Stop the child's whole process group (its own session): INT, then TERM, then KILL, each followed by a
+    bounded wait for the GROUP to be gone, whatever the leader does (a leader that exits on TERM must not leave
+    a TERM-ignoring descendant behind). The leader is reaped as we go, so it doesn't count as alive as a zombie.
+    With settle, the group first gets `grace` to finish on its own (after a normal exit). Every operation of a
+    step (the liveness probes included) is inside the guard: a Ctrl-C anywhere moves on to the next step,
+    ensure_dead() always runs last, so an interrupt can never leave the group alive (P4-R4), and the Ctrl-C is
+    re-raised once it is gone."""
+    pgid = proc.pid
+    steps = ([(None, grace)] if settle else []) + [(signal.SIGINT, grace), (signal.SIGTERM, grace),
+                                                   (signal.SIGKILL, grace)]
+    interrupted: KeyboardInterrupt | None = None
+    try:
+        for sig, wait in steps:
+            try:
+                proc.poll()
+                if not group_alive(pgid):
+                    break
+                if sig is not None:
+                    os.killpg(pgid, sig)
+                deadline = time.monotonic() + wait
+                while time.monotonic() < deadline:
+                    proc.poll()
+                    if not group_alive(pgid):
+                        break
+                    time.sleep(0.02)
+            except ProcessLookupError:
+                break
+            except KeyboardInterrupt as e:
+                interrupted = e
+                continue
+    finally:
+        ensure_dead(proc, max(grace, 0.2))
+    if interrupted is not None:
+        raise interrupted  # the user's Ctrl-C still counts, after the group is gone
+
+
+@dataclass
+class Supervised:
+    code: int | None
+    timed_out: bool = False
+    interrupted: bool = False
+    stopped: str | None = None  # why on_line asked to stop
+    stderr: str = ""
+
+
+def run_supervised(cmd: list[str], input: str, env: dict[str, str], cwd: str, timeout: float,
+                   on_line: Callable[[str], str | None] | None = None, grace: float = 5.0,
+                   after_stop: Callable[[str], None] | None = None,
+                   at_deadline: Callable[[], None] | None = None) -> Supervised:
+    """Run cmd in its own session with one wall-clock deadline over everything: writing `input` to its stdin
+    (from a thread, so a child that never reads can't block us), reading stdout line by line (on_line may
+    return a reason to stop), and waiting. On the deadline, a stop request, Ctrl-C or any error, the whole
+    process group is stopped (stop_group) before returning; a Ctrl-C is re-raised after the cleanup.
+    after_stop(reason) runs once the group is gone when we stopped it early ("timeout", "interrupted" or
+    on_line's reason), e.g. to finalize the session's state; termination never waits for it. at_deadline() runs
+    when the deadline passes, just before the group is signalled; it must not block (it marks the grace)."""
+    deadline = time.monotonic() + timeout
+    try:
+        proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                                cwd=cwd, env=env, start_new_session=True, **_TEXT)
+    except FileNotFoundError:
+        return Supervised(127, stderr=f"`{cmd[0]}` not found")
+    out = Supervised(None)
+    stop = threading.Event()
+    err: list[str] = []
+
+    def write():
+        try:
+            proc.stdin.write(input)
+        except (BrokenPipeError, OSError, ValueError):
+            pass
+        finally:
+            try:
+                proc.stdin.close()
+            except (BrokenPipeError, OSError, ValueError):
+                pass
+
+    def read_out():
+        for line in proc.stdout:
+            if on_line is not None and out.stopped is None:
+                reason = on_line(line.rstrip("\n"))
+                if reason:
+                    out.stopped = reason
+                    stop.set()
+
+    def read_err():
+        for line in proc.stderr:
+            err.append(line)
+            del err[:-200]
+
+    threads = [threading.Thread(target=f, daemon=True) for f in (write, read_out, read_err)]
+    interrupted = None
+    try:  # from here on, whatever happens (a Ctrl-C included), the group is stopped before we return or raise
+        for t in threads:
+            t.start()
+        while proc.poll() is None:
+            if stop.is_set():
+                break
+            if time.monotonic() >= deadline:
+                out.timed_out = True
+                if at_deadline is not None:
+                    try:
+                        at_deadline()
+                    except Exception:  # noqa: BLE001 - a marker for the record; the stop goes ahead regardless
+                        pass
+                break
+            stop.wait(0.05)
+    except KeyboardInterrupt as e:
+        interrupted = e
+    finally:
+        early = "interrupted" if interrupted else "timeout" if out.timed_out else out.stopped
+        try:  # the group is stopped first and unconditionally: nothing below may wait on what it holds
+            stop_group(proc, grace, settle=proc.poll() is not None and not stop.is_set())
+        except KeyboardInterrupt as e:  # survive a Ctrl-C during cleanup; stop_group already reaped
+            interrupted = interrupted or e
+        if early and after_stop is not None:
+            try:
+                after_stop(early)
+            except KeyboardInterrupt as e:
+                interrupted = interrupted or e
+            except Exception:  # noqa: BLE001 - finalizing state is best effort; the next run reconciles it
+                pass
+        until = time.monotonic() + grace  # one bound for all three pipe threads (daemons: never block exit)
+        for t in threads:
+            if t.is_alive() or t.ident is not None:
+                t.join(timeout=max(0.0, until - time.monotonic()))
+    out.code, out.stderr = proc.returncode, "".join(err)[-4000:]
+    if interrupted is not None:
+        out.interrupted = True
+        raise interrupted
+    return out

@@ -14,13 +14,13 @@ Lock-down, all documented SDK/CLI options:
 Images go in as base64 image blocks of one streamed user message (the SDK's streaming input mode).
 """
 import asyncio
-import base64
 import os
 import warnings
 from pathlib import Path
 
-from editz.agents.prompting import untrusted
-from editz.agents.runner import AgentCall, AgentFailed, CallUsage, ImageBlock, RunOutcome, ToolSpec
+from editz.agents.pricing import charge_unreported, used
+from editz.agents.runner import AgentCall, AgentFailed, CallUsage, RunOutcome, ToolSpec
+from editz.agents.wire import tool_blocks, user_blocks
 from editz.config import Config
 
 SERVER = "editz"
@@ -41,38 +41,19 @@ def tool_name(spec: ToolSpec) -> str:
     return f"mcp__{SERVER}__{spec.name}"
 
 
-def _b64(path: Path) -> str:
-    return base64.b64encode(path.read_bytes()).decode("ascii")
-
-
 def content_blocks(call: AgentCall) -> list[dict]:
-    blocks: list[dict] = []
-    for b in call.content:
-        if isinstance(b, ImageBlock):
-            blocks.append({"type": "text", "text": f"Image: {b.label}"})
-            blocks.append({"type": "image", "source": {"type": "base64", "media_type": b.media_type,
-                                                      "data": _b64(b.path)}})
-        else:
-            blocks.append({"type": "text", "text": b})
-    return blocks
+    return user_blocks(call.content)
 
 
 def mcp_tool(sdk, spec: ToolSpec, lock: asyncio.Lock | None = None):
-    """Wrap a ToolSpec for the SDK. Every result text goes back to the model inside an escaped
-    <untrusted_data name="tool_result"> block (tool output can carry footage- or metadata-derived text, and
-    submit_result rejections quote what the agent wrote). Handlers touch shared state (image budget, file
-    counters, the submission), so calls run one at a time under `lock`."""
+    """Wrap a ToolSpec for the SDK (results rendered by wire.tool_blocks, untrusted-wrapped). Handlers touch
+    shared state (image budget, file counters, the submission), so calls run one at a time under `lock`."""
     lock = lock or asyncio.Lock()
 
     async def handler(args: dict) -> dict:
         async with lock:
             result = await asyncio.to_thread(spec.handler, args)
-        content: list[dict] = [{"type": "text", "text": untrusted(
-            "tool_result", result.text or ("error" if result.is_error else "ok"))}]
-        for img in result.images:
-            content.append({"type": "text", "text": f"Image: {img.label}"})
-            content.append({"type": "image", "data": _b64(img.path), "mimeType": img.media_type})
-        out: dict = {"content": content}
+        out: dict = {"content": tool_blocks(result)}
         if result.is_error:
             out["is_error"] = True
         return out
@@ -126,20 +107,11 @@ def usage_of(result, call: AgentCall | None = None, prices: dict | None = None) 
                       cache_read_tokens=int(u.get("cache_read_input_tokens", 0)),
                       cache_write_tokens=int(u.get("cache_creation_input_tokens", 0)),
                       turns=int(result.num_turns) if result is not None else 0)
-    used = usage.input_tokens + usage.output_tokens + usage.cache_read_tokens + usage.cache_write_tokens
-    if result is not None and usage.cost_usd <= 0 and used > 0:
+    if result is not None and usage.cost_usd <= 0 and used(usage) > 0:
         warnings.warn("the SDK reported tokens but no cost for this call; charging an estimate so the run's "
                       "budget still advances", stacklevel=2)
-        price = (prices or {}).get(call.model) if call is not None else None
-        if price is not None:
-            usage.cost_usd = round((usage.input_tokens * price.input + usage.output_tokens * price.output
-                                    + usage.cache_read_tokens * price.cache_read
-                                    + usage.cache_write_tokens * price.cache_write) / 1e6, 6)
-            usage.cost_source = "estimated"
-        else:
-            usage.cost_usd = call.max_usd if call is not None else 0.0
-            usage.cost_source = "cap"
-        usage.cost_usd = max(usage.cost_usd, 1e-6)
+        charge_unreported(usage, call.model if call is not None else "", prices or {},
+                          call.max_usd if call is not None else 0.0)
     return usage
 
 
@@ -177,14 +149,14 @@ class SdkRunner:
         if result is None:
             return self.lost(call, "error_during_execution", calls, texts, "no result message")
         return RunOutcome(result.subtype, usage_of(result, call, self.prices), calls, "\n".join(texts),
-                          "; ".join(result.errors or []) or None, is_error=bool(result.is_error))
+                          "; ".join(result.errors or []) or None, is_error=bool(result.is_error), runner="sdk")
 
     @staticmethod
     def lost(call: AgentCall, subtype: str, calls: list[str], texts: list[str], error: str) -> RunOutcome:
         """No result message (timeout, crash): the real cost is unknown, so the call's cap is charged. That is
         the most it could have spent (max_budget_usd), and it keeps the run budget a hard stop."""
-        return RunOutcome(subtype, CallUsage(cost_usd=call.max_usd, cost_source="cap"), calls, "\n".join(texts), error,
-                          is_error=True, note="no result message: charged the call's cap")
+        return RunOutcome(subtype, CallUsage(cost_usd=call.max_usd, cost_source="cap"), calls, "\n".join(texts),
+                          error, is_error=True, note="no result message: charged the call's cap", runner="sdk")
 
     def run(self, call: AgentCall, workdir: Path) -> RunOutcome:
         async def bounded():
