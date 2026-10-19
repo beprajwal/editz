@@ -1,0 +1,27 @@
+.github/workflows/binary.yml
+  s_e84bd860941f2b::t_07c10661956478 18-21
+.github/workflows/ci.yml
+  s_e84bd860941f2b::t_397ed655c742be 57-60
+install.sh
+  s_e84bd860941f2b::t_54a488ff950096 86,200,211-213,218-226,230-235,237-238,240-245
+tests/test_install_release.py
+  s_e84bd860941f2b::t_fd0ab0a21e6649 175-223
+tests/test_install_sh.py
+  s_e84bd860941f2b::t_14a6bc4c7b5e62 184-186
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a3cf8d2a6e9a58c2828a718e552d6cd33079505f",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}

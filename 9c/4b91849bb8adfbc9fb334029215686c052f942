@@ -1,0 +1,14 @@
+tests/test_binary.py
+  h_d568a51a780fb5 14,43,83-84,90-100,102
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9c4b91849bb8adfbc9fb334029215686c052f942",
+  "prompts": {},
+  "humans": {
+    "h_d568a51a780fb5": {
+      "author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
