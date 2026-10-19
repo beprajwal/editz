@@ -1,0 +1,35 @@
+.github/workflows/release.yml
+  s_e84bd860941f2b::t_4c0a14823ecf49 41-55
+CHANGELOG.md
+  s_e84bd860941f2b::t_cdb06853044ab0 22
+README.md
+  s_e84bd860941f2b::t_3d4ed81cd760a4 147,150-152,155,157,162,175,200
+install.sh
+  s_e84bd860941f2b::t_7ddef0a461f5d3 9-10,31-32,37-38,110-111,119-123,133-134,150-151,177
+packaging/homebrew/editz.rb.tmpl
+  s_e84bd860941f2b::t_1cf1364de8e108 1-6,10,16,19-22,33-38,45
+packaging/homebrew/tap-README.md
+  s_e84bd860941f2b::t_74103d75eee62b 1-19
+scripts/publish-tap.sh
+  s_e84bd860941f2b::t_d257f10e3c9ad7 1-64
+scripts/render-formula.sh
+  s_e84bd860941f2b::t_07aed0a1e8d859 2-4,7,10-11,15,24-35
+tests/test_install_sh.py
+  s_e84bd860941f2b::t_36f11264828180 34,70,81-96
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7e6e0d6b9249a11605ea6bd62bf7435efc882573",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
