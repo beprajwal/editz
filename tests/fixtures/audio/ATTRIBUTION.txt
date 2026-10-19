@@ -1,0 +1,3 @@
+funkorama-excerpt.mp3: a 30 s excerpt (10-40 s, mono, 64 kbps) of "Funkorama" by Kevin MacLeod (incompetech.com),
+licensed under Creative Commons: By Attribution 4.0 License, http://creativecommons.org/licenses/by/4.0/
+Used by tests/test_beats_octave.py (issue #56: the beat tracker read this ~100 BPM track as 200.8 BPM).
