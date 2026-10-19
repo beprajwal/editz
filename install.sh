@@ -212,12 +212,37 @@ install_binary() { # install_binary <tag>
   mkdir -p "$TMP/unpack" "${PREFIX}/share/editz" "${PREFIX}/bin"
   tar -xzf "$TMP/${base}.tar.gz" -C "$TMP/unpack"
   [ -x "$TMP/unpack/${base}/editz-bin" ] || die "tarball has no ${base}/editz-bin"
-  rm -rf "${dest}.new" "$dest"
-  mv "$TMP/unpack/${base}" "${dest}.new"
-  mv "${dest}.new" "$dest"
-  if [ "$OS" = "Darwin" ]; then xattr -dr com.apple.quarantine "$dest" 2>/dev/null || true; fi
-  ln -sfn "${dest}/editz-bin" "$link"
-  [ -x "$link" ] || die "installed link ${link} does not resolve to an executable"
+  # Stage next to the destination and prove the candidate runs BEFORE touching the installed version or launcher,
+  # so a failed (up)grade or reinstall leaves the working install exactly as it was.
+  local staging="${PREFIX}/share/editz/.staging-${ver}.$$" status=0 out
+  rm -rf "$staging"
+  mv "$TMP/unpack/${base}" "$staging"
+  if [ "$OS" = "Darwin" ]; then xattr -dr com.apple.quarantine "$staging" 2>/dev/null || true; fi
+  out="$("$staging/editz-bin" --version 2>&1)" || status=$?
+  if [ "$status" != 0 ]; then
+    rm -rf "$staging"
+    die "the downloaded editz failed to run (exit ${status}): ${out}. Your existing install was left untouched."
+  fi
+  local previous=""
+  [ -L "$link" ] && previous="$(readlink "$link")"
+  rm -rf "${dest}.old"
+  [ -e "$dest" ] && mv "$dest" "${dest}.old"
+  mv "$staging" "$dest"
+  ln -sfn "${dest}/editz-bin" "${link}.new.$$"
+  mv -f "${link}.new.$$" "$link"   # rename(2): the launcher switches atomically
+  if [ ! -x "$link" ]; then
+    rm -rf "$dest"
+    [ -e "${dest}.old" ] && mv "${dest}.old" "$dest"
+    [ -n "$previous" ] && ln -sfn "$previous" "$link"
+    die "installed link ${link} does not resolve to an executable; rolled back"
+  fi
+  rm -rf "${dest}.old"
+  case "$previous" in
+    "${PREFIX}/share/editz/"*/editz-bin)
+      old_dir="$(dirname "$previous")"
+      [ "$old_dir" = "$dest" ] || rm -rf "$old_dir" ;;
+    *) ;;
+  esac
   log "installed ${dest} (linked ${link})"
   case ":$PATH:" in *":${PREFIX}/bin:"*) ;; *) warn "${PREFIX}/bin is not on PATH; add it to your shell profile" ;; esac
 }
