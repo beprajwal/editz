@@ -42,9 +42,12 @@ def test_scan_tags_and_keeps_edits(tmp_path: Path):
     data["tracks"][0]["mood"] = ["epic"]  # a hand edit
     write_json(catalog_path(music), data)
     _put(music, "Sunny Days.mp3", b"new mix")  # content changed
-    catalog, report = scan(music, fake_analyse(bpm=90))
+    catalog, report = scan(music, fake_analyse())
     assert report.updated == ["sunny-days"] and report.unchanged == ["hit-song"]
     assert catalog.find("hit-song").mood == ["epic"]
+    catalog, report = scan(music, fake_analyse(bpm=90))  # a newer analysis (#56): bpm refreshed, edits kept
+    assert sorted(report.updated) == ["hit-song", "sunny-days"]
+    assert catalog.find("hit-song").mood == ["epic"] and catalog.find("hit-song").tags == ["trending"]
     assert catalog.find("sunny-days").bpm == 90
     (music / "trending" / "Hit Song.m4a").unlink()
     _, report = scan(music, fake_analyse())

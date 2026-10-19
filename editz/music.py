@@ -1,7 +1,7 @@
 """The music library: music/ (any audio files) + music/music.json.
 
-`scan` adds every audio file under music/ (except .cache/) and refreshes the analysis of files whose
-content changed. It never touches title/artist/mood/genre/tags of an existing entry, so hand edits to
+`scan` adds every audio file under music/ (except .cache/) and refreshes the analysis (bpm, duration, energy)
+of files whose content or analysis changed (a new beats ANALYSIS_VERSION re-reads every track). It never touches title/artist/mood/genre/tags of an existing entry, so hand edits to
 music.json survive re-scans. Files under music/trending/ are tagged `trending`, the rest
 `no-copyright`. "Trending" is per platform: `platforms` lists where (reels, shorts, tiktok); empty means
 any. Mood tags start from a BPM/energy heuristic and are meant to be edited. Tags, moods and genres are free-form
@@ -173,7 +173,8 @@ def scan(music_dir: Path, analyse: Analyser = beats_for) -> tuple[Catalog, ScanR
             catalog.tracks.append(track)
             by_path[rel] = track
             report.added.append(track.id)
-        elif existing.sha256 != info.sha256:
+        elif (existing.sha256, existing.duration_s, existing.bpm, existing.energy_mean) != (
+                info.sha256, info.duration_s, info.bpm, info.energy_mean):  # new content, or a newer analysis (#56)
             existing.sha256, existing.duration_s = info.sha256, info.duration_s
             existing.bpm, existing.energy_mean = info.bpm, info.energy_mean
             report.updated.append(existing.id)
