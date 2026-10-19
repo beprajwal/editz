@@ -562,7 +562,6 @@ wheels = [
 
 [[package]]
 name = "editz"
-version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "fonttools" },
@@ -599,7 +598,7 @@ requires-dist = [
     { name = "typer", specifier = ">=0.12" },
     { name = "ultralytics", marker = "extra == 'vision'", specifier = "==8.4.182" },
 ]
-provides-extras = ["vision", "agents"]
+provides-extras = ["agents", "vision"]
 
 [package.metadata.requires-dev]
 dev = [{ name = "pytest", specifier = ">=8" }]
