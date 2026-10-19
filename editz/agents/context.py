@@ -97,7 +97,7 @@ class RunContext:
         stamp = (now or datetime.now(UTC)).strftime("%Y%m%dT%H%M%S%fZ")
         run_dir = project.root / "runs" / stamp
         run_dir.mkdir(parents=True)
-        ledger = Ledger(run_dir / "usage.json", cfg.agents.max_usd_per_run)
+        ledger = Ledger(run_dir / "usage.json", cfg.agents.max_usd_per_run, cfg.agents.max_tokens_per_run)
         ctx = cls(project, cfg, opts, runner, ledger, run_dir)
         try:
             ctx.platforms = select_platforms(cfg, opts.platforms, opts.platform)

@@ -151,3 +151,20 @@ def test_missing_sdk_cost_is_not_treated_as_free(tmp_path, monkeypatch):
             run_agent(request, runner, led, tmp_path)
     assert led.spent > 0, "Token-using SDK sessions with unknown cost were recorded as free"
     assert json.loads((tmp_path / "usage.json").read_text())["calls"][0]["cost_source"] == "cap"
+
+
+def test_the_token_budget_is_a_hard_stop_too(tmp_path: Path):
+    led = Ledger(tmp_path / "usage.json", 100.0, max_tokens=2000)
+    runner = FakeRunner({"qa": [[FakeStep("submit_result", GOOD)]]}, cost_usd=0.0)
+    run_agent(req(), runner, led, tmp_path)  # FakeRunner reports 1000 input + 100 output tokens
+    assert led.data.total_tokens == 1100 and led.data.max_tokens == 2000
+    run_agent(req(), runner, led, tmp_path)
+    with pytest.raises(BudgetExceeded, match="token budget spent: 2200 of 2000"):
+        run_agent(req(), runner, led, tmp_path)
+    assert "token budget" in json.loads((tmp_path / "usage.json").read_text())["stopped"]
+
+
+def test_the_cost_source_is_recorded(tmp_path: Path):
+    led = ledger(tmp_path)
+    run_agent(req(), FakeRunner({"qa": [[FakeStep("submit_result", GOOD)]]}), led, tmp_path)
+    assert led.data.calls[0].cost_source == "sdk" and led.data.calls[0].runner is None

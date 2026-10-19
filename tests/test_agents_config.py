@@ -36,3 +36,30 @@ def test_price_table_covers_the_default_models():
     for model in {a.director.model, a.scout.model, a.colorist.model, a.cameraman.model, a.qa.model}:
         assert prices[model].input > 0 and prices[model].output > prices[model].input
     assert prices["claude-opus-5-5"].input == 4.0 and prices["claude-sonnet-5-5"].output == 10.0
+
+
+def test_runner_settings(tmp_path):
+    a = Config().agents
+    assert a.runner == "auto" and a.max_tokens_per_run == 5_000_000
+    assert a.director.runner is None and a.director.codex_model is None
+    p = tmp_path / "config.toml"
+    p.write_text('[agents]\nrunner = "codex"\n[agents.qa]\nmodel = "claude-sonnet-5-5"\nrunner = "claude-code"\n'
+                 'codex_model = "gpt-6-luna"\n')
+    cfg = load_config(p)
+    assert cfg.agents.runner == "codex" and cfg.agents.qa.runner == "claude-code"
+    assert cfg.agents.qa.codex_model == "gpt-6-luna"
+    for bad in ({"runner": "manual"}, {"max_tokens_per_run": 10}):
+        with pytest.raises(ValidationError):
+            Config.model_validate({"agents": bad})
+    with pytest.raises(ValidationError):
+        AgentConfig(model="x", codex_model="GPT 6")
+
+
+def test_prices_and_the_per_call_token_cap(tmp_path):
+    a = Config().agents
+    assert a.director.max_tokens == 1_000_000 and a.prices["claude-sonnet-5-5"].output == 10.0
+    p = tmp_path / "config.toml"
+    p.write_text('[agents.prices."gpt-6-luna"]\ninput = 0.5\noutput = 2.0\ncache_read = 0.05\ncache_write = 0.0\n')
+    cfg = load_config(p)
+    # a [agents.prices] table replaces the defaults (main's table semantics): repeat the Claude models if needed
+    assert cfg.agents.prices["gpt-6-luna"].cache_read == 0.05 and "claude-opus-5-5" not in cfg.agents.prices
