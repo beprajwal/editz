@@ -1,9 +1,11 @@
 import json
+import os
 import re
+import shutil
 import tempfile
 import tomllib
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from pathlib import Path
 from typing import Annotated, Literal
 
@@ -12,6 +14,7 @@ from pydantic import ValidationError
 
 from editz import __version__
 from editz import config as config_mod
+from editz.assets import VENDOR_REQUIRED, bundled_container_dir
 from editz.beats import BeatsError, beats_for
 from editz.candidates import CandidatesError, candidates_path, current_candidates, run_candidates
 from editz.config import (
@@ -122,14 +125,62 @@ def build_image(
     keep_builder: Annotated[
         bool, typer.Option("--keep-builder", help="Keep the builder and its cache after a successful build.")
     ] = False,
+    vendor: Annotated[
+        Path | None,
+        typer.Option(
+            "--vendor",
+            help="Directory with the Insta360 SDK files (mediasdk.deb, metadatasdk/, mediasdk-dev/include/). "
+            "Default: [paths] vendor_dir, else container/vendor in a checkout.",
+        ),
+    ] = None,
 ) -> None:
     """Build the amd64 SDK image from container/Containerfile."""
     cfg, _ = _load_config()
-    container_dir = config_mod.REPO_ROOT / "container"
-    containerfile = container_dir / "Containerfile"
-    if not containerfile.exists():
-        typer.echo(f"editz must run from a git checkout: {containerfile} not found", err=True)
-        raise typer.Exit(1)
+    checkout_dir = config_mod.REPO_ROOT / "container"
+    vendor = vendor or cfg.paths.vendor_dir
+    if vendor is not None:
+        vendor = vendor.expanduser().resolve()
+    with ExitStack() as stack:
+        if (checkout_dir / "Containerfile").exists() and (vendor is None or vendor == (checkout_dir / "vendor").resolve()):
+            container_dir = checkout_dir
+        else:
+            bundled = bundled_container_dir()
+            source = checkout_dir if (checkout_dir / "Containerfile").exists() else bundled
+            if not (source / "Containerfile").exists():
+                typer.echo(f"Containerfile not found in {checkout_dir} or the installed package", err=True)
+                raise typer.Exit(1)
+            vendor = vendor or Path("container/vendor").resolve()
+            missing = [p for p in VENDOR_REQUIRED if not (vendor / p).exists()]
+            if missing:
+                typer.echo(
+                    f"SDK vendor directory is incomplete: {vendor} lacks {', '.join(missing)}.\n"
+                    "Extract the Insta360 SDK with scripts/vendor-sdks.sh (a source checkout), then pass the result "
+                    "with `editz build-image --vendor <dir>` or set [paths] vendor_dir in config.toml.",
+                    err=True,
+                )
+                raise typer.Exit(1)
+            container_dir = stack.enter_context(_staged_context(source, vendor))
+        _build_image(cfg, container_dir, keep_builder)
+
+
+def _staged_context(source: Path, vendor: Path):
+    """A temporary build context: the packaged container files plus the user's vendor dir (hardlinked when possible)."""
+    @contextmanager
+    def ctx() -> Iterator[Path]:
+        with tempfile.TemporaryDirectory(prefix="editz-build-") as tmp:
+            dest = Path(tmp) / "container"
+            shutil.copytree(source, dest, ignore=shutil.ignore_patterns("vendor", "out"))
+            def link_or_copy(src, dst):
+                try:
+                    os.link(src, dst)
+                except OSError:
+                    shutil.copy2(src, dst)
+            shutil.copytree(vendor, dest / "vendor", copy_function=link_or_copy, symlinks=True)
+            yield dest
+    return ctx()
+
+
+def _build_image(cfg: Config, container_dir: Path, keep_builder: bool) -> None:
     start = build_builder_start_cmd(cfg.sdk)
     if start:
         typer.echo(" ".join(start))

@@ -5,7 +5,15 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, PositiveInt, StringConstraints, field_validator, model_validator
 
-REPO_ROOT = Path(__file__).resolve().parent.parent
+def _find_root() -> Path:
+    """The git checkout (or sdist tree) this file lives in; for an installed wheel, the directory it was started from."""
+    here = Path(__file__).resolve().parent.parent
+    if (here / "pyproject.toml").is_file() and (here / "container" / "Containerfile").is_file():
+        return here
+    return Path.cwd()
+
+
+REPO_ROOT = _find_root()
 
 
 class SdkConfig(BaseModel):
@@ -28,6 +36,7 @@ class PathsConfig(BaseModel):
     models_dir: Path | None = None
     luts_dir: Path | None = None  # default: <repo root>/luts
     fonts_dir: Path | None = None  # default: <repo root>/fonts
+    vendor_dir: Path | None = None  # SDK files for `build-image`: mediasdk.deb, metadatasdk/, mediasdk-dev/include/
 
 
 class ProxyConfig(BaseModel):
