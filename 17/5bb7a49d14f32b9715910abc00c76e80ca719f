@@ -1,0 +1,29 @@
+.claude/skills/editz-reel/SKILL.md
+  s_e84bd860941f2b::t_2572a2582a7694 7-8,13-45
+AGENTS.md
+  s_e84bd860941f2b::t_4eee9ba3ea2bb0 17-29
+CHANGELOG.md
+  s_e84bd860941f2b::t_33c424fda816e2 7-10
+README.md
+  s_e84bd860941f2b::t_126842a84e460e 156-186
+editz/agents/session/AGENTS.md
+  s_e84bd860941f2b::t_35ef49ade2ac1f 15-27
+editz/agents/session/SKILL.md
+  s_e84bd860941f2b::t_6ef431edb2db40 7-8,13-45
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "175bb7a49d14f32b9715910abc00c76e80ca719f",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
