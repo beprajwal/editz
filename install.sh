@@ -198,7 +198,7 @@ report_deps() {
     if [ "$OS" = "Darwin" ]; then need "ffmpeg" "$brew_hint ffmpeg"; else need "ffmpeg" "sudo apt-get install ffmpeg   (or your distro's package)"; fi
   fi
   local ff_ok=0 ff
-  for ff in "$(command -v ffmpeg 2>/dev/null || true)" /opt/homebrew/opt/ffmpeg-full/bin/ffmpeg /usr/local/opt/ffmpeg-full/bin/ffmpeg; do
+  for ff in "$(command -v ffmpeg 2>/dev/null || true)" ${EDITZ_FFMPEG_FULL:-/opt/homebrew/opt/ffmpeg-full/bin/ffmpeg /usr/local/opt/ffmpeg-full/bin/ffmpeg}; do
     [ -n "$ff" ] && has_libass "$ff" && ff_ok=1 && break
   done
   if [ "$ff_ok" = 0 ]; then

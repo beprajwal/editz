@@ -25,6 +25,11 @@ PHOTO_EXT = ".insp"
 LRV_EXT = ".lrv"
 SOURCE_EXTS = (VIDEO_EXT, PHOTO_EXT, LRV_EXT)
 
+
+def _ext(path: Path) -> str:
+    """Lower-case extension of the last dot; Path.suffix of '...insv' changed between Python versions."""
+    return "." + path.name.rpartition(".")[2].lower() if "." in path.name else ""
+
 # Assumption 1 (see the plan): VID_/IMG_/LRV_ names. Insta360 also writes a "PRO_" prefix for Pro-mode
 # recordings (PRO_VID_..., PRO_LRV_...); unconfirmed on X5, accepted here so those still group with their LRV.
 _NAME_RE = re.compile(r"^(?:PRO_)?(?P<prefix>VID|IMG|LRV)_(?P<date>\d{8})_(?P<time>\d{6})_(?P<lens>\d{2})_(?P<seq>\d{3})$", re.I)
