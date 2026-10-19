@@ -1,8 +1,12 @@
 name: Release
 
+# Manual only (the release is normally made by `scripts/release.sh <bump> --local-publish`): run with the tag to publish.
 on:
-  push:
-    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to release, e.g. v0.1.1"
+        required: true
 
 permissions:
   contents: write
@@ -13,9 +17,13 @@ jobs:
 
   release:
     needs: binaries
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
+    env:
+      TAG: ${{ inputs.tag }}
     steps:
       - uses: actions/checkout@v4.2.2
+        with:
+          ref: ${{ inputs.tag }}
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y --no-install-recommends ffmpeg
       - uses: astral-sh/setup-uv@v6.8.0
@@ -24,12 +32,12 @@ jobs:
       - name: Verify tag matches the package version
         run: |
           version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' editz/__init__.py)"
-          if [ "${GITHUB_REF_NAME}" != "v${version}" ]; then
-            echo "tag ${GITHUB_REF_NAME} does not match package version v${version}" >&2
+          if [ "${TAG}" != "v${version}" ]; then
+            echo "tag ${TAG} does not match package version v${version}" >&2
             exit 1
           fi
       - name: Extract release notes
-        run: scripts/changelog-section.sh "${GITHUB_REF_NAME#v}" > release-notes.md
+        run: scripts/changelog-section.sh "${TAG#v}" > release-notes.md
       - name: Test
         run: uv sync --locked --extra agents && uv run pytest -q
       - name: Build
@@ -44,9 +52,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           prerelease=""
-          case "${GITHUB_REF_NAME}" in *-*) prerelease="--prerelease" ;; esac
-          gh release create "${GITHUB_REF_NAME}" dist/*.whl dist/*.tar.gz dist-bin/* install.sh \
-            --title "${GITHUB_REF_NAME}" --notes-file release-notes.md ${prerelease}
+          case "${TAG}" in *-*) prerelease="--prerelease" ;; esac
+          gh release create "${TAG}" dist/*.whl dist/*.tar.gz dist-bin/* install.sh \
+            --title "${TAG}" --notes-file release-notes.md ${prerelease}
       - name: Publish binaries and formula to the Homebrew tap
         env:
           TAP_GITHUB_TOKEN: ${{ secrets.TAP_GITHUB_TOKEN }}
@@ -62,4 +70,4 @@ jobs:
           EOF
             exit 0
           fi
-          GH_TOKEN="${TAP_GITHUB_TOKEN}" scripts/publish-tap.sh "${GITHUB_REF_NAME}" --dist dist-bin --notes release-notes.md
+          GH_TOKEN="${TAP_GITHUB_TOKEN}" scripts/publish-tap.sh "${TAG}" --dist dist-bin --notes release-notes.md
