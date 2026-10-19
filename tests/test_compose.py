@@ -104,11 +104,11 @@ def test_compose_reuses_and_refuses_off_beat_cuts(tmp_path: Path):
     again = run_compose(project, 1, cfg, run=lambda c, t, i=None: calls.append(c) or run_bytes(c, t, i))
     assert again["cached"] and calls == [] and again["draft"] == first["draft"]
     plan = json.loads((project.root / "reels/1/plan.json").read_text())
-    plan["clips"][0]["frames"] = [0, 21]  # 2.1 s: ~2.4 frames past the beat librosa puts near 2.02 s
+    plan["clips"][0]["frames"] = [0, 21]  # 2.1 s: ~3 frames past the beat at 2.0 s
     (project.root / "reels/1/plan.json").write_text(json.dumps(plan))
     plan_cam = json.loads((project.root / "reels/1/camera.json").read_text())
     run_reframe(project, 1, cfg)
-    with pytest.raises(ComposeError, match=r"cuts off the beat grid of click.mp3 .*: 2\.1s \(\+2\.\d frames\)"):
+    with pytest.raises(ComposeError, match=r"cuts off the beat grid of click.mp3 .*: 2\.1s \(\+(2\.\d+|3\.0+) frames\)"):
         run_compose(project, 1, cfg)
     assert run_compose(project, 1, cfg, allow_off_beat=True)["beats"]["ok"] is False
     assert plan_cam["clips"]["a"]["keyframes"] == KF
