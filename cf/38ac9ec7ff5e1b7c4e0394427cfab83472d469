@@ -1,0 +1,94 @@
+editz/svgsafe.py
+  s_e84bd860941f2b::t_8f1b01b3f268d4 60
+  s_e84bd860941f2b::t_1b073029bdbd6a 1-59,61-130
+tests/test_svgsafe.py
+  s_e84bd860941f2b::t_324dfa36f85da6 1-80
+editz/graphics.py
+  s_e84bd860941f2b::t_b2bd183dd71287 1-625
+  s_e84bd860941f2b::t_207cfa18cbe4b9 626-692
+tests/test_graphics.py
+  s_e84bd860941f2b::t_fa2a8e4a00b1a9 1-163
+  s_e84bd860941f2b::t_8cb20de08f7238 164-195
+editz/cli_graphics.py
+  s_e84bd860941f2b::t_1b89fe90236ad7 1-89
+tests/test_compose_graphics.py
+  s_e84bd860941f2b::t_6159d137a65e4b 1-71
+.claude/agents/editz-director.md
+  s_e84bd860941f2b::t_8deb01e82f1c0e 92-99
+.codex/agents/editz-director.toml
+  s_e84bd860941f2b::t_2bff0d13d039a7 90-97
+.gitignore
+  s_e84bd860941f2b::t_7e4f51cda76044 8
+CHANGELOG.md
+  s_e84bd860941f2b::t_232b830d4ea349 7-9
+README.md
+  s_e84bd860941f2b::t_9dbbcf32df5949 190-214
+config.toml
+  s_e84bd860941f2b::t_238e31eff58997 17
+editz/agents/director.py
+  s_e84bd860941f2b::t_e39c5a2e269224 24,27,168-174,277-278
+editz/agents/prompts/director.md
+  s_e84bd860941f2b::t_9f2f40a614cfdb 49-56
+editz/agents/qa.py
+  s_e84bd860941f2b::t_c31c96dcf12f46 72-79,166-173
+editz/cli.py
+  s_e84bd860941f2b::t_d756dfc8d8c6c4 990-991
+editz/compose.py
+  s_e84bd860941f2b::t_2feec775b4a9f4 35-36,126-139,141-142,237-277,354,364-369,440-450,462-463,493
+editz/config.py
+  s_e84bd860941f2b::t_11c4530fb5642b 43,491-495
+editz/doctor.py
+  s_e84bd860941f2b::t_ad730b422ef516 250-269
+editz/edit.py
+  s_e84bd860941f2b::t_b4c5f126d544e5 42-44,283-328,381
+editz/graphics_templates/callout.json
+  s_e84bd860941f2b::t_1542e2ebe49521 1-16
+editz/graphics_templates/callout.svg
+  s_e84bd860941f2b::t_3cae2827a23dcd 1-6
+editz/graphics_templates/location-tag.json
+  s_e84bd860941f2b::t_8b302d907f9b51 1-14
+editz/graphics_templates/location-tag.svg
+  s_e84bd860941f2b::t_1dc14fb867417f 1-6
+editz/graphics_templates/lower-third.json
+  s_e84bd860941f2b::t_9b19bc68eea9e0 1-15
+editz/graphics_templates/lower-third.svg
+  s_e84bd860941f2b::t_f73ec265500670 1-6
+editz/graphics_templates/route.json
+  s_e84bd860941f2b::t_d298b554341a62 1-14
+editz/graphics_templates/route.svg
+  s_e84bd860941f2b::t_859009df808e37 1-9
+editz/graphics_templates/sticker.json
+  s_e84bd860941f2b::t_8cb454fbf13c62 1-13
+editz/graphics_templates/sticker.svg
+  s_e84bd860941f2b::t_ca043ef04906d7 1-7
+editz/graphics_templates/title-card.json
+  s_e84bd860941f2b::t_24b431b2d310f4 1-15
+editz/graphics_templates/title-card.svg
+  s_e84bd860941f2b::t_200ba825fd122c 1-12
+pyproject.toml
+  s_e84bd860941f2b::t_7e63a62e3e8eeb 13
+tests/snapshots/agents/director.txt
+  s_e84bd860941f2b::t_ee0727e4f67b7e 72-79
+tests/test_agents_qa.py
+  s_e84bd860941f2b::t_3d0944447ba2bc 72-83
+tests/test_cli_text.py
+  s_e84bd860941f2b::t_27e044d826bb9b 107-108,112-125
+uv.lock
+  s_e84bd860941f2b::t_cc6be9c73bc2e1 571,604,2205-2259
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cf38ac9ec7ff5e1b7c4e0394427cfab83472d469",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "Prajwal Raj Basnet <44965674+Prajwalrajbasnet@users.noreply.github.com>"
+    }
+  }
+}
