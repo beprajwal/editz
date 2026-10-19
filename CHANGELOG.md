@@ -4,7 +4,16 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-10-19
+
+The first full release with standalone binaries: the binaries, `install.sh` and the Homebrew formula are published to the
+public tap (`beprajwal/homebrew-tap`). It carries the v0.4.0 (reel quality, run brief) and v0.5.0 (graphics,
+transitions, effects) milestones: SVG graphics, beat-snapped transitions and a 360 whip pan, effects and kinetic
+text, a run brief with footage selection by capture time, phone-sized text, shot variety, a moving hook and
+true-peak-safe exports.
+
 ### Added
+- **Standalone binaries on the public tap.** `curl -fsSL https://raw.githubusercontent.com/beprajwal/homebrew-tap/main/install.sh | bash` or `brew install beprajwal/tap/editz`; the platforms built and smoke-tested for this release are listed in its notes. On a platform without a binary, `install.sh` and the formula stop with a clear message (`install.sh --uv` installs the wheel).
 - **Effects and kinetic text (#38).** A clip's `effects`: `push_in` (fov push in reframe), `vignette_pulse` (on the beat), `flash` (a drop), `glow`, seeded `grain`; all opt-in, deterministic and one filter each. New text `animation`s: `words` (per-word beat reveal), `bounce`, `mask` (masked reveal).
 - **Transitions (#37).** A clip's `transition` (into it): `dissolve`, `slide`, `zoom`, `blur` (xfade with held-frame handles) or `whip` (a 360 yaw sweep between clips of the same source, made in reframe, with motion blur). Centred on the cut and snapped to beats (`frames` or `beats`), so cut times, frame counts and A/V sync are unchanged. The Director uses them sparingly.
 - **No black frames.** Compose records and export refuses any black frame (`blackdetect`, one frame is enough) or black edge band in a video; QA sees compose's result.
@@ -13,6 +22,7 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
 - **Start-of-run intake.** On a terminal, `editz run` without `--brief`/`--auto`/`--resume` asks a short, skippable questionnaire (direction, mood, audience, footage, moments, length, reels, platforms, formats, text, music, look, auto-approve); answers become flags and a structured brief. The `/editz-reel` skill and the Codex instructions ask everything up front, write `projects/<p>/brief.md`, show the resolved footage and settings and start once the user confirms.
 
 ### Fixed
+- **`editz doctor` in the standalone binary** reports the bundled SVG renderer: the resvg check renders a probe SVG and reads the module's own version (a Nuitka build has no package metadata). The binary smoke tests cover `doctor` and `graphics list`.
 - **A brief can ask for no text.** With `--brief`/`--brief-file`, the Director may submit a reel with no cues at all; `check_plan` no longer demands a hook cue then (a reel with text still needs its hook).
 - **Export true peak on every preset (#53).** Audio is mastered with a band-limited, 4x-oversampled true-peak limiter below the ceiling, the AAC file is measured after the encode and redone with more headroom while it overshoots; export re-masters the draft's audio for each preset (192 kbps reels/tiktok failed at +0.1 dBTP before). The true-peak check has no slack left.
 - **Beat tracker octave errors (#56).** Tempo estimates are halved or doubled towards 110 BPM when the onsets between the beats say so (Funkorama: 200.8 -> 101 BPM); local tempo windows stay in the global octave. Beats cache version 5; `music scan` refreshes the BPM of unchanged files.

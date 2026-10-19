@@ -429,12 +429,26 @@ def render_png(svg: str, zoom: float, fonts: GraphicFonts) -> bytes:
         raise GraphicsError(f"resvg could not render the graphic: {e}") from e
 
 
+_PROBE_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="4" height="4"><rect width="4" height="4" fill="#f00"/></svg>'
+
+
 def resvg_version() -> str | None:
+    """The resvg-py version when it imports AND renders a tiny SVG to PNG, else None.
+
+    The version comes from the module itself first: a standalone (Nuitka) build bundles the extension but not its
+    distribution metadata, so `importlib.metadata.version` alone would report a working renderer as missing."""
     try:
-        from importlib.metadata import version
-        import resvg_py  # noqa: F401
-        return version("resvg-py")
-    except Exception:  # noqa: BLE001 - any import/metadata failure means "not available"
+        import resvg_py
+
+        png = bytes(resvg_py.svg_to_bytes(svg_string=_PROBE_SVG, skip_system_fonts=True))
+        if not png.startswith(b"\x89PNG"):
+            return None
+        v = getattr(resvg_py, "__version__", None)
+        if not v:
+            from importlib.metadata import version
+            v = version("resvg-py")
+        return str(v)
+    except Exception:  # noqa: BLE001 - any import/render/metadata failure means "not available"
         return None
 
 

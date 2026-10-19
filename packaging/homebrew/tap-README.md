@@ -10,8 +10,9 @@ brew install beprajwal/tap/editz
 curl -fsSL https://raw.githubusercontent.com/beprajwal/homebrew-tap/main/install.sh | bash
 ```
 
-Binaries: macOS arm64, Linux x86_64, Linux arm64 (`releases/download/editz-vX.Y.Z/editz-vX.Y.Z-<os>-<arch>.tar.gz`
-with a `.sha256` next to each).
+Binaries: the platforms each release lists in its notes (`releases/download/editz-vX.Y.Z/editz-vX.Y.Z-<os>-<arch>.tar.gz`
+with a `.sha256` next to each). On a platform without one, `install.sh` and `brew` stop with a clear message; use
+`install.sh --uv` (the Python wheel) there.
 
 editz needs a few tools Homebrew does not pull in for you:
 
