@@ -115,7 +115,8 @@ def _master(inputs: list[str], pre: str, out: Path, target_lufs: float, true_pea
     result: dict = {}
     while True:
         attempts += 1
-        lim = limiter(true_peak_db, headroom, kbps)
+        # a retry also eases the first 50 ms in: AAC overshoots most on a hard onset out of its priming silence
+        lim = ("afade=t=in:d=0.05," if attempts > 1 else "") + limiter(true_peak_db, headroom, kbps)
         for _ in range(3):
             got, _peak = _measure(inputs, f"{head}volume={gain:.3f}dB,{lim},", run)
             residual = target_lufs - got
