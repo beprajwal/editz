@@ -180,6 +180,8 @@ def audio_cue(reel: int, music_dir: Path, draft_report: dict) -> str:
              f"start: {m['start_s']:.3f} s into the track",
              f"length: {draft_report['duration_s']:.3f} s",
              f"bpm: {draft_report['beats']['bpm']:g}",
+             *([f"licence: {track.license_url}"] if track is not None and track.license_url else []),
+             *([f"credit: {track.attribution}"] if track is not None and track.attribution else []),
              "",
              "Post a *_silent.mp4 and add this sound in the app starting at the offset above: the cuts sit on its "
              "beats, and an in-app sound counts towards the trend."]

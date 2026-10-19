@@ -52,7 +52,7 @@ def music_summary(ctx: RunContext, tracks: dict[str, Path]) -> list[dict]:
         t = catalog.find(tid)
         out.append({"id": tid, "title": t.title, "artist": t.artist, "tags": t.tags, "mood": t.mood,
                     "genre": t.genre, "bpm": t.bpm, "duration_s": t.duration_s, "energy_mean": t.energy_mean,
-                    "trending_on": t.platforms} if t else {"id": tid, "note": "forced with --music"})
+                    "trending_on": t.platforms, "attribution": t.attribution} if t else {"id": tid, "note": "forced with --music"})
     return out
 
 
