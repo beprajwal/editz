@@ -200,7 +200,7 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
         raise PlanProblem(f"reel too short: {duration:.2f} s ({frames} frames); the minimum is {MIN_REEL_S:g} s")
     try:
         track = resolve_plan_track(music_root(cfg), plan.music.track)
-        info = beats_for(track, cache_dir(music_root(cfg)))
+        info = beats_for(track, cache_dir(music_root(cfg)), backend=cfg.music.beat_backend)
         names = select_platforms(cfg, platforms=",".join(plan.platforms) or None, platform=plan.platform)
     except (MusicError, BeatsError, PlatformError) as e:
         raise ComposeError(str(e)) from e

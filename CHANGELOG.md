@@ -4,6 +4,10 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Changed
+
+- Beat analysis (`editz beats`, music, compose) runs on editz's own numpy-only backend (onset strength, tempo autocorrelation with a log-normal prior, Ellis dynamic-programming beat tracking, tempo-change aware) instead of librosa. Results match librosa on test material (BPM within 1%, beat F-measure >= 0.9 at 70 ms). `[music] beat_backend = "auto" | "editz" | "librosa"`; librosa (with numba and scipy) is now an optional extra (`uv sync --extra librosa`) and no longer a core dependency. Beat caches are keyed per backend (analysis version 2), so existing caches are recomputed.
+
 ## [0.1.0] - 2026-10-19
 
 First tagged release.

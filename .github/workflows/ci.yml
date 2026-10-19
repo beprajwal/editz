@@ -41,6 +41,12 @@ jobs:
           out="$(uv run editz doctor 2>&1 || true)"
           echo "$out"
           if grep -q Traceback <<<"$out"; then echo "doctor crashed" >&2; exit 1; fi
+      - name: Numpy beat tests ran (they need no librosa)
+        run: |
+          summary="$(uv run pytest -q tests/test_beats_np.py | tail -1)"
+          echo "$summary"
+          passed="$(grep -oE '[0-9]+ passed' <<<"$summary" | cut -d' ' -f1)"
+          [ "${passed:-0}" -gt 10 ]
       - name: Test
         run: uv run pytest -q
 

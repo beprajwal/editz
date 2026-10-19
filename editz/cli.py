@@ -1,3 +1,4 @@
+import functools
 import json
 import os
 import re
@@ -85,6 +86,11 @@ def _load_config() -> tuple[Config, Path | None]:
         msg = f"cannot parse {path}: {e}"
     typer.echo(f"editz: {msg}", err=True)
     raise typer.Exit(2)
+
+
+def _analyser(cfg: Config):
+    """beats_for bound to [music] beat_backend, for the music library functions that take an analyser."""
+    return functools.partial(beats_for, backend=cfg.music.beat_backend)
 
 
 def _sdk_config(gl: str | None) -> SdkConfig:
@@ -223,7 +229,7 @@ def sdk(
 
 @app.command()
 def doctor() -> None:
-    """Check the runtime, Rosetta, SDK image, ffmpeg, software GL, librosa and the vision extra."""
+    """Check the runtime, Rosetta, SDK image, ffmpeg, software GL, beat analysis and the vision extra."""
     cfg, path = _load_config()
     typer.echo(f"config: {path}" if path else "config: defaults (no config.toml found)")
     checks = run_checks(cfg.sdk) + analysis_checks(models_root(cfg) / cfg.track.model, run=default_runner) + text_checks(cfg)
@@ -493,7 +499,7 @@ def music_scan() -> None:
     cfg, _ = _load_config()
     music = music_root(cfg)
     try:
-        catalog, report = scan(music)
+        catalog, report = scan(music, _analyser(cfg))
     except (BeatsError, MusicError) as e:
         raise _fail(str(e)) from e
     for tid in report.added:
@@ -519,7 +525,7 @@ def music_fetch(
         added, skipped = jamendo_fetch(music_root(cfg), cfg.music.jamendo_client_id, mood, limit,
                                        parse_bpm_range(bpm) if bpm else None,
                                        max_pages=cfg.music.fetch_max_pages,
-                                       max_bytes=cfg.music.max_download_mb * 1024 * 1024)
+                                       max_bytes=cfg.music.max_download_mb * 1024 * 1024, analyse=_analyser(cfg))
     except (BeatsError, MusicError) as e:
         raise _fail(str(e)) from e
     for t in added:
@@ -555,7 +561,7 @@ def music_add(
     split = lambda s: [x.strip() for x in s.split(",") if x.strip()] if s else None  # noqa: E731
     try:
         track = add_track(music_root(cfg), file, trending=trending, mood=split(mood), title=title,
-                          platforms=split(platforms))
+                          platforms=split(platforms), analyse=_analyser(cfg))
     except (BeatsError, MusicError) as e:
         raise _fail(str(e)) from e
     typer.echo(f"+ {_track_line(track)}")
@@ -567,7 +573,7 @@ def beats(track: Annotated[str, typer.Argument(help="Catalogue id, path under mu
     cfg, _ = _load_config()
     music = music_root(cfg)
     try:
-        info = beats_for(resolve_track(music, track), cache_dir(music))
+        info = beats_for(resolve_track(music, track), cache_dir(music), backend=cfg.music.beat_backend)
     except (BeatsError, MusicError) as e:
         raise _fail(str(e)) from e
     typer.echo(info.model_dump_json(indent=2))

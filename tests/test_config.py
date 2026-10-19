@@ -167,3 +167,13 @@ def test_music_and_models_roots(isolated):
     cfg = load_config()
     assert config_mod.music_root(cfg) == repo / "lib" / "music"
     assert config_mod.models_root(cfg) == Path("/opt/models")
+
+
+def test_beat_backend_setting(tmp_path: Path):
+    assert load_config(tmp_path / "nope.toml").music.beat_backend == "auto"
+    p = tmp_path / "config.toml"
+    p.write_text('[music]\nbeat_backend = "librosa"\n')
+    assert load_config(p).music.beat_backend == "librosa"
+    p.write_text('[music]\nbeat_backend = "aubio"\n')
+    with pytest.raises(ValidationError):
+        load_config(p)

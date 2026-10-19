@@ -105,7 +105,8 @@ class BeatsArgs(BaseModel):
 
 def beats_tool(ctx: ToolContext, tracks: dict[str, Path]) -> ToolSpec:
     def run(a: BeatsArgs) -> ToolResult:
-        info = beats_for(_lookup(tracks, a.track, "track id"), cache_dir(music_root(ctx.cfg)))
+        info = beats_for(_lookup(tracks, a.track, "track id"), cache_dir(music_root(ctx.cfg)),
+                         backend=ctx.cfg.music.beat_backend)
         pick = lambda xs: [round(x, 3) for x in xs if a.from_s <= x <= a.to_s]  # noqa: E731
         lo, hi = int(a.from_s * info.energy_hz), int(a.to_s * info.energy_hz) + 1
         step = max(1, info.energy_hz // 2)

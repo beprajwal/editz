@@ -40,14 +40,14 @@ def test_music_fetch_passes_config(monkeypatch, tmp_path: Path):
     monkeypatch.setenv("EDITZ_CONFIG", str(cfg))
     seen = {}
 
-    def fake(music_dir, client_id, mood, limit, bpm, max_pages, max_bytes):
-        seen.update(client_id=client_id, mood=mood, limit=limit, bpm=bpm, pages=max_pages, mb=max_bytes >> 20)
+    def fake(music_dir, client_id, mood, limit, bpm, max_pages, max_bytes, analyse):
+        seen.update(analyse=analyse.keywords, client_id=client_id, mood=mood, limit=limit, bpm=bpm, pages=max_pages, mb=max_bytes >> 20)
         return [], ["X: download not allowed"]
 
     monkeypatch.setattr(cli, "jamendo_fetch", fake)
     result = runner.invoke(app, ["music", "fetch", "--mood", "epic", "--bpm", "90-110", "--limit", "2"])
     assert result.exit_code == 0, result.output
-    assert seen == {"client_id": "KEY", "mood": "epic", "limit": 2, "bpm": (90.0, 110.0), "pages": 5, "mb": 50}
+    assert seen == {"analyse": {"backend": "auto"}, "client_id": "KEY", "mood": "epic", "limit": 2, "bpm": (90.0, 110.0), "pages": 5, "mb": 50}
     assert "skipped X: download not allowed" in result.output
 
 

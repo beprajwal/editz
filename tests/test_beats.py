@@ -46,7 +46,7 @@ def test_click_track_analysis(tmp_path: Path):
     assert info.phrases == info.downbeats[::4]
     assert len(info.drops) == 1 and info.drops[0] == pytest.approx(8.0, abs=0.05)  # snapped onto the beat
     assert len(info.energy) == pytest.approx(160, abs=2) and max(info.energy) == 1.0
-    assert (tmp_path / "cache" / f"{info.sha256[:16]}.json").exists()
+    assert (tmp_path / "cache" / f"{info.sha256[:16]}-editz.json").exists()
 
 
 @needs_ffmpeg

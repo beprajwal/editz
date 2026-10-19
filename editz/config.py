@@ -101,6 +101,7 @@ class MusicConfig(BaseModel):
     jamendo_client_id: str = ""  # free at https://devportal.jamendo.com
     fetch_max_pages: int = Field(5, ge=1, le=50)  # Jamendo result pages `music fetch` may request
     max_download_mb: int = Field(50, ge=1)  # per-track download cap
+    beat_backend: Literal["auto", "editz", "librosa"] = "auto"  # auto = editz (numpy); librosa needs `--extra librosa`
 
 
 class TrackConfig(BaseModel):

@@ -87,7 +87,8 @@ class PlanChecker:
 
     def beats(self, track: str) -> BeatInfo:
         if track not in self._beats:
-            self._beats[track] = beats_for(self.tracks[track], cache_dir(music_root(self.ctx.cfg)))
+            self._beats[track] = beats_for(self.tracks[track], cache_dir(music_root(self.ctx.cfg)),
+                                            backend=self.ctx.cfg.music.beat_backend)
         return self._beats[track]
 
     def normalise(self, plan: ReelPlan, reel: int) -> ReelPlan:
