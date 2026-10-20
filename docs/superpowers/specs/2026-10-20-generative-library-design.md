@@ -1,7 +1,7 @@
 # editz — Generative, Additive Asset Library
 
 **Date:** 2026-10-20  
-**Status:** Draft for owner review (spec only; no implementation)  
+**Status:** Approved by the owner on 2026-10-20 (decisions in §17); implementation tracked in milestones v0.7.0–v0.11.0  
 **Builds on:** [`2026-10-18-editz-design.md`](2026-10-18-editz-design.md), main at v0.5.0  
 **Milestones proposed:** v0.7.0 → v0.11.0 (v0.6.0 stays "real-world validation & tuning")
 
@@ -162,17 +162,17 @@ The library is resolved in this order: project overlay → global library → bu
 - **Versions.** A version is a per-name integer that only grows. Publishing content that differs from `latest` makes `latest+1`. Publishing the same hash returns the existing version, which is idempotent. A near-duplicate check (the LUT distance for looks, the preview SSIM ≥ 0.98 on the reference clip for visual kinds) proposes reuse of the existing asset instead of a new one. This extends today's `find_duplicate`.
 - **References.** A reference is `name@version`, optionally followed by `#hash`. Plans may write `glitch-slice@2`. `editz expand` resolves every reference and writes a **lockfile**, `reels/<n>/assets.lock.json`, that maps each reference to its full hash. A re-run with a lockfile renders bit-identically even after newer versions appear. Dependencies inside assets (`requires`) are always stored with the hash.
 - **Dependency rules.** Recipes may require transitions, effects, filters, text-styles, sounds and graphics. Formats may require recipes and all of those kinds. Effects may require filters. Cycles are refused. Depth is at most 4. A rejected dependency makes its dependents **unavailable** (they are not deleted), shown as `blocked-by` in `library list`.
-- **Deletion.** `rm` tombstones the asset in `reviews.jsonl` and moves the object to `trash/`, purged by `library gc` after 30 days. A lockfile that pins a tombstoned hash still renders, from `trash/`, until it is purged, and then fails with a clear message.
+- **Deletion and garbage collection.** `rm` tombstones the asset in `reviews.jsonl` and moves the object to `trash/`. `editz library gc [--dry-run]` deletes rejected assets, trashed objects and unused drafts (`runs/*/drafts/`, failed attempts' renders) once they are older than 30 days. It never touches favourites or kept assets, or any hash that a lockfile references (`assets.lock.json` in any project it can see). `--dry-run` lists what would go and why. A lockfile that pins a tombstoned hash keeps rendering from `trash/`, because gc skips it.
 
 ### 3.5 Review states
 
-`new` (validated, unreviewed) → `favourite` | `kept` | `rejected` | `deleted`. The state is per name@version. `reject --all-versions` rejects the name. The status is replayed from `reviews.jsonl` (`{ts, ref, action, by, note}`), so it can be audited and merged on import. Agents only see `favourite`, `kept` and `new`, and never `rejected`, `deleted`, `blocked-by` or `unvalidated`.
+`unreviewed` (validated, not yet reviewed; shown as "new") → `favourite` | `kept` | `rejected` | `deleted`. G10 may add the flag `qa-skipped`. The state is per name@version. `reject --all-versions` rejects the name. The status is replayed from `reviews.jsonl` (`{ts, ref, action, by, note}`), so it can be audited and merged on import. Agents only see `favourite`, `kept` and `unreviewed`, and never `rejected`, `deleted`, `blocked-by` or `unvalidated`.
 
 ## 4. Authoring loop
 
 ### 4.1 Who authors
 
-- **Inline authoring.** An agent may draft assets of the kinds its role owns. The Colorist owns `look` and `filter` (stylise). The Director owns `recipe` and `format`. Tools are bound per role (`binding.py`), so the Cameraman never sees `asset_draft`.
+- **Inline authoring.** An agent may draft assets of the kinds its role owns. The Colorist owns `look` and `filter` (stylise). All three looks it proposes per reel are saved to the library as `unreviewed` (after the gates), not only the one used. The Director owns `recipe` and `format`. Tools are bound per role (`binding.py`), so the Cameraman never sees `asset_draft`.
 - **The Crafter, a new built-in stage.** The Director's plan may hold `asset_requests` (kind, intent, where it is used, constraints). A new built-in agent, **Crafter** (Sonnet by default), fulfils them between Director and checkpoint 1 with the full authoring toolset for transitions, effects, filters, graphics, text styles and sounds. The plan uses placeholders `new:<request-id>` until then. Placeholders are resolved to real refs before checkpoint 1. If the Crafter fails a request, `check_plan` falls back to the request's `fallback_ref` (required, a library or built-in ref), so a failed invention never fails the run.
 - **Dynamic roles** (§9) may own any kinds their manifest lists, within the same tools.
 
@@ -242,7 +242,7 @@ Every agent that can use assets gets a **library digest** in its task. The diges
 
   ```toml
   [library]
-  invent = "normal"            # off | low | normal | bold   (editz run --invent ..., overrides)
+  invent = "low"               # off | low | normal | bold   (editz run --invent ..., overrides); default low: reuse first
   [library.budget]             # per run; "normal" values shown; low = 1/1/0, bold = 6/3/1
   max_new_assets = 3
   max_new_per_kind = 2
@@ -251,7 +251,7 @@ Every agent that can use assets gets a **library digest** in its task. The diges
   ```
 
 - **The brief steers the budget.** The Director's output has `invention: {level, why}`. A brief that asks for something "new / signature / experimental" may raise the level by one step, but never above `[library] invent_max` (default `bold`). A brief that names library assets, or asks for consistency with earlier reels, lowers it to `low`. The Director must justify every `asset_request` against the digest ("no existing transition does a vertical light-leak wipe"). `check_plan` rejects a request when a library asset with tag overlap ≥ 0.6 exists and the justification doesn't name it.
-- **`--auto` runs** use the configured level and no escalation. `--invent off` gives today's behaviour, with library reuse still on.
+- **`--auto` runs** use the configured level and no escalation. `--invent off` gives today's behaviour, with library reuse still on. The default is `low` (owner decision): reuse first, and invent only when nothing in the library fits.
 
 ## 6. Tier 1: declarative DSL and validation
 
@@ -364,7 +364,7 @@ Every gate runs in `asset_validate`, on the reference media and at the default, 
 | G7 determinism | two renders of the same inputs + params give bit-identical output hashes (video) / sample-identical (audio) | all rendered |
 | G8 A/V | sound: exact sample count for the declared duration at 48 kHz, true peak ≤ −1 dBTP pre-mix, no DC offset > 0.01; recipes: expanded plan keeps the reel's frame count and cut times (`check_plan`) | sound, recipe, format |
 | G9 cost | §6.4 caps | all rendered |
-| G10 visual QA | a QA-agent call (`asset_review` kind, Haiku-class, ≤ 4 images, ≤ $0.05) on the contact sheet: "does this match its description; is it broken, offensive, or a near-copy of `<k nearest assets>`?" → pass / fail + one line. Skipped (marked `qa: skipped`) when the run's budget is spent; the asset is then published as `new` with a `needs-qa` flag that ranks it below other new assets | visual |
+| G10 visual QA | a QA-agent call (`asset_review` kind, Haiku-class, ≤ 4 images, ≤ $0.05) on the contact sheet: "does this match its description; is it broken, offensive, or a near-copy of `<k nearest assets>`?" → pass / fail + one line. One cheap model call on still frames per asset, counted against the run budget. Skipped when the budget is spent; the asset is then published as `unreviewed` with the flag `qa-skipped`, which ranks it below other unreviewed assets | visual |
 
 Recipes and formats are validated by expanding them against the reference reel fixture (12 synthetic clips + a 120 BPM grid) and running `check_plan` and a 540p compose of the affected span through G1–G5. Roles are validated statically (§9.4).
 
@@ -431,7 +431,7 @@ class ReelPlan(BaseModel):                       # new optional fields
    - `duck {from, to, gain_db}`
    - `set_camera_hint {slot, push_in | hold}`
 
-   Op parameters are expressions (§6.1, numbers only) over the recipe's params and `beat_period`, `clip_len_s[slot]` and `fps`. Two recipes touching the same clip field is an error. It is never a silent override.
+   Op parameters are expressions (§6.1, numbers only) over the recipe's params and `beat_period`, `clip_len_s[slot]` and `fps`. At most one recipe may set a given clip field (e.g. `speed` of clip c03); two recipes may target different fields of the same clip. A second recipe on the same field is an error, never a silent override.
 3. Check the format: section order, per-section duration share ±10%, required roles (hook in section 1, CTA in the last), clip counts, and the transition and recipe palette per section.
 4. Write `reels/<n>/plan.expanded.json`, a plain v0.5-style `ReelPlan` with only today's primitives plus resolved `AssetUse`, and `expansion.json` (which op came from which recipe). Compose, QA and checkpoints read the expanded plan. The authored plan stays the source the Director edits.
 
@@ -493,11 +493,11 @@ class RoleSpec(BaseModel):
 
 ### 9.3 Export to Claude Code and Codex
 
-`defs.py` currently iterates over the fixed `AGENTS` tuple. The change is that `AGENTS` becomes `BUILTIN_AGENTS + library_roles(status in {favourite, kept, new})`:
+`defs.py` currently iterates over the fixed `AGENTS` tuple. The change is that `AGENTS` becomes `BUILTIN_AGENTS + library_roles(status in {favourite, kept, unreviewed})`:
 
 - `.claude/agents/editz-x-<slug>.md`: front matter `tools: mcp__editz_x-<slug>__*` (exactly its tools), and a `model` alias. The body is the same `workflow()` + `instructions()`, with the role prompt in place of a built-in prompt.
 - `.codex/agents/editz-x-<slug>.toml`, and `.mcp.json` gets server `editz_x-<slug>` (`editz mcp-serve --agent x-<slug>`).
-- `editz agents export-defs` writes them, and `--check` treats a library change as drift. A role created during an interactive run is exported at once into the workspace. If the host session doesn't pick up new subagent files mid-session, the `/editz-reel` skill falls back to the documented "do the task yourself via `get_task {include_instructions:true}`" path, which already exists for Codex.
+- `editz agents export-defs` writes them, and `--check` treats a library change as drift. A role created during an interactive run is exported at once into the workspace. If Claude Code doesn't load the new subagent file mid-session, the run falls back to running that role through the claude-code runner as a subprocess (headless `claude -p` with the generated definition, its MCP server and budget), exactly as the `claude-code` runner runs built-in agents today. The interactive session just waits for that stage.
 - Rejected roles are removed from the generated files on the next `export-defs`.
 
 ### 9.4 Safety limits
@@ -511,7 +511,7 @@ At most 3 dynamic roles run per run and at most 20 roles are offered in the libr
 - it has no URL or shell-looking lines (a heuristic; it only warns)
 - the budget is within the caps
 
-A dry-run against the reference reel fixture with the `FakeRunner` checks that the output contract binds. The first live use of a `new` role is flagged on the checkpoint page.
+A dry-run against the reference reel fixture with the `FakeRunner` checks that the output contract binds. The first live use of an `unreviewed` role is flagged on the checkpoint page.
 
 ## 10. Sound design
 
@@ -537,7 +537,7 @@ The seeded library includes `whoosh-air`, `whoosh-low`, `riser-soft`, `riser-ten
 
 - **Auto-sfx** (`[sfx] auto = "subtle" | "off" | "bold"`): after expansion, every non-cut transition gets a whoosh whose peak lands on the cut, every speed-ramp end gets a riser ending on it, and every `flash` or drop gets an impact. The Director or a Sound Designer role may replace any of these explicitly (`plan.sfx`). Explicit cues always win, and auto cues are written into `plan.expanded.json` so a re-run repeats them.
 - **Bus.** The sfx bus is cue WAVs placed sample-accurately at reel time → per-cue `gain_db`/pan → bus `alimiter` at −6 dBFS. The music bed is **sidechain-ducked** under the bus by `sidechaincompress` (threshold and ratio from config; music cues' `duck` ranges still apply), mixed, and then passed through today's `audio._master`: two-pass loudnorm to `loudness_lufs` (−14), the 4× oversampled limiter to `true_peak_db` (−1 dBTP) and the AAC retry loop. This keeps loudness compliance in one place.
-- **Checks.** compose.json reports bus short-term loudness. QA gets an automatic issue if an sfx peak is louder than the music by > 6 LU short-term or if two sfx overlap > 50% (mud). Export's existing loudness and true-peak checks are unchanged, and `_silent` exports keep the sfx bus (`[sfx] in_silent = true`, the default, so in-app trending audio still gets the whooshes). `audio_cue.txt` lists the sfx bus.
+- **Checks.** compose.json reports bus short-term loudness. QA gets an automatic issue if an sfx peak is louder than the music by > 6 LU short-term or if two sfx overlap > 50% (mud). Export's existing loudness and true-peak checks are unchanged, and `_silent` exports keep the sfx bus; only the music bed is removed, so in-app trending audio still gets the whooshes. `audio_cue.txt` lists the sfx bus.
 
 ## 11. Tier 2: sandboxed Python processors
 
@@ -547,7 +547,7 @@ Tier 2 is used only when the agent states why Tier 1 can't express the idea. Typ
 
 ### 11.2 Image and command
 
-A separate image, **`editz-fx:<n>`**, is used. It is built from `container/fx/Containerfile`, which ships as a package resource, by `editz build-fx-image`. It is multi-arch and native (linux/arm64 on Apple silicon and arm64 Linux, linux/amd64 on x86_64), so there's no Rosetta and no MediaSDK. Base: `python:3.12-slim`, pinned by digest. The image provides, with pinned wheels: `numpy`, `scipy` (ndimage/signal only by convention), `opencv-python-headless`, `pillow`, `scikit-image`, and editz's small `fxhost` harness. It contains no compilers, no pip at runtime, and no network tools.
+A separate image, **`editz-fx:<n>`**, is used. It is built from `container/fx/Containerfile`, which ships as a package resource, by `editz build-image --fx`. It is multi-arch and native (linux/arm64 on Apple silicon and arm64 Linux, linux/amd64 on x86_64), so there's no Rosetta and no MediaSDK. Base: `python:3.12-slim`, pinned by digest. The image provides, with pinned wheels: `numpy`, `scipy` (ndimage/signal only by convention), `opencv-python-headless`, `pillow`, `scikit-image`, and editz's small `fxhost` harness. It contains no compilers, no pip at runtime, and no network tools.
 
 ```bash
 # apple/container (macOS)
@@ -562,7 +562,7 @@ docker run --rm --name editz-fx-3f9a1c2e --network none --cpus 2 --memory 2g --p
   --mount type=bind,source=<job>/in,target=/in,readonly ... editz-fx:1 fxhost run --job /in/job.json
 ```
 
-- `runtime.build_run_cmd` grows a `FxProfile` (network none, read-only root where supported, user, pids, tmpfs). `editz doctor` verifies each flag on the selected runtime by running `fxhost selftest`, which tries to open a socket, write outside `/out` and fork, and expects all three to fail. **If the runtime can't enforce `--network none`, Tier 2 is disabled** with a doctor message. This is an open question for apple/container 1.5.0 (§17).
+- `runtime.build_run_cmd` grows a `FxProfile` (network none, read-only root where supported, user, pids, tmpfs). `editz doctor` verifies each flag on the selected runtime by running `fxhost selftest`, which tries to open a socket, write outside `/out` and fork, and expects all three to fail. **If the runtime can't enforce `--network none`, Tier 2 is disabled** with a doctor message. Whether apple/container can enforce no-network, a read-only root and a non-root user is verified at the start of v0.10.0. If it can't, Tier 2 on macOS requires Docker/Colima, and `editz doctor` says so.
 - The host enforces limits: a wall-clock timeout per job (`[fx] timeout_s`, default 120 s for previews and 900 s for a reel), a kill by `--name` (same pattern as `runtime.container_name`, for apple/container's signal bug), and output size ≤ 2× input. `[fx] cpus = 2` and `memory = "2g"`, separate from `[sdk]`.
 - **Footage never enters the container directly.** The host decodes the needed frames with ffmpeg into the job folder, so the container sees only `/in`, the processor's code and an empty `/out`.
 
@@ -600,7 +600,7 @@ Chunks are processed in order inside one container. `fxhost` loads arrays with `
 - **Runtime layer** (defence in depth; the container is the boundary): `fxhost` runs the processor with a restricted `__builtins__`, a `sys.addaudithook` that raises on `open` outside `/in`/`/out`/`/tmp`, `socket.*`, `subprocess.*`, `os.system`, `ctypes.*` and `import` of non-allowlisted modules, and `RLIMIT_AS`/`RLIMIT_CPU`/`RLIMIT_NOFILE`. It sets `OMP_NUM_THREADS=1`, `OPENBLAS_NUM_THREADS=1` and `cv2.setNumThreads(1)` for bit-exact determinism.
 - **Determinism (G7)** runs every preview twice and compares the hashes. A processor that differs is rejected as `nondeterministic`.
 - **Failures** are reported as a structured result: `{gate, error_class (timeout | oom | exception | contract | ast | nondeterministic), message (≤ 600 chars, scrubbed of host paths like runner.scrub), traceback_tail (≤ 20 lines, inside the container's paths only)}`. The agent gets this as a tool error, and it is written to `attempts.jsonl`.
-- **Unavailable runtime.** Without an `editz-fx` image, Tier 2 assets are `unavailable` (not offered), and a plan that names one fails `check_plan` with "Tier 2 asset X needs `editz build-fx-image`". The run never falls through to running the code on the host.
+- **Unavailable runtime.** Without an `editz-fx` image, Tier 2 assets are `unavailable` (not offered), and a plan that names one fails `check_plan` with "Tier 2 asset X needs `editz build-image --fx`". The run never falls through to running the code on the host.
 
 ## 12. Review UX
 
@@ -634,7 +634,7 @@ Agent-authored text is HTML-escaped. SVG previews are shown only as the rendered
 
 ### 12.3 Checkpoint integration
 
-The checkpoint 1 and checkpoint 2 pages get a **"New this run"** panel listing the assets created (with previews), where they're used in the reel, and the cost of authoring them. In `--auto` mode they stay `new`. At a checkpoint, `--reject-asset <ref>` rejects the asset and sends the stage that used it back (Director for recipes and formats, Crafter for the others, Colorist for looks). The fallback ref keeps the plan valid. `editz agents pending --json` includes the list, so the `/editz-reel` skill shows it to the user.
+The checkpoint 1 and checkpoint 2 pages get a **"New this run"** panel listing the assets created (with previews), where they're used in the reel, and the cost of authoring them. In `--auto` mode they stay `unreviewed`. At a checkpoint, `--reject-asset <ref>` rejects the asset and sends the stage that used it back (Director for recipes and formats, Crafter for the others, Colorist for looks). The fallback ref keeps the plan valid. `editz agents pending --json` includes the list, so the `/editz-reel` skill shows it to the user.
 
 ## 13. Security model
 
@@ -649,19 +649,19 @@ All agent-authored content is **untrusted data**: names, titles, descriptions, t
    - recomputes every `content_sha256` and refuses a mismatch
    - re-runs G0 (schema, whitelist, sanitiser, AST) on every object
    - **ignores shipped previews and `validation.json`,** re-rendering and re-validating locally (G1–G9; G10 only if `--qa`)
-   - imports everything as status `new`, with `origin: imported` and the pack hash
-   - never imports review state unless `--with-reviews` is given, and even then never applies `favourite` or `kept` to a Tier 2 or role asset (those always start as `new`)
+   - imports everything as status `unreviewed`, with `origin: imported` and the pack hash
+   - never imports review state unless `--with-reviews` is given, and even then never applies `favourite` or `kept` to a Tier 2 or role asset (those always start as `unreviewed`)
    - requires `--allow-tier2` / `--allow-roles` for those kinds, which are skipped otherwise
 
-   Pack signing is an open question.
+   Packs are unsigned for now (owner decision); trust comes from re-hashing, re-validating and re-rendering on import.
 6. **Supply chain.** The `editz-fx` base image is pinned by digest and the wheels by hash (`--require-hashes`). `doctor` shows the image digest.
-7. **Resource abuse.** Every render has a wall-clock timeout and output caps. The library has a size cap (`[library] max_bytes`, default 5 GB), and `gc` evicts unreviewed `new` assets older than 90 days that no lockfile uses.
+7. **Resource abuse.** Every render has a wall-clock timeout and output caps. The library has a size cap (`[library] max_bytes`, default 5 GB), and `editz library gc` follows the 30-day rule in §3.4 (rejected items and unused drafts only).
 
 ## 14. Cross-platform and binary
 
 - **Identical behaviour.** The library path rule, `fcntl.flock` (available on both systems; Windows is out of scope), SQLite (stdlib), the NumPy synth, the expression parser, AST checks and ffmpeg filters are the same code on macOS and Linux. Calibrated cost coefficients differ by machine, but the caps are expressed per 1080p frame on the calibrated machine, so the gate means the same everywhere.
 - **Runtimes.** On macOS: apple/container (native arm64 `editz-fx`, no Rosetta), else Docker (Colima, OrbStack, Desktop). On Linux: Docker, else Podman (rootless works; `--user` is mapped). The selection uses the existing `select_runtime`, and `[fx] runtime` can override it separately from `[sdk]`, so the SDK image can stay on Docker+qemu while fx runs natively.
-- **Nuitka binary.** Tier 1, the library, synth, expansion, roles and review are core editz, compiled in, and use only NumPy and stdlib. The binary never imports agent code. Tier 2 needs the `editz-fx` image: `editz build-fx-image` builds it from the packaged Containerfile + `fxhost` (package resources, as `export-defs` does today). Pulling a prebuilt image from GHCR is an open question, since the repo is private. `editz agents check` and `doctor` report "Tier 2: unavailable (no editz-fx image)" without failing.
+- **Nuitka binary.** Tier 1, the library, synth, expansion, roles and review are core editz, compiled in, and use only NumPy and stdlib. The binary never imports agent code. Tier 2 needs the `editz-fx` image: `editz build-image --fx` builds it from the packaged Containerfile + `fxhost` (package resources, as `export-defs` does today). The image is always built locally; nothing is published to GHCR or any registry. `editz agents check` and `doctor` report "Tier 2: unavailable (no editz-fx image)" without failing.
 - **CI.** `scripts/ci-local.sh` gains a `sandbox` suite: build `editz-fx`, run the fxhost self-test and the Tier 2 golden tests on the macOS host (apple/container) and in the Linux container job (Docker-in-Docker is not needed; the Linux leg runs the fx tests with the host's Docker when `EDITZ_CONTAINER=docker`). The binary smoke test checks `library list`, a Tier 1 preview and a synth render.
 
 ## 15. Testing strategy
@@ -694,14 +694,14 @@ Every milestone lands as PRs that close their issues, with notes-only releases p
 9. **Cost model and calibration.** Add static per-filter coefficients, `editz library calibrate`, per-kind caps in `[library.cost]`, measured-vs-estimated reporting, and the plan-level cost sum in `check_plan`.
 10. **Authoring MCP tools + Crafter stage.** Add `library_search/show`, `asset_schema/draft/preview/validate/save/fork` as ToolSpecs on both runners and `mcp-serve`, image-budget accounting, `[library.authoring]` caps, the Crafter agent (prompt, binding, export-defs), `asset_requests` + `new:` placeholders + `fallback_ref`, and the invention budget with `--invent`.
 11. **Plan schema: `Transition.type="asset"`, `Effects.stack`, reel `filters`, lockfile.** Add the additive `edit.py` changes, `editz expand` (resolution + `assets.lock.json` + `plan.expanded.json`), compose reading the expanded plan, and `editz schema plan` regenerated.
-12. **Library CLI (list/show/preview/fav/keep/reject/rm/restore/diff/gc) and review page v1.** Add the commands, the static `review/index.html` with previews and copy-to-clipboard actions, and the "New this run" panel on both checkpoint pages plus `--reject-asset`.
-13. **G10 visual QA for assets.** Add the `asset_review` binding kind on a small model with a ≤ 4 image sheet, k-nearest assets for near-copy detection, the `needs-qa` flag when skipped for budget, and ranking integration.
+12. **Library CLI (list/show/preview/fav/keep/reject/rm/restore/diff/gc) and review page v1.** Add the commands, `gc [--dry-run]` with the 30-day rule for rejected items and unused drafts (never favourites, kept assets or lockfile-referenced hashes), the static `review/index.html` with previews and copy-to-clipboard actions, and the "New this run" panel on both checkpoint pages plus `--reject-asset`.
+13. **G10 visual QA for assets.** Add the `asset_review` binding kind on a small model with a ≤ 4 image sheet, k-nearest assets for near-copy detection, the `qa-skipped` flag when skipped for budget, and ranking integration.
 
 ### v0.8.0: Recipes, formats, graphics and text styles as assets
 
 1. **Recipe macro engine.** Add the closed op set, numeric op expressions over params and beat/clip variables, slot binding, conflict detection, `expansion.json` provenance, and `recipe_expand_preview`. Unit tests check that expansion is deterministic and keeps the frame count and cut times.
 2. **Format schema and `check_plan` integration.** Add sections, shares, required cues, palettes and the `fits` metadata. The Director receives format digests, `plan.format` + `sections` are checked with section-level errors, and four seeded formats are added (hook→build→peak→outro, POV story, before/after, countdown).
-3. **Seed recipes.** Add speed-ramp reveal, match cut on lean (uses camera roll hints + whip), tiny-planet intro (needs a reframe `little-planet` projection primitive; a separate sub-issue), and beat-drop whip montage, each with previews and golden expansions.
+3. **Seed recipes.** Add speed-ramp reveal, match cut on lean (uses camera roll hints + whip), tiny-planet intro (uses the new stereographic projection primitive from issue 7), and beat-drop whip montage, each with previews and golden expansions.
 4. **Director authoring of recipes and formats.** Add prompt sections and worked examples, the `asset_request` justification check against the digest, and evals for the reuse rate when the library has fitting entries.
 5. **Graphic kind v2: keyframed params in templates.** Animatable params with keyframes stored in the template manifest, the Crafter authoring SVG through `asset_draft`, double sanitisation, and preview sheets at fixed progress points.
 6. **Text-style kind.** Add the whitelisted ASS override-tag animation program, its compilation to `\t()` tags, `CueStyle.animation` accepting refs, the built-in animations seeded as assets, and the security corpus for ASS.
@@ -713,14 +713,14 @@ Every milestone lands as PRs that close their issues, with notes-only releases p
 2. **Seeded sound library.** Add whoosh-air/low, riser-soft/tension, impact-sub, hit-snap, glitch-tick and swell, with waveform previews and G8 checks.
 3. **Plan `sfx` cues and anchors.** Add `SfxCue` with reel-time or anchor (`cut:`, `beat:`, `downbeat:`, `drop:`, `cue:`), `align` start/peak/end, and resolution during expansion.
 4. **Auto-sfx pass.** Add whooshes on non-cut transitions, risers into ramp ends and impacts on flashes/drops, configured with `[sfx] auto`, written into the expanded plan and overridable by explicit cues.
-5. **Sfx bus, sidechain ducking and master integration.** Add sample-accurate placement, the bus limiter, `sidechaincompress` on the music bed, and the mix into `audio._master` so −14 LUFS / −1 dBTP and the AAC retry loop are unchanged. Decide `_silent` exports keep the bus.
+5. **Sfx bus, sidechain ducking and master integration.** Add sample-accurate placement, the bus limiter, `sidechaincompress` on the music bed, and the mix into `audio._master` so −14 LUFS / −1 dBTP and the AAC retry loop are unchanged. `_silent` exports keep the bus and drop only the music bed.
 6. **Audio QA checks.** compose.json reports sfx short-term loudness and overlaps, automatic QA issues, and the checkpoint page plays the sfx stem.
 7. **Crafter sound authoring.** Add `asset_draft` for `sound` with an audio preview (waveform image + stats for the model), prompt guide and examples.
 
 ### v0.10.0: Tier 2 sandbox
 
-1. **`editz-fx` image and `build-fx-image`.** Add a multi-arch Containerfile (python:3.12-slim by digest, hashed wheels), the `fxhost` harness as a package resource, and the build on apple/container, Docker and Podman. Doctor reports the digest.
-2. **FxProfile run argv + doctor selftest.** Add the network-none / read-only / user / pids / tmpfs flags per runtime, kill by name on timeout, the `fxhost selftest` (socket, write-outside, fork must fail), and Tier 2 disabled when any check fails.
+1. **`editz-fx` image and `editz build-image --fx`.** Add a multi-arch Containerfile (python:3.12-slim by digest, hashed wheels), the `fxhost` harness as a package resource, and the build on apple/container, Docker and Podman. Doctor reports the digest.
+2. **FxProfile run argv + doctor selftest.** First, verify whether apple/container can enforce no-network, a read-only root and a non-root user; if it can't, Tier 2 on macOS requires Docker/Colima and doctor says so. Then Add the network-none / read-only / user / pids / tmpfs flags per runtime, kill by name on timeout, the `fxhost selftest` (socket, write-outside, fork must fail), and Tier 2 disabled when any check fails.
 3. **AST static checker.** Add the import allowlist, denied names and attributes, dunder rules and size caps, with the security corpus. Stdlib `ast` only (binary-safe).
 4. **I/O contract and chunked runner.** Add the host-side decode to npy chunks, job.json, state carry, output contract checks, re-encode, and the render cache keyed by (asset hash, params, clip stamp).
 5. **Determinism and failure reporting.** Add single-thread env, seeded rng per chunk, the double-run hash gate, structured failure results, path scrubbing and attempts logging.
@@ -733,21 +733,26 @@ Every milestone lands as PRs that close their issues, with notes-only releases p
 2. **Hook points in the orchestrator.** Add `x-<slug>` stages at fixed hooks, deterministic ordering, per-role budgets and the `[roles] max_usd_share`, skip-on-failure, `--from x-<slug>`, and resumability.
 3. **`role_draft` for the Director and role selection.** Add `plan.roles`, the invention budget for roles, and `[roles] enabled`.
 4. **Plan-patch application.** Apply the closed op set to the expanded plan, re-run `check_plan`, keep patch provenance in `expansion.json`, and show it on the checkpoint page.
-5. **Export dynamic roles to Claude Code and Codex.** Make `defs.py` iterate built-ins plus library roles, add `editz_x-<slug>` MCP servers, exports during interactive runs, `--check` drift, removal on reject, and the skill fallback path.
+5. **Export dynamic roles to Claude Code and Codex.** Make `defs.py` iterate built-ins plus library roles, add `editz_x-<slug>` MCP servers, exports during interactive runs, `--check` drift, removal on reject, and the fallback that runs a role through the claude-code runner (headless `claude -p`) when the interactive session doesn't load new role files.
 6. **Seed roles.** Add Motion Designer (graphics + text styles + effect stacks after the Cameraman) and Sound Designer (sfx cues before QA), with evals.
-7. **Pack import/export.** Add `.editzpack` with zip-slip/symlink/size guards, re-hash, G0 re-check, local re-render and re-validation, status `new`, and the `--allow-tier2/--allow-roles/--with-reviews` flags.
+7. **Pack import/export.** Add `.editzpack` with zip-slip/symlink/size guards, re-hash, G0 re-check, local re-render and re-validation, status `unreviewed`, and the `--allow-tier2/--allow-roles/--with-reviews` flags.
 
-## 17. Open questions
+## 17. Decisions
 
-1. **apple/container network isolation.** Does 1.5.0 support a reliable no-network mode, plus a read-only root and a non-root user? If not, Tier 2 on macOS needs Docker (Colima/OrbStack), or we wait for upstream. The doctor self-test decides at runtime, but we should know before v0.10.0.
-2. **Library location default.** An XDG path on both OSes (proposed), or `~/Library/Application Support/editz` on macOS? The XDG path keeps the docs and tests identical.
-3. **Who owns new looks.** The Colorist already makes 3 looks per reel. Should every proposed look become a library asset (more clutter), or only the one used at export? The proposal is: only the chosen one, plus others the owner keeps at checkpoint 2.
-4. **Default `invent` level.** `normal` (3 new assets per run) or `low` while the library is young? This also affects cost under `sdk`.
-5. **G10 QA model and cost.** Is a Haiku-class check per asset worth it (about $0.01–0.05), or should we rely on the authoring agent's self-critique plus the owner's review?
-6. **Prebuilt `editz-fx` image.** Publish to GHCR (the repo is private, so the image would be public or need auth), or always build locally (~2–4 min)?
-7. **Pack signing.** Is a content hash enough for sharing between the owner's own machines, or should packs be signed (minisign/ssh-sig) before import trusts provenance?
-8. **Dynamic roles in interactive sessions.** Claude Code may not load new `.claude/agents` files mid-session. Is the "do it yourself via `get_task`" fallback acceptable, or should role creation be deferred to the next session?
-9. **Tiny-planet.** It needs a new reframe projection (stereographic) as a primitive. Is it in scope for v0.8.0, or should the recipe wait?
-10. **Sfx in `_silent` exports.** Keep the whooshes (proposed), or offer a third variant with music only and no sfx?
-11. **Recipe conflicts.** Is refusing two recipes on one clip field too strict? Should the plan be allowed to order them explicitly?
-12. **Garbage collection policy.** Is evicting unreviewed `new` assets after 90 days that no lockfile uses acceptable, or should nothing be removed automatically?
+The owner approved the spec on 2026-10-20 and decided:
+
+1. **Library location.** `${XDG_DATA_HOME:-~/.local/share}/editz/library` on both OSes.
+2. **Default `--invent` is `low`.** Reuse first, invent when needed.
+3. **Colorist looks.** All proposed looks go into the library as `unreviewed`.
+4. **Per-asset visual QA (G10).** Yes: one cheap model call on still frames, counted against the run budget. It is skipped when the budget is exhausted, and the asset is then flagged `qa-skipped`.
+5. **`editz-fx` image.** Always built locally (`editz build-image --fx`). Nothing is published to GHCR.
+6. **Packs.** Unsigned for now. Import re-hashes, re-validates and re-renders everything.
+7. **Tiny-planet.** The stereographic projection is in scope for v0.8.0.
+8. **`_silent` exports keep the SFX.** Only the music bed is removed.
+9. **Garbage collection.** `editz library gc [--dry-run]` deletes rejected items and unused drafts after 30 days. It never touches favourites or kept assets, or anything a lockfile references.
+10. **Recipe conflicts.** At most one recipe per clip field. Recipes may target different fields of the same clip.
+11. **Dynamic roles in an interactive session.** If Claude Code doesn't load new role files mid-session, the role runs through the claude-code runner as a subprocess (headless `claude -p`) with the generated definition.
+
+### Still open
+
+- **apple/container isolation.** Can it enforce no-network, a read-only root and a non-root user? This is verified at the start of v0.10.0. If it can't, Tier 2 on macOS requires Docker/Colima, and `editz doctor` says so.
