@@ -46,6 +46,21 @@ def test_seeded_random_initialization_is_compiler_owned():
     assert a != compile_expr('random(0)+random(9)', {}, context(seed=13))
 
 
+def test_seed_initialization_has_visible_range_with_ffmpeg6_random():
+    import re
+    samples = []
+    for seed in range(32):
+        compiled = compile_expr('random(0)', {}, context(seed=seed))
+        state = int(re.match(r'st\(0,(\d+)\)', compiled)[1])
+        assert int(float(state)) == state
+        # FFmpeg 6's first random() advances a 64-bit LCG from the double in st().
+        # Small seeds make every first sample round to the same 8-bit brightness.
+        value = ((state * 1664525 + 1013904223) & ((1 << 64) - 1)) / ((1 << 64) - 1)
+        samples.append(value)
+    assert max(samples) - min(samples) > .5
+    assert len({round(value * .1 * 255) for value in samples}) >= 8
+
+
 def test_boundaries():
     assert parse_expr('1000000').canonical == '1000000'
     def balanced(count):

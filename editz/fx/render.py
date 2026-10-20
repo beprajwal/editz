@@ -19,7 +19,7 @@ from editz.fx.cost import CostCaps, _coefficients, coefficients_for, estimate_gr
 from editz.raster import chain, ffmpeg_argv, filter_path, run_bytes
 from .reference import ReferencePair, RenderError, checked, file_hash, reference_pair
 
-RENDER_VERSION = "render-v1/graph-v1/expr-v1"
+RENDER_VERSION = "render-v1/graph-v1/expr-v2"
 
 
 class ValidationConfig(BaseModel):
