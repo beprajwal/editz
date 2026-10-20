@@ -1,0 +1,29 @@
+editz/fx/validation.py
+  s_777274bdcfec4c::t_d5f9ad5e5c8bc8 68-70
+editz/fx/expr.py
+  s_777274bdcfec4c::t_d5f9ad5e5c8bc8 227-229
+editz/fx/render.py
+  s_777274bdcfec4c::t_53293f0f683b9f 22
+tests/fx/test_ffmpeg.py
+  s_777274bdcfec4c::t_3a4b7e7f2c68fa 3,90-98
+tests/gates/test_validation.py
+  s_777274bdcfec4c::t_3a4b7e7f2c68fa 191-205
+tests/fx/test_expr.py
+  s_777274bdcfec4c::t_3a4b7e7f2c68fa 49-63
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c67e0b9c0684e68732675e07df25fde8df461c6a",
+  "prompts": {},
+  "sessions": {
+    "s_777274bdcfec4c": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1581b-5a72-7dc2-86f9-1e82c227074d",
+        "model": "gpt-6-astra"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
