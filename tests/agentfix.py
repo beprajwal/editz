@@ -6,6 +6,8 @@ import hashlib
 import shutil
 from pathlib import Path
 
+import pytest
+
 from fontfix import make_font
 from media import SID, click_track, equirect_clip, install_proxy, new_project, write_probe, write_telemetry
 from reelfix import frames_entry
@@ -23,9 +25,50 @@ from editz.track import SubjectTrack, TrackFile, TrackSample, track_path
 TRACK_ID = "click"
 
 
+def uses_numeric_fixture(module, path: Path) -> bool:
+    """Only legacy scripted-agent integration modules using this media harness."""
+    legacy = (path.name.startswith("test_agents_") and not path.name.startswith("test_agents_live") or
+              path.name in {"test_cli_agents.py", "test_cli_brief.py"})
+    return (path.parent.name == "tests" and legacy and
+            any(getattr(value, "__module__", None) == __name__ for value in vars(module).values()))
+
+
+def fixture_numeric_validation(manifest, payload, workdir, *, real, **kwargs):
+    """Reuse real reel media for baseline look G10; dedicated suites test numeric gates."""
+    if (manifest.kind != "look" or manifest.provenance.agent != "colorist" or
+            "/colorist-baseline/" not in (manifest.provenance.run or "")):
+        return real(manifest, payload, workdir, **kwargs)
+    project = next(parent.parent for parent in workdir.parents if parent.name == "authoring")
+    still = sorted(project.glob(f"reels/*/looks/*-{manifest.name}.png"))[0]
+    video = sorted(project.glob("reels/*/reframe/gen-*/*.mp4"))[0]
+    preview = {}
+    for key, source, filename in (("video", video, "clip.mp4"), ("still", still, "still.png"),
+                                  ("sheet", still, "sheet.png")):
+        target = workdir / filename
+        shutil.copyfile(source, target)
+        preview[key] = str(target)
+    return {"content_sha256": manifest.content_sha256, "passed": False, "flags": [],
+            "gates": {**{f"G{i}": {"passed": True, "fixture": "scripted agent integration"}
+                         for i in range(10)}, "G10": {"passed": False, "status": "pending"}},
+            "preview": preview}
+
+
+@pytest.fixture(autouse=True)
+def _agent_numeric_validation(request, monkeypatch):
+    """Restore the numeric seam after each test; never replace controller visual QA."""
+    if not uses_numeric_fixture(request.module, Path(str(request.fspath))):
+        return
+    from editz.fx import validation
+    real = validation.validate_asset
+    monkeypatch.setattr(validation, "validate_asset",
+                        lambda manifest, payload, workdir, **kwargs: fixture_numeric_validation(
+                            manifest, payload, workdir, real=real, **kwargs))
+
+
 def config(root: Path, **agents) -> Config:
     return Config(
-        paths=PathsConfig(music_dir=root / "music", luts_dir=root / "luts", fonts_dir=root / "fonts"),
+        paths=PathsConfig(music_dir=root / "music", luts_dir=root / "luts", fonts_dir=root / "fonts",
+                          library_dir=root / "assets"),
         output=OutputConfig(sizes={"9:16": "216x384"}),
         reframe=ReframeConfig(interp="line", preset="ultrafast"),
         placement=PlacementConfig(analysis_width=108),
@@ -42,6 +85,7 @@ projects_dir = "{root / 'projects'}"
 music_dir = "{root / 'music'}"
 luts_dir = "{root / 'luts'}"
 fonts_dir = "{root / 'fonts'}"
+library_dir = "{root / 'assets'}"
 [output.sizes]
 "9:16" = "216x384"
 [reframe]
@@ -230,7 +274,16 @@ def qa_pass():
 
 
 def agents(project: Project, cfg: Config, qa=None, director=None) -> FakeRunner:
+    qa_scripts = list(qa or [lambda call: qa_pass()])
+
+    def scripted_qa(call):
+        if call.stage == "asset-review":
+            return submit({"passed": False,
+                           "reason": "Fixture-only legacy look path; reusable publication is covered by asset tests."})
+        script = qa_scripts.pop(0) if len(qa_scripts) > 1 else qa_scripts[0]
+        return script(call) if callable(script) else script
+
     return FakeRunner({"scout": [scout_script(project)],
                        "director": [director or director_script(project, cfg)],
                        "colorist": [colorist_script()], "cameraman": [cameraman_script()],
-                       "qa": qa or [lambda call: qa_pass()]})
+                       "qa": [scripted_qa]})

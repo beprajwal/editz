@@ -228,6 +228,11 @@ def plan_outputs(project: Project, reel: int, cfg: Config, platforms: str | None
     the platforms (default: the plan's, else each format's own, platforms.select_outputs). Each format needs a
     draft made from the current plan.json; a missing format is an error, never a smaller export."""
     plan, _ = load_reel(project, reel)
+    from editz.assetlib.expand import expand_project
+    try:
+        plan = expand_project(project, reel, cfg, plan=plan).plan
+    except (ValueError, OSError) as e:
+        raise ExportError(f"asset expansion: {e}") from e
     aspects = aspects or plan.outputs()
     missing = [a for a in aspects if a not in plan.outputs()]
     if missing:

@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from editz.agents.defs import AGENTS
+
 SOURCE = Path(__file__).resolve().parent.parent / "editz"
 
 
@@ -40,7 +42,7 @@ args = codex_session_argv("codex")
 paths = [json.loads(a.split("=", 1)[1]) for a in args if ".config_file=" in a]
 print(json.dumps({"paths": paths, "missing": [p for p in paths if not Path(p).is_file()]}))
 ''', {"XDG_CACHE_HOME": str(tmp_path / "cache")})
-    assert len(out["paths"]) == 5 and not out["missing"]
+    assert len(out["paths"]) == len(AGENTS) and not out["missing"]
     assert all(Path(p).is_relative_to(tmp_path / "cache") for p in out["paths"])
 
 
@@ -54,7 +56,7 @@ assert r.exit_code == 0, r.output
 print(json.dumps([str(p.resolve()) for p in Path.cwd().glob(".codex/agents/*")]))
 ''')
     _, workspace = installed
-    assert len(out) == 5 and all(Path(p).is_relative_to(workspace.resolve()) for p in out)
+    assert len(out) == len(AGENTS) and all(Path(p).is_relative_to(workspace.resolve()) for p in out)
 
 
 def test_explicit_installed_mcp_export_is_not_overwritten(installed):
@@ -91,7 +93,7 @@ p = subprocess.run([sys.executable, "-m", "editz", "mcp-serve", "--selftest"], c
                    timeout=60)
 print(p.stdout.strip().splitlines()[-1])
 ''')
-    assert out["ok"] and set(out["agents"]) == {"scout", "director", "colorist", "cameraman", "qa"}
+    assert out["ok"] and set(out["agents"]) == set(AGENTS)
 
 
 def test_a_standalone_editz_executable_starts_its_own_mcp_server(tmp_path, monkeypatch):

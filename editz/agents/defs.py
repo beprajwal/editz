@@ -23,10 +23,11 @@ from editz.agents.binding import AGENTS, kinds_of
 from editz.agents.prompting import load_prompt
 from editz.config import Config
 
-TITLES = {"scout": "Scout", "director": "Director", "colorist": "Colorist", "cameraman": "Cameraman",
+TITLES = {"scout": "Scout", "director": "Director", "crafter": "Crafter", "colorist": "Colorist", "cameraman": "Cameraman",
           "qa": "Editor/QA"}
 WHAT = {"scout": "scores candidate moments from their keyframes",
         "director": "plans the reels: clips, beat-synced cuts, hook and captions, music and fonts",
+        "crafter": "authors and validates reusable transitions, effects and filters for the Director's requests",
         "colorist": "picks the base colour per clip (pass 1) or three looks (pass 2)",
         "cameraman": "frames each clip inside the stitched 360° frames (9:16 by default, every output format)",
         "qa": "checks the draft's sampled frames and reports issues per stage"}
@@ -39,7 +40,9 @@ def tools(agent: str) -> list[str]:
 
 def instructions(agent: str) -> str:
     """The agent's system prompt: the shared rules, then its prompt(s) (the Colorist has one per pass)."""
-    parts = [load_prompt("_common").strip()] + [load_prompt(k.name).strip() for k in kinds_of(agent)]
+    aliases = {"colorist_look_baseline": "colorist_look"}
+    prompts = dict.fromkeys(aliases.get(k.name, k.name) for k in kinds_of(agent))
+    parts = [load_prompt("_common").strip()] + [load_prompt(name).strip() for name in prompts]
     return "\n\n".join(parts) + "\n"
 
 
@@ -192,7 +195,7 @@ def cache_dir() -> Path:
 
 
 def codex_roles(folder: Path | None = None) -> dict[str, Path]:
-    """Write the five Codex role files (from package resources) and return agent -> path. Rewritten on every
+    """Write the Codex role files (from package resources) and return agent -> path. Rewritten on every
     call, so they always match this editz."""
     folder = folder or cache_dir() / "codex-agents"
     folder.mkdir(parents=True, exist_ok=True)

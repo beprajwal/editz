@@ -27,7 +27,9 @@ A team of Claude subagents works over a deterministic media CLI:
 
 Stitching, cleanup and stabilisation run through the official **Insta360 MediaSDK**. It's a Linux x86_64 library, so editz runs it in a lightweight amd64 container (Apple's [`container`](https://github.com/apple/container), under Rosetta) on an Apple silicon Mac. Everything runs locally, and no GPU is needed.
 
-> **Status: early development.** The container foundation and the project/probe/telemetry/stitch commands work, verified on a real X5 clip. Analysis, look/text, compose and the agent loop come next. See [Roadmap](#roadmap).
+> **Status: early development.** The local reel pipeline includes analysis, agent planning, framing, grading,
+> composition and export. v0.7 adds a reusable generative asset library. This milestone ships source and release
+> notes only; v0.5.0 remains the latest standalone binary release. See [Roadmap](#roadmap).
 
 ## How it works
 
@@ -216,6 +218,59 @@ the billing of each login and these semantics. Only prices you write in `[agents
 subscription. `editz agents check` prints all of this for your config. Using a consumer subscription or login through automated, headless CLI calls may be
 governed by the provider's terms of use and plan limits; check Anthropic's and OpenAI's current terms for your
 plan before relying on it.
+
+### Generative asset library
+
+The Director can reuse an existing asset or request a transition, effect or filter with a required fallback.
+Crafter builds and validates requests before checkpoint 1. Colorist publishes its look proposals and can
+author additional looks or reel filters. Every new asset passes numeric render checks and a bounded visual
+review before publication. Invention defaults to `low`; `off` keeps reuse and the usual three Colorist look
+proposals while disabling optional asset creation.
+
+```bash
+uv run editz run trip --invent normal
+uv run editz library migrate                         # validate/import legacy libraries and seed built-ins
+uv run editz library list --kind effect --json
+uv run editz library show glow@1
+uv run editz library preview glow@1 --params strength=0.2 -o glow.mp4
+uv run editz library review --open                    # local, offline owner review page
+uv run editz library fav glow@1
+uv run editz library reject glow@1 --note "Too strong"
+uv run editz expand trip --reel 1                     # inspect resolved plan and immutable pins
+uv run editz checkpoint trip --reject-asset glow@1    # reject during a checkpoint and review its fallback
+```
+
+Assets live at `$EDITZ_LIBRARY`, `[paths] library_dir`, or the XDG data directory (`~/.local/share/editz/library`
+by default). A project's `library/` directory overlays that shared library. References use `name@version`
+with an optional `#hash` pin. Expansion writes `plan.expanded.json`, `assets.lock.json` and provenance while
+preserving the authored `plan.json`. Deletion moves an object to trash; existing locked plans can still read
+it. Rejection blocks it immediately. `library restore`, `diff`, `reindex`, `calibrate` and `gc --dry-run` support
+maintenance; garbage collection deletes eligible tombstones only with `--apply`.
+
+```json
+{
+  "transition": {"type": "asset", "asset": {"ref": "dissolve@1"}, "frames": 12},
+  "effects": {"stack": [{"ref": "glow@1", "params": {"strength": 0.2}}]}
+}
+```
+
+Reel-wide `filters` use the same `{ref, params, keyframes}` shape. Numeric parameter keyframes use progress
+`p` from 0 to 1. Existing native effects run before the asset stack. Drafts, quotas, visual-review inputs and
+completed request outcomes persist across resumes; “New this run” panels show previews, status and costs.
+The library's default authoring share is 35% of the run's dollar budget.
+The agent-facing `asset_schema` tool includes three worked examples for each supported visual engine.
+Published assets record the request, known runner/model and a hash of the actual system and task text;
+the hash excludes image bytes, and unknown runner defaults remain unset.
+
+New processing is capped at 120 ms per 1080p frame for transitions, 40 ms for effects/filters and 25 ms for
+reel-wide filters, plus a total reel allowance. The exact packaged push-in and whip preserve their native
+spherical camera renderer, with its cost reported separately. A graph with `base: "whip"` keeps that camera
+motion while its added processing remains capped. Its preview uses spherical reference footage; an arbitrary
+2D `--on` clip cannot supply the required camera context.
+
+For migration with the interactive runner, use `library migrate --project trip --runner interactive` and
+resume that same command after each pending QA task. Legacy LUT/SVG files remain intact. Future milestones
+cover additional graphics authoring, renderer plugins and custom agent roles.
 
 ### Graphics
 

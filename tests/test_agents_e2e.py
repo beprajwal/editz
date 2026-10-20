@@ -40,7 +40,8 @@ def test_full_run_with_fake_agents(tmp_path: Path, built: Path):
 
     order = [(c.agent, c.stage) for c in runner.calls]
     assert order == [("scout", "scout"), ("director", "director"), ("colorist", "colorist-base"),
-                     ("cameraman", "cameraman"), ("colorist", "colorist-look"), ("qa", "qa")]
+                     ("cameraman", "cameraman"), ("colorist", "colorist-look"),
+                     *[("qa", "asset-review")] * 3, ("qa", "qa")]
     plan = load_plan(project.root / "reels/1/plan.json")
     assert [round(c.out_s - c.in_s, 1) for c in plan.clips] == [2.0, 2.0, 2.0]  # snapped onto the beat grid
     assert plan.look == "warm-test" and all(c.stitched for c in plan.clips) and plan.platforms == ["reels"]
@@ -58,7 +59,7 @@ def test_full_run_with_fake_agents(tmp_path: Path, built: Path):
                  "qa", "checkpoint-2", "export"):
         assert read_status(project.root, name, 1).status == "ok", name
     usage = json.loads((ctx.run_dir / "usage.json").read_text())
-    assert usage["total_usd"] == pytest.approx(0.06) and len(usage["calls"]) == 6
+    assert usage["total_usd"] == pytest.approx(0.09) and len(usage["calls"]) == 9
     assert usage["by_agent"]["colorist"] == pytest.approx(0.02)
     assert usage["calls"][1]["tool_calls"] == ["beats", "check_plan", "submit_result"]
     assert (project.root / "review/plan.html").is_file() and (project.root / "review/reel-1.html").is_file()
@@ -85,7 +86,7 @@ def test_qa_sends_work_back_at_most_twice(tmp_path: Path, built: Path):
     console = ScriptedConsole([])
     Pipeline(context(project, cfg, runner), console, fake_engines(tmp_path)).run()
     assert [c.agent for c in runner.calls].count("cameraman") == 3  # first pass + 2 redos
-    assert [c.agent for c in runner.calls].count("qa") == 3
+    assert [c.stage for c in runner.calls].count("qa") == 3
     redo = [c for c in runner.calls if c.agent == "cameraman"][1]
     assert any("subject cut off" in b for b in redo.content if isinstance(b, str))
     assert any("left for checkpoint 2" in s for s in console.said)
@@ -103,7 +104,7 @@ def test_interactive_checkpoints(tmp_path: Path, built: Path):
     assert len(directors) == 2
     assert any("<user_feedback>" in b and "shorter captions" in b for b in directors[1].content if isinstance(b, str))
     assert load_plan(project.root / "reels/1/plan.json").look == "flat-test"  # picked look 2 at checkpoint 2
-    assert [c.agent for c in runner.calls].count("qa") == 1  # a look change re-runs compose only
+    assert [c.stage for c in runner.calls].count("qa") == 1  # a look change re-runs compose only
 
 
 def _flaky_compose(engines, fail_times: int):

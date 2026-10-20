@@ -214,4 +214,6 @@ def pipeline_script(project, cfg) -> dict:
                           {"tool": "check_plan", "args": plan}, {"tool": "submit_result", "args": {"plans": [plan]}}]],
             "colorist-base": [steps(colorist_script()(SimpleNamespace(stage="colorist-base")))],
             "colorist-look": [steps(colorist_script()(SimpleNamespace(stage="colorist-look")))],
+            "asset-review": [[{"tool": "submit_result", "args": {
+                "passed": True, "reason": "The look matches its description.", "near_copy": None}}]],
             "cameraman": [camera], "qa": [steps(qa_pass())]}

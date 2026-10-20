@@ -23,6 +23,8 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, ValidationError, field_validator, model_validator
 
 from editz.aspects import DEFAULT_ASPECT, Aspect
+from editz.assetlib.models import AssetRef
+from editz.assetlib.plan import AssetRequest, AssetUse, Invention, check_requests
 from editz.fsutil import write_json
 
 STRICT = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
@@ -176,16 +178,22 @@ class Transition(BaseModel):
 
     model_config = STRICT
 
-    type: Literal["cut", "dissolve", "slide", "zoom", "blur", "whip"] = "cut"
+    type: Literal["cut", "dissolve", "slide", "zoom", "blur", "whip", "asset"] = "cut"
+    asset: AssetUse | None = None
+    base: Literal["whip"] | None = None  # verified from graph payload during expansion
     frames: Annotated[int, Field(ge=2, le=30)] | None = None
     beats: Annotated[float, Field(ge=0.125, le=2.0)] | None = None
     direction: Literal["left", "right", "up", "down"] = "left"
 
     @model_validator(mode="after")
     def _one_length(self) -> "Transition":
+        if (self.type == "asset") != (self.asset is not None):
+            raise ValueError("asset is required exactly when transition.type is asset")
+        if self.base is not None and self.type != "asset":
+            raise ValueError("a transition base requires an asset transition")
         if self.frames is not None and self.beats is not None:
             raise ValueError("give a transition's frames or beats, not both")
-        if self.type == "whip" and self.direction in ("up", "down"):
+        if (self.type == "whip" or self.base == "whip") and self.direction in ("up", "down"):
             raise ValueError("a whip pans left or right")
         return self
 
@@ -203,9 +211,10 @@ class Effects(BaseModel):
     flash: bool = False
     glow: Annotated[float, Field(ge=0, le=0.6)] = 0.0
     grain: Annotated[int, Field(ge=0, le=30)] = 0
+    stack: Annotated[list[AssetUse], Field(max_length=4)] = []
 
     def any(self) -> bool:
-        return bool(self.push_in or self.vignette_pulse or self.flash or self.glow or self.grain)
+        return bool(self.push_in or self.vignette_pulse or self.flash or self.glow or self.grain or self.stack)
 
 
 class ClipPlan(BaseModel):
@@ -348,7 +357,7 @@ class Graphic(BaseModel):
 
     model_config = STRICT
 
-    template: GraphicName
+    template: GraphicName | AssetRef
     params: Annotated[dict[ParamName, ParamValue], Field(max_length=MAX_GRAPHIC_PARAMS)] = {}
     start_s: Seconds  # reel seconds
     end_s: Seconds
@@ -425,7 +434,7 @@ class ReelPlan(BaseModel):
     cues: Annotated[list[TextCue], Field(max_length=MAX_CUES)] = []
     graphics: Annotated[list[Graphic], Field(max_length=MAX_GRAPHICS)] = []  # overlays (editz.graphics)
     music: MusicCue
-    look: LookName | None = None  # a luts/ library look (Plan 2c); None = ungraded
+    look: LookName | AssetRef | None = None  # legacy name or immutable asset reference; None = ungraded
     fonts: FontPair | None = None
     styles: Annotated[dict[StyleName, CueStyle], Field(max_length=MAX_STYLES)] = {}
     placement: Mode | None = None  # reel default for cues without a position
@@ -434,9 +443,13 @@ class ReelPlan(BaseModel):
     aspect: Aspect = DEFAULT_ASPECT  # the output format the edit is composed for (Plan 5)
     formats: Annotated[list[Aspect], Field(max_length=MAX_FORMATS)] = []  # more formats from the same edit
     notes: Annotated[str, Field(max_length=2000)] = ""
+    filters: Annotated[list[AssetUse], Field(max_length=3)] = []
+    asset_requests: Annotated[list[AssetRequest], Field(max_length=8)] = []
+    invention: Invention | None = None
 
     @model_validator(mode="after")
     def _check(self) -> "ReelPlan":
+        check_requests(self)
         ids = [c.id for c in self.clips]
         dupes = sorted({i for i in ids if ids.count(i) > 1})
         if dupes:
@@ -451,7 +464,8 @@ class ReelPlan(BaseModel):
         if first is not None and first.type != "cut":
             raise ValueError("the first clip has no clip before it: its transition must be a cut")
         for a, b in zip(self.clips, self.clips[1:]):
-            if b.transition is not None and b.transition.type == "whip" and a.source != b.source:
+            if (b.transition is not None and (b.transition.type == "whip" or b.transition.base == "whip")
+                    and a.source != b.source):
                 raise ValueError(f"clip {b.id}: a whip transition joins clips of the same source "
                                  f"({a.source} -> {b.source})")
         if len(set(self.platforms)) != len(self.platforms):

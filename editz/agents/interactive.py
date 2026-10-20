@@ -97,6 +97,7 @@ class InteractiveDecider:
         self.project, self.cfg, self.resume = project, cfg, resume or []
         self.root = inbox(project.root)
         self.notes: list[str] = []
+        self.asset_context = None
 
     # Console
     def say(self, text: str) -> None:
@@ -123,6 +124,10 @@ class InteractiveDecider:
         _clear(self.root / "checkpoint.json")
 
     def _wait(self, pending: dict) -> None:
+        if self.asset_context is not None:
+            from editz.agents.asset_checkpoints import assets_summary
+            pending["new_assets"] = assets_summary(self.asset_context, pending["reels"])
+            pending["answers"].append("--reject-asset <ref>")
         pending.update(notes=[n.strip() for n in self.notes if n.strip().startswith("!")], resume=self.resume,
                        project=self.project.name, created_at=datetime.now(UTC).isoformat())
         write_json(self.root / "checkpoint.json", pending)
@@ -196,6 +201,12 @@ def record_decision(project_root: Path, action: str, text: str = "", stage: str 
     cp = json.loads(p.read_text())
     n = cp["checkpoint"]
     d = {"id": cp["id"], "action": action}
+    if action not in ("approve", "edited", "feedback", "look", "reject-asset"):
+        raise ValueError("unknown checkpoint action")
+    if action == "reject-asset":
+        from editz.assetlib.models import parse_ref
+        parse_ref(text)
+        d["text"] = text
     if action == "edited" and n != 1:
         raise ValueError("--edit is for checkpoint 1 (the plan); at checkpoint 2 give --feedback or --look")
     if action == "look":

@@ -7,6 +7,7 @@ hooks distinct; the first clip must open on one of the most dynamic moments (edi
 checks back the agent's `check_plan` tool, so it can fix problems before submitting.
 """
 import json
+import hashlib
 from pathlib import Path
 
 from editz.agents.binding import Binding, Bound, binder
@@ -19,6 +20,8 @@ from editz.agents.schemas import DirectorOutput, ScoutFile
 from editz.agents.scout import ranked
 from editz.agents.stills import proxy_still
 from editz.agents.tools import DOCS, beats_tool, check_tool, text_preview_tool
+from editz.agents.library_tools import DISCOVERY, authoring_tools, session_for
+from editz.agents.asset_plan import check_assets, invention_caps
 from editz.beats import BeatInfo, BeatsError, beats_for
 from editz.candidates import load_candidates
 from editz.config import fonts_root, graphics_root, music_root
@@ -153,6 +156,7 @@ class PlanChecker:
         if snap_errors:
             return plan, errors
         rc = check_reel(plan, info, self.sources, cfg, opts.length_s, self.ctx.cap_s)
+        errors += check_assets(self.ctx, plan, info)
         tol = cfg.agents.length_tolerance_s
         if not rc.length_ok:
             errors.append(f"the reel is {rc.length_s:.2f}s; it must be {opts.length_s - tol:g}-{opts.length_s + tol:g}s")
@@ -170,7 +174,14 @@ class PlanChecker:
             try:
                 fonts = reel_fonts(fonts_root(cfg), plan.fonts.display if plan.fonts else None,
                                    plan.fonts.body if plan.fonts else None)
-                errors += check_plan_graphics(plan.graphics, load_library(graphics_root(cfg)), fonts, rc.length_s)
+                library = load_library(graphics_root(cfg))
+                refs = [g.template for g in plan.graphics if "@" in g.template]
+                if refs:
+                    from editz.agents.library_tools import library_for
+                    from editz.assetlib.migrate import augment_graphics
+                    assets = library_for(self.ctx)
+                    library = augment_graphics(library, {ref: assets.get(ref) for ref in refs})
+                errors += check_plan_graphics(plan.graphics, library, fonts, rc.length_s)
             except GraphicsError as e:
                 errors.append(f"graphics: {e}")
         if plan.music.start_s + rc.length_s > info.duration_s + 0.05:
@@ -203,6 +214,7 @@ class PlanChecker:
         if errors:
             return errors
         everything = {**self.existing, **{r: p for r, p in zip(self.reels, snapped)}}
+        errors += invention_caps(self.ctx, list(everything.values()))
         need = sum(len(p.clips) for p in everything.values())
         if self.pool_size >= 2 * need:  # enough material: reels must be mostly their own
             for r in self.reels:
@@ -277,6 +289,19 @@ def run_director(ctx: RunContext, scout: ScoutFile, reels: list[int], existing: 
     content.append(untrusted("font_catalog", font_summary(ctx)))
     content.append(untrusted("graphics_templates", [t.summary() for t in load_library(
         graphics_root(ctx.cfg)).templates.values()]))
+    digest_key = "director:" + hashlib.sha256(json.dumps({"reels": reels, "feedback": feedback},
+                                                        sort_keys=True).encode()).hexdigest()[:24]
+    session = session_for(ctx, ctx.authoring_scope_id, agent="director", call_id=digest_key,
+                          kinds=("transition", "effect", "filter"))
+    tags = sorted({tag for _, score in pairs for tag in score.tags})
+    # FTS supplies relevance; unfiltered ranked rows keep reuse available when the brief is sparse.
+    digest = session.snapshot_digest(digest_key, kinds=("transition", "effect", "filter", "look"),
+                                     text=" ".join(tags) or None)
+    content.append(untrusted("library_digest", digest))
+    content.append(task(f"Invention allowance: {ctx.authoring_invention}. Built-in fallback refs are "
+                        "cut@1, dissolve@1, slide@1, zoom@1, blur@1, whip@1 and the native effect refs "
+                        "push-in@1, vignette-pulse@1, flash@1, glow@1, grain@1. Prefer existing assets; "
+                        "every requested invention needs a compatible fallback and a reason for creating it."))
     if existing:
         content.append(untrusted("existing_reels", {r: {"hook": [c.text for c in p.cues if c.role == "hook"],
                                                         "clips": [[c.source, c.in_s, c.out_s] for c in p.clips]}
@@ -297,14 +322,15 @@ def run_director(ctx: RunContext, scout: ScoutFile, reels: list[int], existing: 
             content.append(image(p, f"must-{i} ({m.label()})"))
     params = {"tracks": {k: str(v) for k, v in tracks.items()}, "stills": {k: str(v) for k, v in stills.items()},
               "reels": list(reels), "existing": {str(r): p.model_dump(mode="json") for r, p in existing.items()},
-              "pool_size": len(pairs), "hook_pool": [[c.source, c.in_s, c.out_s] for c, _ in pairs]}
+              "pool_size": len(pairs), "hook_pool": [[c.source, c.in_s, c.out_s] for c, _ in pairs],
+              "library_call": digest_key}
     req, bound = ctx.bound("director", "director", "director", None, content, Binding("director", params),
                            SUBMIT_HELP)
     ctx.call(req)
     return dict(zip(reels, bound.state.snapped))
 
 
-@binder("director", "director", DirectorOutput, ("beats", "text_preview", "check_plan"))
+@binder("director", "director", DirectorOutput, ("beats", "text_preview", "check_plan", *DISCOVERY))
 def bind_director(ctx: RunContext, tctx, params: dict) -> Bound:
     tracks = {k: Path(v) for k, v in params["tracks"].items()}
     stills = {k: Path(v) for k, v in params["stills"].items()}
@@ -313,6 +339,9 @@ def bind_director(ctx: RunContext, tctx, params: dict) -> Bound:
                           [tuple(x) for x in params.get("hook_pool", [])])
     tools = [beats_tool(tctx, tracks), text_preview_tool(tctx, stills),
              check_tool("check_plan", DOCS["check_plan"], ReelPlan, checker.dry_run, tctx)]
+    session = session_for(ctx, ctx.authoring_scope_id, agent="director",
+                          call_id=params.get("library_call", "director"), kinds=("transition", "effect", "filter"))
+    tools += authoring_tools(session, tctx, DISCOVERY)
     return Bound(DirectorOutput, tools, checker.all, checker)
 
 

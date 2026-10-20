@@ -40,9 +40,14 @@ def _font(text: str | None) -> tuple[str, str] | None:
 
 
 def _options(cfg, project, from_stage, auto, length, reels, use, must, look, font, captions, music, platforms,
-             platform, brief=None, since=None, until=None) -> RunOptions:
+             platform, brief=None, since=None, until=None, invent=None) -> RunOptions:
     if from_stage is not None and from_stage not in STAGES:
         raise typer.BadParameter(f"--from must be one of: {', '.join(STAGES)}")
+    if invent is not None and invent not in ("off", "low", "normal", "bold"):
+        raise typer.BadParameter("--invent must be off, low, normal or bold")
+    if invent is not None and ("off", "low", "normal", "bold").index(invent) > (
+            "off", "low", "normal", "bold").index(cfg.library.invent_max):
+        raise typer.BadParameter("--invent exceeds [library] invent_max")
     try:
         musts = [parse_must(project, m) for m in must or []]
         chosen = select_sources(project, list(use or []), since, until)
@@ -58,7 +63,7 @@ def _options(cfg, project, from_stage, auto, length, reels, use, must, look, fon
     return RunOptions(length_s=length or cfg.run.length_s, reels=reels or cfg.run.reels, auto=auto,
                       from_stage=from_stage, use=list(use or []), must=musts, look=look, font=_font(font),
                       captions=parse_captions(captions), music=music, platforms=platforms, platform=platform,
-                      brief=brief, since=since, until=until)
+                      brief=brief, since=since, until=until, invent=invent or cfg.library.invent)
 
 
 OPTIONS_FILE = "options.json"  # runs/<ts>/options.json: what `editz run --resume` carries on with
@@ -97,6 +102,7 @@ def saved_flags(saved: dict) -> dict:
             "platforms": o["platforms"], "platform": o["platform"], "auto": True if o["auto"] else None,
             "aspects": ",".join(o.get("aspects") or []) or None,
             "brief": o.get("brief"), "since": o.get("since"), "until": o.get("until"),
+            "invent": o.get("invent"),
             "runner": saved.get("runner"), "budget_usd": saved.get("budget_usd")}
 
 
@@ -204,6 +210,7 @@ def run_cmd(
                                               "datetime (2025-07-12, 2025-07-12T13:00).")] = None,
     until: Annotated[str | None, typer.Option("--until", help="Only footage shot at or before this; a date covers "
                                               "that whole day.")] = None,
+    invent: Annotated[str | None, typer.Option("--invent", help="New asset budget: off, low, normal or bold.")] = None,
 ) -> None:
     """Run the whole pipeline with the agents, from footage to per-platform exports."""
     cfg, project = _project(project_name)
@@ -214,13 +221,14 @@ def run_cmd(
         given = {"length": length, "reels": reels, "use": use or None, "must": must or None, "look": look,
                  "font": font, "captions": captions, "music": music, "platforms": platforms, "platform": platform,
                  "auto": True if auto else None, "runner": runner, "budget_usd": budget_usd, "aspects": aspects,
-                 "brief": brief, "since": since, "until": until}
+                 "brief": brief, "since": since, "until": until, "invent": invent}
         r = resumed(project, given, override_options)
         length, reels, use, must, look, font, captions = (r["length"], r["reels"], r["use"], r["must"], r["look"],
                                                           r["font"], r["captions"])
         music, platforms, platform, auto = r["music"], r["platforms"], r["platform"], bool(r["auto"])
         runner, budget_usd, aspects = r["runner"], r["budget_usd"], r["aspects"]
         brief, since, until = r["brief"], r["since"], r["until"]
+        invent = r["invent"]
     elif wants_intake(cfg, brief, auto, from_stage is not None, runner):
         from editz.intake import questionnaire
 
@@ -236,7 +244,7 @@ def run_cmd(
     if budget_usd is not None:
         cfg = cfg.model_copy(update={"agents": cfg.agents.model_copy(update={"max_usd_per_run": budget_usd})})
     opts = _options(cfg, project, from_stage, auto, length, reels, use, must, look, font, captions, music,
-                    platforms, platform, brief, since, until)
+                    platforms, platform, brief, since, until, invent)
     resume_cmd = resume_command(project.name)
     opts.aspects = parse_formats(aspects, None) or []  # Plan 5
     try:
@@ -468,15 +476,17 @@ def checkpoint_cmd(
     feedback: Annotated[str | None, typer.Option("--feedback", help="What should change (2: '<stage>: ...').")] = None,
     stage: Annotated[str | None, typer.Option("--stage", help="Checkpoint 2: the stage that redoes it.")] = None,
     look: Annotated[str | None, typer.Option("--look", help="Checkpoint 2: pick a look (name or number).")] = None,
+    reject_asset: Annotated[str | None, typer.Option("--reject-asset", help="Reject an asset and re-plan without it.")] = None,
 ) -> None:
     """Answer the checkpoint an interactive `editz run` is waiting at; then re-run it."""
     _, project = _project(project_name)
-    picked = [x for x in (approve, edit, feedback is not None, look is not None) if x]
+    picked = [x for x in (approve, edit, feedback is not None, look is not None, reject_asset is not None) if x]
     if len(picked) != 1:
-        raise _fail("give exactly one of --approve, --edit, --feedback, --look", 2)
-    action = "approve" if approve else "edited" if edit else "feedback" if feedback is not None else "look"
+        raise _fail("give exactly one of --approve, --edit, --feedback, --look, --reject-asset", 2)
+    action = ("reject-asset" if reject_asset is not None else
+              "approve" if approve else "edited" if edit else "feedback" if feedback is not None else "look")
     try:
-        d = record_decision(project.root, action, feedback or "", stage, look)
+        d = record_decision(project.root, action, reject_asset or feedback or "", stage, look)
     except ValueError as e:
         raise _fail(str(e)) from e
     typer.echo(f"recorded: {action}" + (f" ({d.get('stage')})" if d.get("stage") else "")

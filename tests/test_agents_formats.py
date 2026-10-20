@@ -53,6 +53,43 @@ def test_qa_names_the_format_of_a_framing_or_caption_problem():
     assert 'overrides["16:9"]' in lost.issue
 
 
+def test_asset_review_preserves_scripted_draft_qa_retries(tmp_path):
+    from types import SimpleNamespace
+    from editz.agents.asset_review import AssetReviewOutput
+    from editz.agents.runner import Submission
+    from editz.agents.schemas import QAOutput
+
+    seen = []
+    def verdict(passed):
+        def script(call):
+            seen.append((call.stage, passed))
+            return submit({"passed": passed, "issues": [] if passed else [
+                {"stage": "compose", "issue": "caption covers the rider"}]})
+        return script
+
+    runner = agents(None, None, qa=[verdict(False), verdict(True)])
+    for stage, expected in (("asset-review", False), ("qa", False), ("asset-review", False), ("qa", True)):
+        submission = Submission(AssetReviewOutput if stage == "asset-review" else QAOutput)
+        call = SimpleNamespace(agent="qa", stage=stage, tools=[submission.tool("submit")])
+        runner.run(call, tmp_path)
+        assert submission.accepted is not None, submission.errors
+        assert submission.accepted.passed is expected
+    assert seen == [("qa", False), ("qa", True)]
+
+
+@pytest.mark.parametrize("path,expected", [
+    ("tests/test_cli_agents.py", True),
+    ("tests/test_cli_brief.py", True),
+    ("tests/test_cli_library.py", False),
+    ("tests/library/test_colorist_assets.py", False),
+    ("tests/gates/test_validation.py", False),
+])
+def test_numeric_fixture_covers_only_named_cli_harnesses(path, expected):
+    from types import SimpleNamespace
+    from agentfix import uses_numeric_fixture
+    assert uses_numeric_fixture(SimpleNamespace(template=template), Path(path)) is expected
+
+
 @pytest.fixture(scope="module")
 def built(tmp_path_factory) -> Path:
     return template(tmp_path_factory.mktemp("template"))
@@ -80,7 +117,7 @@ def test_run_makes_every_format_and_repairs_only_a_lost_file(tmp_path: Path, bui
     first = _export(project)
     assert first["aspects"] == FORMATS and first["outputs"] == {
         "9:16": ["reels", "shorts", "tiktok"], "16:9": ["youtube"], "4:5": ["feed"]}
-    qa_call = next(c for c in runner.calls if c.agent == "qa")
+    qa_call = next(c for c in runner.calls if c.stage == "qa")
     labels = [b.label for b in qa_call.content if hasattr(b, "label")]
     assert any(x.startswith("[16:9] t=") for x in labels) and any(x.startswith("[4:5] t=") for x in labels)
     page = (project.root / "review/reel-1.html").read_text()
@@ -110,7 +147,7 @@ def test_qa_failing_one_format_redoes_it_and_a_missing_format_fails_the_run(tmp_
     runner = agents(project, cfg, qa=[fail, lambda call: submit({"passed": True, "issues": []})])
     Pipeline(context(project, cfg, runner, platforms=None, aspects=["9:16", "16:9"]), ScriptedConsole([]),
              fake_engines(tmp_path)).run()
-    assert [c.agent for c in runner.calls].count("qa") == 2
+    assert [c.stage for c in runner.calls].count("qa") == 2
     assert _export(project)["aspects"] == ["9:16", "16:9"]
 
     other, cfg2 = copy_template(built, tmp_path / "other")

@@ -64,6 +64,19 @@
         "--agent",
         "qa"
       ]
+    },
+    "editz_crafter": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "run",
+        "--quiet",
+        "editz",
+        "mcp-serve",
+        "--interactive",
+        "--agent",
+        "crafter"
+      ]
     }
   }
 }

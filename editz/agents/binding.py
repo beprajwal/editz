@@ -20,8 +20,8 @@ if TYPE_CHECKING:
     from editz.agents.context import RunContext
     from editz.agents.tools import ToolContext
 
-STAGE_MODULES = ("scout", "director", "colorist", "cameraman", "qa")
-AGENTS = ("scout", "director", "colorist", "cameraman", "qa")  # the five subagents (Colorist: two kinds)
+STAGE_MODULES = ("scout", "director", "crafter", "colorist", "cameraman", "qa", "asset_review")
+AGENTS = ("scout", "director", "crafter", "colorist", "cameraman", "qa")
 
 
 @dataclass(frozen=True)

@@ -73,10 +73,13 @@ def plan_section(page: Path, plan: ReelPlan, timings: list[tuple[float, float]],
             f"<p class='muted'>{esc(plan.notes)}</p>")
 
 
-def plan_page(path: Path, project: str, sections: list[str]) -> Path:
+def plan_page(path: Path, project: str, sections: list[str], asset_summary=None) -> Path:
     body = (f"<h1>{esc(project)}: checkpoint 1 — the plan</h1><p>Approve in the terminal, edit "
             "<code>reels/&lt;n&gt;/plan.json</code> and choose <i>edited</i>, or describe what to change.</p>"
             + "".join(sections))
+    if asset_summary is not None:
+        from editz.agents.asset_checkpoints import assets_panel
+        body += assets_panel(path, asset_summary)
     return write_page(path, f"{project} plan", body)
 
 
@@ -96,7 +99,8 @@ def _formats(path: Path, others: list[tuple[str, Path, dict]]) -> str:
 
 
 def draft_page(path: Path, project: str, reel: int, draft: Path, report: dict, looks: list[dict],
-               chosen: str | None, issues: list[dict], others: list[tuple[str, Path, dict]] = ()) -> Path:
+               chosen: str | None, issues: list[dict], others: list[tuple[str, Path, dict]] = (),
+               asset_summary=None) -> Path:
     look_html = "".join(
         f"<figure>{img(path, Path(lk['still']) if lk.get('still') else None, lk['name'])}<figcaption>{k}. "
         f"<b>{esc(lk['name'])}</b>{' (chosen)' if lk['name'] == chosen else ''} — {esc(lk.get('reason'))}"
@@ -118,4 +122,7 @@ def draft_page(path: Path, project: str, reel: int, draft: Path, report: dict, l
             + (f"<table><tr><th>stage</th><th>severity</th><th>clip</th><th>format</th><th>reel s</th><th>issue</th></tr>"
                f"{rows}</table>"
                if rows else "<p class='ok'>none</p>"))
+    if asset_summary is not None:
+        from editz.agents.asset_checkpoints import assets_panel
+        body += assets_panel(path, asset_summary)
     return write_page(path, f"{project} reel {reel} draft", body)

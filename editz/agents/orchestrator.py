@@ -1,6 +1,6 @@
 """`editz run`: a deterministic state machine over the pipeline's stages.
 
-    probe -> telemetry -> proxy -> candidates -> scout -> director -> checkpoint-1
+    probe -> telemetry -> proxy -> candidates -> scout -> director -> crafter -> checkpoint-1
     per reel: colorist-base -> stitch-frames -> track -> cameraman -> reframe -> colorist-look -> compose
               -> qa (-> back to a stage, at most [agents] redo_limit times each) -> checkpoint-2 -> export
 
@@ -10,6 +10,7 @@ names it or an earlier stage, or an earlier stage of the same reel ran again in 
 stops at the first failure and prints the command that resumes there. Media work goes through Engines, so
 tests can stand in for the container (probe, telemetry, stitch) and the vision extra (track).
 """
+import hashlib
 import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -17,7 +18,7 @@ from pathlib import Path
 
 from pydantic import ValidationError
 
-from editz.agents import cameraman, colorist, director, qa, scout
+from editz.agents import asset_checkpoints, cameraman, colorist, crafter, director, qa, scout
 from editz.agents.checkpoints import CheckpointUnavailable, Console, ConsoleDecider, Decider, Decision
 from editz.agents.context import RunContext
 from editz.agents.cuts import timings
@@ -28,6 +29,10 @@ from editz.agents.runner import AgentFailed, scrub
 from editz.agents.schemas import REDO_ORDER, QAOutput
 from editz.agents.stills import StitchedClip, proxy_still
 from editz.agents.usage import BudgetExceeded
+from editz.assetlib.expand import expand_project
+from editz.assetlib.models import parse_ref
+from editz.assetlib.plan import AssetUse
+from editz.assetlib.store import LibraryError as AssetLibraryError, _json as asset_json
 from editz.beats import BeatsError
 from editz.candidates import CandidatesError, current_candidates, load_candidates, run_candidates
 from editz.aspects import fit_long
@@ -49,8 +54,8 @@ from editz.probe import ProbeError, load_probe, run_probe
 from editz.project import Project, ProjectError
 from editz.proxy import ProxyError, run_proxy
 from editz.raster import RasterError
-from editz.reel import ReelError, camera_path, load_reel, plan_path, reel_dir, resolve_clip, resolve_reel
-from editz.reframe import ReframeError, load_reframed, run_reframe_all
+from editz.reel import ReelError, camera_path, plan_path, reel_dir, resolve_clip, resolve_reel
+from editz.reframe import ReframeError, clip_sweeps, load_reframed, push_of, run_reframe_all
 from editz.reframe import fingerprint as reframe_fingerprint
 from editz.status import read_status, stage
 from editz.stitch import StitchError, StitchJob, StitchParams, cached_result, run_stitch_jobs
@@ -61,12 +66,12 @@ from editz.track import TrackError, TrackFile, run_track, stitched_input
 from editz.vision import VisionMissing
 
 SAME_EDIT = object()  # a stage result: the edit itself didn't change (Plan 5: only a new output format was made)
-PROJECT_STAGES = ("probe", "telemetry", "proxy", "candidates", "scout", "director", "checkpoint-1")
+PROJECT_STAGES = ("probe", "telemetry", "proxy", "candidates", "scout", "director", "crafter", "checkpoint-1")
 REEL_STAGES = ("colorist-base", "stitch-frames", "track", "cameraman", "reframe", "colorist-look", "compose", "qa",
                "checkpoint-2", "export")
 STAGES = PROJECT_STAGES + REEL_STAGES
 STAGE_ERRORS = (AgentFailed, BudgetExceeded, director.DirectorError, BeatsError, CandidatesError, ComposeError, EditError, ExportError,
-                FFmpegError, FontError, GradeError, LibraryError, MusicError, PlatformError, PreviewError,
+                FFmpegError, FontError, GradeError, LibraryError, AssetLibraryError, MusicError, PlatformError, PreviewError,
                 ProbeError, ProjectError, ProxyError, RasterError, ReelError, ReframeError, StitchError,
                 TelemetryError, TimelineError, TrackError, CheckpointUnavailable,
                 ValidationError)  # a model rebuilt by stage code after the agent's answer was accepted
@@ -128,6 +133,8 @@ class Pipeline:
                  decider: Decider | None = None):
         self.ctx, self.console, self.engines = ctx, console, engines or Engines()
         self.decider = decider or ConsoleDecider(console)
+        if hasattr(self.decider, "asset_context"):
+            self.decider.asset_context = ctx
         self.project, self.cfg, self.opts = ctx.project, ctx.cfg, ctx.opts
         self.revisions = Revisions(self.project.root)  # feedback and send-back counts that outlive a process
         self.state = RunState(redos=self.revisions.redos())
@@ -182,10 +189,82 @@ class Pipeline:
             raise StageFailed(name, reel, e) from e
 
     def plan(self, reel: int) -> ReelPlan:
+        """The authored plan, including placeholders; all plan mutations start here."""
         return load_plan(plan_path(self.project, reel))
+
+    def resolved_plan(self, reel: int) -> ReelPlan:
+        """A pinned copy for renderers and readonly review, never the editable source."""
+        try:
+            return expand_project(self.project, reel, self.cfg, plan=self.plan(reel)).plan
+        except (ValueError, OSError) as exc:
+            raise EditError(f"reel {reel} assets: {exc}") from exc
 
     def save_plan(self, plan: ReelPlan) -> None:
         save_model(plan_path(self.project, plan.reel), plan)
+
+    def craft(self, reels: list[int]) -> set[int]:
+        """Resume the durable controller before review; report outcomes that changed."""
+        def go():
+            before = {}
+            for reel in reels:
+                path = reel_dir(self.project, reel) / "asset-outcomes.json"
+                before[reel] = asset_json(path, 1024 * 1024).get("outcomes", {}) if path.exists() else {}
+            plans = [self.plan(reel) for reel in reels]
+            outcomes = crafter.run_crafter(self.ctx, plans)
+            for plan in plans:
+                eligible = []
+                for request in plan.asset_requests:
+                    chosen = parse_ref(outcomes[plan.reel][request.id])
+                    fallback = parse_ref(request.fallback_ref)
+                    if (chosen.name != fallback.name or chosen.version != fallback.version or
+                            (fallback.hash_prefix and not (chosen.hash_prefix or "").startswith(fallback.hash_prefix))):
+                        eligible.append(request.id)
+                try:
+                    resolved = self.resolved_plan(plan.reel)
+                    if eligible:
+                        self.check_asset_compatibility(resolved)
+                except EditError as exc:
+                    if not eligible:
+                        raise
+                    outcomes[plan.reel] = crafter.fallback_outcomes(
+                        self.ctx, plan, str(exc), request_ids=eligible)
+                    self.check_asset_compatibility(self.resolved_plan(plan.reel))
+            return {reel for reel in reels if before[reel] != outcomes.get(reel, {})}
+
+        return self.step("crafter", None, go)
+
+    def check_asset_compatibility(self, plan: ReelPlan) -> None:
+        """Check resolved placements against the real timeline, beats and cost caps."""
+        tracks = director.allowed_tracks(self.ctx)
+        if plan.music.track not in tracks:
+            raise MusicError(f"music.track {plan.music.track!r} is not an allowed catalog track")
+        info = director.beats_for(tracks[plan.music.track], director.cache_dir(music_root(self.cfg)),
+                                  backend=self.cfg.music.beat_backend)
+        errors = director.check_assets(self.ctx, plan, info)
+        if errors:
+            raise EditError(f"reel {plan.reel} assets: " + "; ".join(errors))
+
+    def apply_colorist_assets(self, reel: int, plan: ReelPlan, legacy_name: str | None) -> ReelPlan:
+        """Switch Colorist choices while preserving filters authored outside Colorist."""
+        path = reel_dir(self.project, reel) / "colorist-applied-assets.json"
+        previous = asset_json(path, 64 * 1024) if path.exists() else {}
+        managed = [AssetUse.model_validate(value) for value in previous.get("filters", [])]
+        filters = list(plan.filters)
+        if plan.look == previous.get("look"):
+            for use in managed:
+                if use in filters:
+                    filters.remove(use)
+        ref, selected = colorist.selected_assets(self.ctx, reel, legacy_name)
+        added = []
+        for use in selected:
+            if use not in filters:
+                filters.append(use)
+                added.append(use)
+        resolved = ReelPlan.model_validate_json(plan.model_copy(
+            update={"look": ref or legacy_name, "filters": filters}).model_dump_json())
+        write_json(path, {"version": 1, "look": resolved.look,
+                          "filters": [use.model_dump(mode="json") for use in added]})
+        return resolved
 
     # ---- the run ---------------------------------------------------------------------------------------------
 
@@ -214,7 +293,9 @@ class Pipeline:
                 self.direct(todo_new)
         elif todo:
             self.direct(todo)
-        pending = [r for r in reels if r in todo or self.forced("checkpoint-1") or not self.ok("checkpoint-1", r)]
+        crafted = self.craft(reels)
+        pending = [r for r in reels if r in todo or r in crafted or self.forced("checkpoint-1")
+                   or self.revisions.get(f"{r}:asset-review") or not self.ok("checkpoint-1", r)]
         if pending:
             self.checkpoint1(pending)
         self.sync_formats(reels)
@@ -271,10 +352,11 @@ class Pipeline:
     def render_plans(self, reels: list[int]) -> Path:
         page = self.project.root / "review" / "plan.html"
         sections = [self.plan_section(page, r) for r in reels]
-        return plan_page(page, self.project.name, sections)
+        return plan_page(page, self.project.name, sections,
+                         asset_summary=asset_checkpoints.assets_summary(self.ctx, reels))
 
     def plan_section(self, page: Path, reel: int) -> str:
-        plan = self.plan(reel)
+        plan = self.resolved_plan(reel)
         sources = self.ctx.source_info()
         ts = timings(plan, sources, self.cfg)
         spans = [(t.start_s, t.end_s) for t in ts]
@@ -337,19 +419,36 @@ class Pipeline:
                     continue
                 for r in reels:
                     self.step("checkpoint-1", r, lambda: None)
+                    self.revisions.done(f"{r}:asset-review")
                 self.commit()
                 return
             if decision.action == "quit":
                 raise Stopped(f"stopped at checkpoint 1; resume with `editz run {self.project.name}`")
+            if decision.action == "reject-asset":
+                target = self.guard("checkpoint-1", reels[0], lambda: asset_checkpoints.reject_asset(
+                    self.ctx, decision.text, reels))
+                text = f"Owner rejected asset {decision.text}; use the saved fallback."
+                for reel in reels:
+                    self.revisions.remember(f"{reel}:asset-review", text)
+                if target != "crafter":
+                    self.revisions.remember("director", text, reels=list(reels))
+                self.commit()
+                if target != "crafter":
+                    self.direct(reels, text)
+                self.craft(reels)
+                continue
             if decision.action == "edited":
                 self.commit()
                 problems = self.recheck(reels)
                 for p in problems:
                     self.console.say(f"  ! {p}")
+                if not problems:
+                    self.craft(reels)
                 continue
             self.revisions.remember("director", decision.text, reels=list(reels))  # before the answer is used up
             self.commit()
             self.direct(reels, decision.text)
+            self.craft(reels)
 
     def commit(self) -> None:
         """The checkpoint answer has been acted on (or its feedback saved): the decider may consume it."""
@@ -363,7 +462,7 @@ class Pipeline:
         problems = []
         for r in reels:
             try:
-                plan = self.plan(r)
+                plan = self.plan(r) if save else self.resolved_plan(r)
             except EditError as e:
                 problems.append(str(e))
                 continue
@@ -412,7 +511,7 @@ class Pipeline:
         if not self.ok(name, n):
             return False
         try:
-            plan = self.plan(n)
+            plan = self.resolved_plan(n)
             ids = {c.id for c in plan.clips}
             if name == "colorist-base":
                 return set(colorist.load_grade(self.ctx, n).base) == ids
@@ -434,7 +533,11 @@ class Pipeline:
                 return self.reframes_current(n)
             if name == "colorist-look":
                 if plan.look is None:
-                    return False
+                    return colorist.selection_complete(self.ctx, n, None)
+                if "@" in plan.look:
+                    from editz.assetlib.migrate import resolved_look
+                    expanded = expand_project(self.project, n, self.cfg, plan=self.plan(n))
+                    return _nonempty(resolved_look(expanded.assets["look"]).cube)
                 return _nonempty(cube_path(luts_root(self.cfg), plan.look))  # verifies the library entry too
             if name in ("compose", "qa", "checkpoint-2", "export"):
                 for fmt in plan.outputs():
@@ -454,12 +557,14 @@ class Pipeline:
     def reframes_current(self, n: int) -> bool:
         """Every format's reframed clips were made from the current stitched frames, camera path, size and
         [reframe] settings (the fingerprint reframe itself would compute)."""
-        plan, camera = load_reel(self.project, n)
-        for inp in resolve_reel(self.project, plan, camera):
-            for fmt in plan.outputs():
-                _, meta = load_reframed(self.project, n, fmt)
+        plan, camera = self.resolved_plan(n), load_camera(camera_path(self.project, n))
+        inputs = resolve_reel(self.project, plan, camera)
+        for fmt in plan.outputs():
+            _, meta = load_reframed(self.project, n, fmt)
+            swept = clip_sweeps(self.project, plan, camera, inputs, fmt, self.cfg)
+            for inp in inputs:
                 want = reframe_fingerprint(inp, path_for(camera.clips[inp.clip.id], fmt), self.cfg.reframe,
-                                           self.cfg.output.size(fmt))
+                                           self.cfg.output.size(fmt), swept.get(inp.clip.id), push_of(inp.clip))
                 if meta["clips"][inp.clip.id]["fingerprint"] != want:
                     return False
         return True
@@ -485,6 +590,7 @@ class Pipeline:
 
     def redo_director(self, n: int, text: str) -> None:
         self.direct([n], text)
+        self.craft([n])
         self.checkpoint1([n])
 
     def pairs(self):
@@ -565,9 +671,11 @@ class Pipeline:
         def go():
             plan = self.plan(n)
             if self.opts.look:
-                self.save_plan(colorist.use_library_look(self.ctx, n, plan, self.opts.look))
+                chosen = colorist.use_library_look(self.ctx, n, plan, self.opts.look)
             else:
-                self.save_plan(colorist.run_looks(self.ctx, n, plan, feedback)[0])
+                chosen = colorist.run_looks(self.ctx, n, plan, feedback)[0]
+            self.save_plan(self.apply_colorist_assets(
+                n, chosen.model_copy(update={"look": plan.look}), chosen.look))
             return None
 
         self.step("colorist-look", n, go)
@@ -595,7 +703,7 @@ class Pipeline:
         return None
 
     def stage_qa(self, n: int, feedback: str | None):
-        result: QAOutput = self.step("qa", n, lambda: qa.run_qa(self.ctx, n, self.plan(n)))
+        result: QAOutput = self.step("qa", n, lambda: qa.run_qa(self.ctx, n, self.resolved_plan(n)))
         if result.passed:
             return None
         counts = self.state.redos.setdefault(n, {})
@@ -615,7 +723,7 @@ class Pipeline:
         return None
 
     def render_draft(self, n: int) -> Path:
-        plan = self.plan(n)
+        plan = self.resolved_plan(n)
         gen, report = load_draft(self.project, n, plan.aspect)
         others = [(fmt, *load_draft(self.project, n, fmt)) for fmt in plan.formats]
         grade = colorist.load_grade(self.ctx, n)
@@ -625,7 +733,8 @@ class Pipeline:
         issues = json.loads(qa_file.read_text())["issues"] if qa_file.is_file() else []
         return draft_page(self.project.root / "review" / f"reel-{n}.html", self.project.name, n, gen / "draft.mp4",
                           report, looks, grade.chosen, issues,
-                          [(fmt, fgen / "draft.mp4", frep) for fmt, fgen, frep in others])
+                          [(fmt, fgen / "draft.mp4", frep) for fmt, fgen, frep in others],
+                          asset_summary=asset_checkpoints.assets_summary(self.ctx, [n]))
 
     def stage_checkpoint_2(self, n: int, feedback: str | None):
         while True:
@@ -641,16 +750,32 @@ class Pipeline:
                 return None
             if decision.action == "quit":
                 raise Stopped(f"stopped at checkpoint 2; resume with `editz run {self.project.name}`")
+            if decision.action == "reject-asset":
+                target = self.guard("checkpoint-2", n, lambda: asset_checkpoints.reject_asset(
+                    self.ctx, decision.text, [n]))
+                text = f"Owner rejected asset {decision.text}; use the saved fallback."
+                if target == "crafter":
+                    self.revisions.remember(f"{n}:asset-review", text)
+                elif target == "director":
+                    self.revisions.remember("director", text, reels=[n])
+                else:
+                    self.revisions.remember(f"{n}:{target}", text)
+                self.commit()
+                if target == "crafter":
+                    self.craft([n])
+                    self.checkpoint1([n])
+                    return "reframe", text
+                return target, text
             if decision.action == "look":
                 name = looks[decision.look].name
                 grade = colorist.load_grade(self.ctx, n)
                 colorist.save_grade(self.ctx, n, grade.model_copy(update={"chosen": name}))
-                self.save_plan(self.plan(n).model_copy(update={"look": name}))
+                self.save_plan(self.apply_colorist_assets(n, self.plan(n), name))
                 self.commit()
                 jump = self.stage_compose(n, None)  # the look is applied by compose: no re-stitch, no re-reframe
                 if jump is not None:
                     return jump
-                qa.restamp(self.ctx, n, self.plan(n))  # the person chose this look: QA's verdict carries over
+                qa.restamp(self.ctx, n, self.resolved_plan(n))  # the person chose this look: QA's verdict carries over
                 continue
             if decision.stage == "director":
                 self.revisions.remember("director", decision.text, reels=[n])
@@ -662,11 +787,34 @@ class Pipeline:
     def stage_export(self, n: int, feedback: str | None):
         def go():
             result = self.engines.export(self.project, n, self.cfg, self.opts.platforms, self.opts.platform)
+            if self.ok("checkpoint-2", n):
+                self.record_export_use(n, result)
             for name, item in result["platforms"].items():
                 self.console.say(f"    {name}: {Path(result['dir']) / item['file']}")
             return None
 
         self.step("export", n, go)
+
+    def record_export_use(self, n: int, result: dict) -> None:
+        """Count each successfully approved export once, without reviewing its assets."""
+        from editz.agents.library_tools import library_for
+
+        try:
+            expanded = expand_project(self.project, n, self.cfg, plan=self.plan(n))
+            refs = {asset.ref for asset in expanded.assets.values()} | set(expanded.lock.dependencies)
+            if not refs:
+                return
+            fingerprint = result.get("fingerprint")
+            if not isinstance(fingerprint, str) or not fingerprint or len(fingerprint) > 100:
+                raise EditError("asset usage requires a valid export fingerprint")
+            project_id = hashlib.sha256(str(self.project.root.resolve()).encode()).hexdigest()[:16]
+            export_id = f"{project_id}:reel-{n}:{fingerprint}"
+            library = library_for(self.ctx)
+            for ref in sorted(refs):
+                library.record_use(ref, export_id, allow_deleted=True,
+                                   locked_dependencies=expanded.lock.dependencies)
+        except (ValueError, OSError) as exc:
+            raise EditError(f"reel {n} export asset usage: {exc}") from exc
 
 
 def _nonempty(path: Path) -> bool:

@@ -72,7 +72,8 @@ def test_run_end_to_end_through_the_cli(tmp_path: Path, built: Path, monkeypatch
     monkeypatch.setattr(cli_agents, "ENGINES", fake_engines(tmp_path))
     r = runner.invoke(app, ["run", "trip", "--auto", "--length", "6", "--platforms", "reels", "--captions", "top"])
     assert r.exit_code == 0, r.output
-    assert "done: reel(s) 1" in r.output and "reels: " in r.output and "agents: $0.060 of $5.00" in r.output
+    assert "done: reel(s) 1" in r.output and "reels: " in r.output
+    assert f"agents: ${len(fake.calls) * fake.cost_usd:.3f} of $5.00" in r.output
     plan = json.loads((project.root / "reels/1/plan.json").read_text())
     assert plan["placement"] == "top" and plan["look"] == "warm-test"
 

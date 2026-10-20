@@ -254,6 +254,7 @@ class AgentRequest(Generic[T]):
     binding: object = None  # editz.agents.binding.Binding: lets a runner rebuild the tools out of process
     max_tokens: int = 0  # per session (0: no cap); enforced by the claude-code and codex runners
     scope: dict | None = None  # the run the call belongs to (RunContext.scope())
+    max_sessions: int = MAX_SESSIONS
 
     def prompt_images(self) -> int:
         return sum(isinstance(b, ImageBlock) for b in self.content)
@@ -297,7 +298,8 @@ def run_agent(req: AgentRequest[T], runner: AgentRunner, ledger: Ledger, workdir
     submit = sub.tool(req.submit_help)
     key = req.key()
     last = None
-    for session in range(1, MAX_SESSIONS + 1):
+    sessions = max(1, min(MAX_SESSIONS, req.max_sessions))
+    for session in range(1, sessions + 1):
         ledger.check(req.agent)
         req.budget.left = req.max_images - req.prompt_images()
         content = list(req.content) + ([retry_note(sub)] if session > 1 else [])
@@ -325,7 +327,7 @@ def run_agent(req: AgentRequest[T], runner: AgentRunner, ledger: Ledger, workdir
         if sub.attempts >= MAX_SUBMISSIONS:
             break
     detail = "; ".join(sub.errors) if sub.errors else (last.error or f"ended with {last.subtype}") if last else ""
-    raise AgentFailed(f"{req.agent}: no valid result after {MAX_SESSIONS} sessions: {detail}")
+    raise AgentFailed(f"{req.agent}: no valid result after {sessions} sessions: {detail}")
 
 
 @dataclass(frozen=True)

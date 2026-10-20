@@ -76,7 +76,12 @@ def test_editz_run_end_to_end_through_a_fake_cli(cli, auth, tmp_path: Path, buil
     assert r.exit_code == 0, r.output
     assert f"runner: {cli}" in r.output and "done: reel(s) 1" in r.output
     usage = json.loads(next((project.root / "runs").glob("*/usage.json")).read_text())
-    assert [c["agent"] for c in usage["calls"]] == ["scout", "director", "colorist", "cameraman", "colorist", "qa"]
+    assert [c["agent"] for c in usage["calls"] if c["stage"] != "asset-review"] == [
+        "scout", "director", "colorist", "cameraman", "colorist", "qa"]
+    # A newly published proposal can make a later near-copy fail locally,
+    # before another paid visual call.
+    reviews = [c for c in usage["calls"] if c["stage"] == "asset-review"]
+    assert 1 <= len(reviews) <= 3 and all(c["agent"] == "qa" for c in reviews)
     assert {c["runner"] for c in usage["calls"]} == {cli} and all(c["accepted"] for c in usage["calls"])
     assert {c["auth"] for c in usage["calls"]} == {auth} and usage["total_tokens"] > 0
     if auth == "subscription":  # confirmed: $0 billed, tokens are the limit

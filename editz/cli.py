@@ -988,6 +988,7 @@ from editz import cli_reel  # noqa: E402,F401  (registers schema, reframe, compo
 from editz import cli_agents  # noqa: E402,F401  (registers run and agents)
 
 from editz import cli_graphics  # noqa: E402,F401  (registers graphics)
+from editz import cli_library  # noqa: E402,F401  (registers generative assets)
 
 
 def main() -> None:

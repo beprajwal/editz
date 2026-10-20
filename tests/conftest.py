@@ -1,6 +1,7 @@
 import pytest
 
 import editz.config as config_mod
+from agentfix import _agent_numeric_validation  # scoped, automatically restored legacy integration seam
 
 
 @pytest.fixture(autouse=True)
@@ -42,4 +43,3 @@ def _restore_binders():
     yield
     binding._KINDS.clear()
     binding._KINDS.update(saved)
-

@@ -114,16 +114,18 @@ def clip_graph(i: int, t: ClipTiming, fx: list[str] | None = None) -> str:
 
 
 def video_graph(timings: list[ClipTiming], look: str, trs: list | None = None, width: int = 1080,
-                fx: list[list[str]] | None = None) -> str:
+                fx: list[list[str]] | None = None, filters: list[str] | None = None) -> str:
     """All clips (with #38's effects), joined (cuts, or #37's transitions), graded: -> [v]."""
     clips = [clip_graph(i, t, fx[i] if fx else None) for i, t in enumerate(timings)]
     if trs:
         total = sum(t.out_frames for t in timings)
-        return ";".join(clips + [trans.join_graph(
+        graph = ";".join(clips + [trans.join_graph(
             len(timings), [t.start_frame for t in timings], fps_str(timings[0].out_fps), trs, total, look, width)])
-    cat = "".join(f"[c{i}]" for i in range(len(timings)))
-    head = cat + (f"concat=n={len(timings)}:v=1:a=0," if len(timings) > 1 else "")
-    return ";".join(clips + [f"{head}{chain(look, 'format=yuv420p')}[v]"])
+    else:
+        cat = "".join(f"[c{i}]" for i in range(len(timings)))
+        head = cat + (f"concat=n={len(timings)}:v=1:a=0," if len(timings) > 1 else "")
+        graph = ";".join(clips + [f"{head}{chain(look, 'format=yuv420p')}[v]"])
+    return graph[:-3] + "[af0];" + ";".join(filters) if filters else graph
 
 
 def video_cmd(clips: list[Path], graph: str, out: Path, fps: Fraction, cfg: Config) -> list[str]:
@@ -177,16 +179,24 @@ def _sha(obj) -> str:
 def plan_digest(plan: ReelPlan) -> str:
     """What the draft's video and music were cut from (not the text or the look): export refuses a draft whose
     clips or music no longer match plan.json."""
-    return _sha({"clips": [c.model_dump(mode="json") for c in plan.clips], "music": plan.music.model_dump(mode="json")})
+    from editz.assetlib.plan import render_plan_data
+    return _sha({"clips": render_plan_data(plan)["clips"], "music": plan.music.model_dump(mode="json"),
+                 **({"filters": [f.model_dump(mode="json") for f in plan.filters]} if plan.filters else {})})
 
 
 def _file_sha(path: Path) -> str | None:
     return hashlib.sha256(path.read_bytes()).hexdigest()[:16] if path.is_file() else None
 
 
-def _look(project: Project, plan: ReelPlan, cfg: Config) -> tuple[AppliedLook | None, str | None]:
+def _look(project: Project, plan: ReelPlan, cfg: Config, assets=None) -> tuple[AppliedLook | None, str | None]:
     if plan.look is None:
         return None, None
+    if assets and plan.look in assets:
+        from editz.assetlib.migrate import resolved_look
+
+        resolved = resolved_look(assets[plan.look])
+        seed = look_seed(resolved.seed_name, salt=f"{project.name}/reel-{plan.reel}")
+        return AppliedLook(plan.look, resolved.cube, resolved.entry.look.finish, seed), resolved.entry.cube_sha256
     try:
         entry = load_entry(luts_root(cfg), plan.look)
         cube = cube_path(luts_root(cfg), plan.look)
@@ -245,15 +255,23 @@ def framing_report(project: Project, camera, inputs, plan: ReelPlan, cfg: Config
     return out
 
 
+def graphics_library(cfg, assets=None):
+    lib = gfx.load_library(graphics_root(cfg))
+    if assets:
+        from editz.assetlib.migrate import augment_graphics
+        lib = augment_graphics(lib, {ref: asset for ref, asset in assets.items() if asset.manifest.kind == "graphic"})
+    return lib
+
+
 def build_overlays(project: Project, plan: ReelPlan, cfg: Config, out_dir: Path, size: tuple[int, int], rect,
                    fps: Fraction, timings: list[ClipTiming], inputs, video: Path, text_boxes: list, subjects,
-                   run: BytesRunner = run_bytes) -> list:
+                   run: BytesRunner = run_bytes, assets=None) -> list:
     """Render the plan's graphics for one format (editz.graphics): telemetry from the clip on screen at each
     graphic's start; `auto` placement picks the anchor whose box is least busy, clear of subjects and text."""
     from editz.captions import grab, sample_times
     from editz.placement import Sample, Spot, score
 
-    lib = gfx.load_library(graphics_root(cfg))
+    lib = graphics_library(cfg, assets)
     fonts = gfx.reel_fonts(fonts_root(cfg), plan.fonts.display if plan.fonts else None,
                            plan.fonts.body if plan.fonts else None)
     gfx.clear_dir(out_dir)
@@ -316,11 +334,21 @@ class Prepared:
     fp: str
     transitions: list = None
     effects: list = None
+    filters: list = None
+    assets: dict = None
+    asset_cost: dict = None
 
 
 def prepare(project: Project, reel: int, cfg: Config, mode: str | Point | None = None, no_text: bool = False,
             allow_off_beat: bool = False, aspect: str | None = None) -> Prepared:
     plan, camera = load_reel(project, reel)
+    from editz.assetlib.expand import expand_project
+    from editz.assetlib.rendering import assets_by_ref
+    try:
+        expansion = expand_project(project, reel, cfg, plan=plan)
+        plan, assets = expansion.plan, assets_by_ref(expansion)
+    except (ValueError, OSError) as e:
+        raise ComposeError(f"asset expansion: {e}") from e
     aspect = aspect or plan.aspect
     try:
         check_formats(plan, reel, [aspect])
@@ -360,6 +388,47 @@ def prepare(project: Project, reel: int, cfg: Config, mode: str | Point | None =
     beats_reel = [b - plan.music.start_s for b in info.beats]
     fx = [effects.chain(c.effects, i, t.start_s, beats_reel, info.bpm, size[0], f"{project.name}/reel-{reel}/{c.id}")
           for i, (c, t) in enumerate(zip(plan.clips, timings))]
+    filters = []
+    asset_cost = None
+    if assets:
+        from editz.assetlib.rendering import check_plan_cost, compile_program, effect_stack, transition_program
+        from editz.fx.cost import coefficients_for
+        from editz.config import library_root
+        from editz.fx.graph import RenderContext
+
+        period = 60. / info.bpm if info.bpm else .5
+        contexts = [RenderContext(width=size[0], height=size[1], fps=float(fps), frames=t.out_frames,
+                                  seed=effects.seed_for(f"{project.name}/reel-{reel}/{c.id}"),
+                                  beat_phase=effects.beat_phase(t.start_s, beats_reel, period),
+                                  beat_period=period, pixel_format="yuv420p")
+                    for c, t in zip(plan.clips, timings)]
+        try:
+            coefficients = coefficients_for(library_root(cfg), project.root / "library")
+            for asset in assets.values():
+                if asset.manifest.constraints.needs_beats and not info.beats:
+                    raise ValueError(f"{asset.ref} requires a beat grid")
+            for r in trs:
+                tr = plan.clips[r.clip].transition
+                if tr.asset and assets[tr.asset.ref].manifest.constraints.same_source:
+                    if plan.clips[r.clip - 1].source != plan.clips[r.clip].source:
+                        raise ValueError(f"{tr.asset.ref} requires clips from the same source")
+            trs = [transition_program(r, assets[plan.clips[r.clip].transition.asset.ref],
+                                      plan.clips[r.clip].transition.asset,
+                                      contexts[r.clip].model_copy(update={"kind": "transition"}), caps=cfg.library.cost,
+                                      coefficients=coefficients)
+                   if r.type == "asset" else r for r in trs]
+            fx = [effect_stack(c.effects, assets, i, context, t.start_s, beats_reel, info.bpm,
+                               f"{project.name}/reel-{reel}/{c.id}", caps=cfg.library.cost, coefficients=coefficients)
+                  for i, (c, t, context) in enumerate(zip(plan.clips, timings, contexts))]
+            for i, use in enumerate(plan.filters):
+                context = contexts[0].model_copy(update={"kind": "filter", "frames": frames, "duration": duration,
+                                                         "beat_phase": effects.beat_phase(0., beats_reel, period)})
+                filters += compile_program(assets[use.ref], use, context, [f"af{i}"],
+                                           f"af{i + 1}" if i + 1 < len(plan.filters) else "v", f"arf{i}",
+                                           caps=cfg.library.cost, whole_reel=True, coefficients=coefficients)
+            asset_cost = check_plan_cost(expansion, timings, trs, contexts, cfg.library.cost, coefficients=coefficients)
+        except (ValueError, KeyError) as e:
+            raise ComposeError(f"asset rendering: {e}") from e
     beats_ok, cuts = check_beats(cut_times(timings), info.beats, plan.music.start_s, fps,
                                  cfg.compose.beat_tolerance_frames)
     if not beats_ok and not allow_off_beat:
@@ -368,14 +437,16 @@ def prepare(project: Project, reel: int, cfg: Config, mode: str | Point | None =
         raise PlanProblem(f"cuts off the beat grid of {track.name} (start {plan.music.start_s:g}s, "
                            f"{info.bpm:g} BPM): {off}; fix the clip in/out points or pass --allow-off-beat")
     rect = safe_rect(safe_zone_for(cfg, names, aspect), *size)
-    applied, cube_sha = _look(project, plan, cfg)
+    applied, cube_sha = _look(project, plan, cfg, assets)
     look = look_filter(applied)
     text = "none" if not plan.cues else ("skipped" if no_text else "rendered")  # graphics are drawn either way
     video_fp = _sha({"v": COMPOSE_VERSION, "clips": {c: m["fingerprint"] for c, m in rmeta["clips"].items()},
                      "timings": [[t.clip_id, t.out_frames, [vars(p) for p in t.pieces]] for t in timings],
                      "look": [plan.look, cube_sha, applied.seed if applied else None], "fps": fps_str(fps),
-                     **({"transitions": [r.as_dict() for r in trs]} if trs else {}),
+                     **({"transitions": [{**r.as_dict(), **({"graph": list(r.graph)} if r.graph else {})}
+                                         for r in trs]} if trs else {}),
                      **({"effects": fx} if any(fx) else {}),
+                     **({"filters": filters} if filters else {}),
                      "compose": cfg.compose.model_dump(mode="json")})
     # subject track files steer caption placement: their content (not just their path) is part of the draft's identity
     track_shas = {cid: _file_sha(project.root / p.track) for cid, p in camera.clips.items() if p.track}
@@ -384,14 +455,15 @@ def prepare(project: Project, reel: int, cfg: Config, mode: str | Point | None =
                                                 for c in plan.cues], "formats": [], "aspect": aspect})
     graphics_fp = None
     if plan.graphics:
-        lib = gfx.load_library(graphics_root(cfg))
+        lib = graphics_library(cfg, assets)
         graphics_fp = [lib.digest(g.template for g in plan.graphics), gfx.telemetry_stamp(
             project.root, [i.clip.source for i in inputs]) if any(gfx.uses_telemetry(g) for g in plan.graphics) else None]
-    fp = _sha({"video": video_fp, "plan": unplaced.model_dump(mode="json"), "music": info.sha256, "graphics": graphics_fp,
+    from editz.assetlib.plan import render_plan_data
+    fp = _sha({"video": video_fp, "plan": render_plan_data(unplaced), "music": info.sha256, "graphics": graphics_fp,
                "fonts": _file_sha(catalog_path(fonts_root(cfg))), "mode": mode.model_dump() if isinstance(mode, Point)
                else mode, "text": text, "platforms": names, "rect": [rect.x0, rect.y0, rect.x1, rect.y1],
                "placement": cfg.placement.model_dump(mode="json"), "tracks": track_shas, "min_contrast": cfg.text.min_contrast})
-    return Prepared(plan, camera, aspect, inputs, rgen, rmeta, size, fps, timings, frames, duration, track, info, names, beats_ok, cuts, rect, applied, look, text, video_fp, track_shas, fp, trs, fx)
+    return Prepared(plan, camera, aspect, inputs, rgen, rmeta, size, fps, timings, frames, duration, track, info, names, beats_ok, cuts, rect, applied, look, text, video_fp, track_shas, fp, trs, fx, filters, assets, asset_cost)
 
 
 def compose_current(project: Project, reel: int, cfg: Config, aspect: str, mode: str | Point | None = None) -> bool:
@@ -433,7 +505,7 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
     try:
         video = gen / "video.mp4"
         clip_files = [rgen / rmeta["clips"][i.clip.id]["file"] for i in inputs]
-        graph = video_graph(timings, look, p.transitions, size[0], p.effects)
+        graph = video_graph(timings, look, p.transitions, size[0], p.effects, p.filters)
         try:
             render_to(video, lambda t: video_cmd(clip_files, graph, t, fps, cfg), run, timeout=TIMEOUT)
             got = count_frames(video, run)
@@ -466,7 +538,7 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
                                                                           cfg.reframe.angle_step, aspect)
             try:
                 overlays = build_overlays(project, plan, cfg, gen / "graphics", size, rect, fps, timings, inputs,
-                                          video, text_boxes, subjects, run)
+                                          video, text_boxes, subjects, run, p.assets)
             except gfx.GraphicsError as e:
                 raise PlanProblem(f"graphics: {e}") from e
             graphic_items = [gfx.report_item(ov, rect, text_boxes) for ov in overlays]
@@ -508,6 +580,7 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
             "clips": [{"id": t.clip_id, "start_s": round(t.start_s, 4), "end_s": round(t.end_s, 4),
                        "frames": t.out_frames, "pieces": [vars(p) for p in t.pieces]} for t in timings],
             "transitions": [r.as_dict() for r in p.transitions or []],
+            **({"asset_cost": p.asset_cost} if p.asset_cost else {}),
             "beats": {"ok": beats_ok, "track": track.name, "bpm": info.bpm, "start_s": plan.music.start_s,
                       "cuts": [vars(c) for c in cuts]},
             "plan_digest": plan_digest(plan),

@@ -326,12 +326,14 @@ DOCS = {
 def tool_args() -> dict[str, type[BaseModel]]:
     """Each tool's argument model, by name."""
     from editz.edit import ReelPlan
+    from editz.agents.library_tools import ASSET_ARGS
 
     return {"beats": BeatsArgs, "text_preview": TextArgs, "grade_preview": GradeArgs, "look_preview": LookArgs,
-            "stitched_view": ViewArgs, "track_query": TrackArgs, "check_plan": ReelPlan}
+            "stitched_view": ViewArgs, "track_query": TrackArgs, "check_plan": ReelPlan, **ASSET_ARGS}
 
 
 def static_spec(name: str) -> ToolSpec:
     """The tool's name, description and input schema, with a handler that refuses (no call is bound)."""
-    return ToolSpec(name, DOCS[name], tool_schema(tool_args()[name]),
+    from editz.agents.library_tools import ASSET_DOCS
+    return ToolSpec(name, (DOCS | ASSET_DOCS)[name], tool_schema(tool_args()[name]),
                     lambda _args: ToolResult("no task is bound to this tool", is_error=True))

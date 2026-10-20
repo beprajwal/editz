@@ -47,7 +47,7 @@ class CheckpointUnavailable(Exception):
 
 @dataclass(frozen=True)
 class Decision:
-    action: Literal["approve", "edited", "feedback", "look", "quit"]
+    action: Literal["approve", "edited", "feedback", "look", "quit", "reject-asset"]
     text: str = ""
     stage: str | None = None
     look: int | None = None

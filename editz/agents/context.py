@@ -1,5 +1,7 @@
 """What every stage of one `editz run` shares: the project, config, options, runner, ledger and run folder."""
 import fnmatch
+import hashlib
+import json
 import re
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -96,6 +98,7 @@ class RunOptions:
     brief: str | None = None  # --brief / --brief-file: the user's creative direction for every agent (#59)
     since: str | None = None  # --since / --until: footage capture-time range, as typed (#59)
     until: str | None = None
+    invent: str | None = None
 
     def to_json(self) -> dict:
         """Plain JSON (call files, run.json); from_json() reads it back."""
@@ -105,7 +108,8 @@ class RunOptions:
                 "look": self.look, "font": list(self.font) if self.font else None,
                 "captions": self.captions.model_dump() if isinstance(self.captions, Point) else self.captions,
                 "music": self.music, "platforms": self.platforms, "platform": self.platform,
-                "aspects": list(self.aspects), "brief": self.brief, "since": self.since, "until": self.until}
+                "aspects": list(self.aspects), "brief": self.brief, "since": self.since, "until": self.until,
+                "invent": self.invent}
 
     @classmethod
     def from_json(cls, data: dict) -> "RunOptions":
@@ -154,6 +158,26 @@ class RunContext:
         """The shortest duration cap among the selected (format, platform) pairs."""
         return shortest_cap(self.cfg, self.outputs) if self.outputs else min(
             self.cfg.platforms[n].max_duration_s for n in self.platforms)
+
+    @property
+    def authoring_scope_id(self) -> str:
+        """One invention allowance across reels, restarts and stage redoes."""
+        options = self.opts.to_json()
+        for key in ("from_stage", "auto", "look", "captions", "font", "aspects", "platforms", "platform"):
+            options.pop(key, None)
+        value = {"project": self.project.name, "sources": sorted(self.sources), "options": options}
+        return "run-" + hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()[:32]
+
+    @property
+    def authoring_invention(self) -> str:
+        levels = ("off", "low", "normal", "bold")
+        level = self.opts.invent or self.cfg.library.invent
+        brief = (self.opts.brief or "").lower()
+        if not self.opts.auto and level != "off" and re.search(r"\b(new|signature|experimental)\b", brief):
+            level = levels[min(levels.index(level) + 1, levels.index(self.cfg.library.invent_max))]
+        if re.search(r"\b(consisten(?:t|cy)|reuse|earlier reels)\b", brief):
+            level = levels[min(levels.index(level), 1)]
+        return levels[min(levels.index(level), levels.index(self.cfg.library.invent_max))]
 
     def source_info(self) -> dict[str, SourceInfo]:
         probe = load_probe(self.project)
@@ -210,6 +234,8 @@ class RunContext:
         req = self.request(agent, prompt, stage, reel, content, b.output, submit_help, tools=b.tools, check=b.check,
                            budget=budget)
         req.binding, req.scope = binding, self.scope()
+        from editz.agents.library_tools import bind_provenance
+        bind_provenance(self, b, req)
         return req, b
 
     def call(self, req: AgentRequest):
