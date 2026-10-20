@@ -14,6 +14,7 @@ from mcpfix import CaptureRunner, Local, LoopbackRunner, capture, play  # noqa: 
 from media import needs_ffmpeg  # noqa: E402
 
 from editz.agents import colorist, director, scout  # noqa: E402
+from editz.agents.library_tools import DISCOVERY  # noqa: E402
 from editz.agents.mcpserve import CallTools  # noqa: E402
 from editz.agents.runner import FakeRunner, FakeStep, submit  # noqa: E402
 from editz.agents.schemas import ScoutFile  # noqa: E402
@@ -45,7 +46,7 @@ def test_the_server_lists_exactly_the_calls_tools(tmp_path: Path, built: Path):
     project, cfg = copy_template(built, tmp_path)
     cap = _director_call(project, cfg)
     served = CallTools(cap.workdir).specs()
-    assert [t.name for t in served] == ["beats", "text_preview", "check_plan", "submit_result"]
+    assert [t.name for t in served] == ["beats", "text_preview", "check_plan", *DISCOVERY, "submit_result"]
     assert [t.input_schema for t in served] == [t.input_schema for t in cap.call.tools]
 
     async def listed():
@@ -54,7 +55,7 @@ def test_the_server_lists_exactly_the_calls_tools(tmp_path: Path, built: Path):
             return (await c.list_tools()).tools
 
     tools = anyio.run(listed)
-    assert [t.name for t in tools] == ["beats", "text_preview", "check_plan", "submit_result"]
+    assert [t.name for t in tools] == ["beats", "text_preview", "check_plan", *DISCOVERY, "submit_result"]
     assert tools[0].input_schema["additionalProperties"] is False
 
 

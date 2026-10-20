@@ -21,8 +21,8 @@ REQUIRED = [
     "editz/_assets/container/shims/shim_common.h",
     "editz/_assets/config.toml",
     # the agents' prompts, and the interactive-session files export-defs writes into a workspace
-    *[f"editz/agents/prompts/{n}.md" for n in ("_common", "scout", "director", "colorist_base", "colorist_look",
-                                              "cameraman", "qa")],
+    *[f"editz/agents/prompts/{n}.md" for n in ("_common", "scout", "director", "crafter", "colorist_base",
+                                              "colorist_look", "cameraman", "qa", "asset_review")],
     "editz/agents/session/SKILL.md",
     "editz/agents/session/AGENTS.md",
 ]
@@ -53,7 +53,7 @@ def test_wheel_and_sdist_contain_runtime_assets(tmp_path: Path):
 def test_an_installed_wheel_serves_mcp_and_exports_the_session_files(tmp_path: Path):
     """The wheel, unpacked away from the checkout (deps come from this environment): `editz mcp-serve --selftest`
     works through selfexe.editz_argv(), and `export-defs --check` accepts what `export-defs` wrote into a
-    workspace: five subagents, five roles, .mcp.json, the /editz-reel skill and AGENTS.md."""
+    workspace: specialist subagents and roles, .mcp.json, the /editz-reel skill and AGENTS.md."""
     import json
     import os
 

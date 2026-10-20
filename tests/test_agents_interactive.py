@@ -20,6 +20,7 @@ import editz.cli_agents as cli_agents  # noqa: E402
 from editz.agents.interactive import (AwaitingAgent, AwaitingCheckpoint, InteractiveDecider,  # noqa: E402
                                       InteractiveRunner, read_pending, record_decision)
 from editz.agents.mcpserve import InteractiveTools, build_server  # noqa: E402
+from editz.agents.library_tools import DISCOVERY  # noqa: E402
 from editz.agents.orchestrator import Pipeline  # noqa: E402
 from editz.agents.select import RoutedRunner  # noqa: E402
 from editz.cli import app  # noqa: E402
@@ -112,7 +113,7 @@ def test_get_task_pages_the_images_and_lists_the_agents_tools(tmp_path: Path, bu
     assert all(sum(b.type == "image" for b in p.content) <= 6 for p in out["pages"])
     assert not out["results"][0].is_error and "accepted" in out["results"][0].content[0].text
     director = anyio.run(subagent, project.root.parent, "director", [])
-    assert director["names"] == ["get_task", "beats", "text_preview", "check_plan", "submit_result"]
+    assert director["names"] == ["get_task", "beats", "text_preview", "check_plan", *DISCOVERY, "submit_result"]
     assert "no editz task is waiting for the director" in director["pages"][0].content[0].text
 
 
@@ -161,7 +162,10 @@ def test_a_whole_interactive_run(tmp_path: Path, built: Path):
     log, done, ctx = drive(project, cfg, tmp_path, fake, [
         {"action": "approve"}, {"action": "look", "look": "flat-test"}, {"action": "approve"}])
     assert done == [1]
-    assert [x[1] for x in log if x[0] == "agent"] == ["scout", "director", "colorist", "cameraman", "colorist", "qa"]
+    assert [x[1] for x in log if x[0] == "agent" and x[2] != "asset-review"] == [
+        "scout", "director", "colorist", "cameraman", "colorist", "qa"]
+    reviews = [x for x in log if x[0] == "agent" and x[2] == "asset-review"]
+    assert 1 <= len(reviews) <= 3 and all(x[1] == "qa" for x in reviews)
     assert [x[1:3] for x in log if x[0] == "checkpoint"] == [(1, "approve"), (2, "look"), (2, "approve")]
     cp1 = next(x[3] for x in log if x[0] == "checkpoint")
     assert cp1["page"].endswith("review/plan.html") and cp1["summary"]["1"]["cues"][0]["text"] == "WATCH THIS 1"

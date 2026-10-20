@@ -41,6 +41,7 @@ class PathsConfig(BaseModel):
     luts_dir: Path | None = None  # default: <repo root>/luts
     fonts_dir: Path | None = None  # default: <repo root>/fonts
     graphics_dir: Path | None = None  # your own graphic templates (<name>.svg + <name>.json); default: <repo root>/graphics
+    library_dir: Path | None = None  # default: ${XDG_DATA_HOME:-~/.local/share}/editz/library
     vendor_dir: Path | None = None  # SDK files for `build-image`: mediasdk.deb, metadatasdk/, mediasdk-dev/include/
 
 
@@ -350,6 +351,9 @@ class AgentsConfig(BaseModel):
     prices: dict[str, ModelPrice] = {
         "claude-opus-5-5": ModelPrice(input=4.0, output=20.0, cache_read=0.2, cache_write=5.0),
         "claude-sonnet-5-5": ModelPrice(input=2.0, output=10.0, cache_read=0.1, cache_write=2.5),
+        # Conservative >100K tier; review calls are capped at 8K tokens.
+        # https://platform.claude.com/docs/en/models/haiku-5-5/overview (2026-10-20)
+        "claude-haiku-5-5": ModelPrice(input=0.5, output=2.5, cache_read=0.05, cache_write=0.625),
     }
     max_usd_per_run: float = Field(5.0, gt=0, le=500)  # hard stop for one `editz run` (all calls together)
     max_tokens_per_run: int = Field(5_000_000, ge=10_000, le=100_000_000)  # also a hard stop (input + output)
@@ -375,6 +379,9 @@ class AgentsConfig(BaseModel):
     colorist: AgentConfig = AgentConfig(model="claude-sonnet-5-5", max_turns=10, max_images=40, max_usd=0.75)
     cameraman: AgentConfig = AgentConfig(model="claude-sonnet-5-5", max_turns=12, max_images=40, max_usd=0.75)
     qa: AgentConfig = AgentConfig(model="claude-sonnet-5-5", max_turns=3, max_images=72, max_usd=0.5)
+    crafter: AgentConfig = AgentConfig(model="claude-sonnet-5-5", max_turns=16, max_images=16, max_usd=1.0)
+    asset_qa: AgentConfig = AgentConfig(model="claude-haiku-5-5", effort="low", max_turns=2, max_images=4,
+                                       max_usd=.05, max_tokens=8000)
 
 
 class RunConfig(BaseModel):
@@ -384,6 +391,57 @@ class RunConfig(BaseModel):
 
     length_s: float = Field(30.0, ge=5, le=600)
     reels: int = Field(1, ge=1, le=20)
+
+
+InventionLevel = Literal["off", "low", "normal", "bold"]
+
+
+class AuthoringConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    max_drafts_per_asset: int = Field(6, ge=1, le=30)
+    max_previews_per_call: int = Field(12, ge=1, le=50)
+    max_preview_seconds: float = Field(4.0, gt=0, le=10)
+    preview_size: Annotated[str, StringConstraints(pattern=r"^[1-9]\d{1,3}x[1-9]\d{1,3}$")] = "540x960"
+    max_render_s_per_preview: float = Field(20.0, gt=0, le=120)
+
+
+class LibraryBudget(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    max_new_assets: int = Field(3, ge=0, le=24)
+    max_new_per_kind: int = Field(2, ge=0, le=8)
+    max_new_roles: int = Field(0, ge=0, le=3)
+    max_usd_share: float = Field(0.35, gt=0, le=1)
+
+
+class LibraryCost(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    transition_ms: float = Field(120.0, gt=0, le=1000)
+    effect_ms: float = Field(40.0, gt=0, le=1000)
+    filter_ms: float = Field(40.0, gt=0, le=1000)
+    reel_filter_ms: float = Field(25.0, gt=0, le=1000)
+    reel_duration_multiplier: float = Field(2.0, gt=0, le=10)
+
+
+class LibraryConfig(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    invent: InventionLevel = "low"
+    invent_max: InventionLevel = "bold"
+    max_bytes: int = Field(5 * 1024**3, ge=1, le=1024**4)
+    digest_limit: int = Field(8, ge=1, le=30)
+    authoring: AuthoringConfig = AuthoringConfig()
+    budget: LibraryBudget = LibraryBudget()
+    cost: LibraryCost = LibraryCost()
+
+    @model_validator(mode="after")
+    def _levels(self) -> "LibraryConfig":
+        levels = ("off", "low", "normal", "bold")
+        if levels.index(self.invent) > levels.index(self.invent_max):
+            raise ValueError("library.invent must not exceed library.invent_max")
+        return self
 
 
 class SourceOverride(BaseModel):
@@ -412,6 +470,7 @@ class Config(BaseModel):
     placement: PlacementConfig = PlacementConfig()
     agents: AgentsConfig = AgentsConfig()
     run: RunConfig = RunConfig()
+    library: LibraryConfig = LibraryConfig()
     platforms: dict[PlatformName, PlatformConfig] = Field(default_factory=dict, validate_default=True)
 
     @model_validator(mode="before")
@@ -491,6 +550,18 @@ def fonts_root(cfg: Config) -> Path:
 def graphics_root(cfg: Config) -> Path:
     """Your own graphic templates (editz.graphics); the built-in ones ship with editz."""
     return _repo_path(cfg.paths.graphics_dir, "graphics")
+
+
+def library_root(cfg: Config) -> Path:
+    """The same XDG library on macOS/Linux, with explicit environment/config overrides."""
+    env = os.environ.get("EDITZ_LIBRARY")
+    if env:
+        return Path(env).expanduser().resolve()
+    if cfg.paths.library_dir is not None:
+        return _repo_path(cfg.paths.library_dir, "library")
+    xdg = os.environ.get("XDG_DATA_HOME")
+    base = Path(xdg) if xdg and Path(xdg).is_absolute() else Path.home() / ".local/share"
+    return base / "editz/library"
 
 
 def find_config_path() -> Path | None:

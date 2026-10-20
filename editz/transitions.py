@@ -36,13 +36,17 @@ class Resolved:
     type: str
     frames: int  # output frames, even
     direction: str
+    asset: str | None = None
+    graph: tuple[str, ...] = ()
+    base: str | None = None
 
     @property
     def half(self) -> int:
         return self.frames // 2
 
     def as_dict(self) -> dict:
-        return {"into": self.clip, "type": self.type, "frames": self.frames, "direction": self.direction}
+        return {"into": self.clip, "type": self.type, "frames": self.frames, "direction": self.direction,
+                **({"asset": self.asset} if self.asset else {}), **({"base": self.base} if self.base else {})}
 
 
 def length(tr: Transition, bpm: float | None, fps: Fraction | float, longest: int) -> int:
@@ -50,7 +54,7 @@ def length(tr: Transition, bpm: float | None, fps: Fraction | float, longest: in
     if tr.frames is not None:
         d = tr.frames
     elif bpm:
-        d = round((tr.beats or DEFAULT_BEATS[tr.type]) * 60.0 / bpm * float(fps))
+        d = round((tr.beats or DEFAULT_BEATS.get(tr.base or tr.type, .5)) * 60.0 / bpm * float(fps))
     else:
         d = FALLBACK_FRAMES
     d = min(d, MAX_FRAMES, longest)
@@ -66,7 +70,7 @@ def resolve(plan: ReelPlan, out_frames: list[int], bpm: float | None, fps: Fract
             continue
         d = length(tr, bpm, fps, min(out_frames[i - 1], out_frames[i]))
         if d >= 2:
-            out.append(Resolved(i, tr.type, d, tr.direction))
+            out.append(Resolved(i, tr.type, d, tr.direction, base=tr.base))
     return out
 
 
@@ -82,7 +86,7 @@ def join_graph(n: int, starts: list[int], fps: str, trs: list[Resolved], total: 
     pads: dict[int, list[str]] = {i: [] for i in range(n)}
     blur: dict[int, list[str]] = {i: [] for i in range(n)}
     for r in trs:
-        if r.type == "whip":
+        if r.type == "whip" or r.base == "whip":
             # n counts frames inside each clip: the last `half` of the one before, the first `half` of this one
             light, heavy = max(1.0, BLUR_LIGHT * width), max(1.0, BLUR_HEAVY * width)
             inner = max(1, r.half // 2)
@@ -103,7 +107,30 @@ def join_graph(n: int, starts: list[int], fps: str, trs: list[Resolved], total: 
     for i in range(1, n):
         r = by_clip.get(i)
         out = f"[j{i}]"
-        if r is not None and r.type != "whip":
+        if r is not None and r.type == "asset":
+            if not r.graph:
+                raise ValueError("asset transition has not been compiled")
+            # Split only the padded transition span. The surrounding edit retains
+            # its frame positions, including pads needed by a subsequent cut.
+            start = starts[i] - r.half
+            # A whip already occupies the tail/head halves of the original clips.
+            # Hold each swept half to supply two d-frame graph inputs, then replace
+            # those same halves. Other transition pads retain their existing span.
+            outgoing_end = starts[i] if r.base == "whip" else start + r.frames
+            incoming_end = r.half if r.base == "whip" else r.frames
+            outgoing_pad = f",tpad=stop_mode=clone:stop={r.half},setpts=N/({fps}*TB)" if r.base == "whip" else ""
+            incoming_pad = f",tpad=start_mode=clone:start={r.half},setpts=N/({fps}*TB)" if r.base == "whip" else ""
+            lines += [
+                f"{label}split[ap{i}][aa{i}]",
+                f"[ap{i}]trim=end_frame={start},setpts=PTS-STARTPTS[ax{i}]",
+                f"[aa{i}]trim=start_frame={start}:end_frame={outgoing_end},setpts=PTS-STARTPTS{outgoing_pad}[xa{i}]",
+                f"{src[i]}split[ab{i}][ar{i}]",
+                f"[ab{i}]trim=end_frame={incoming_end},setpts=PTS-STARTPTS{incoming_pad}[xb{i}]",
+                f"[ar{i}]trim=start_frame={incoming_end},setpts=PTS-STARTPTS[ay{i}]",
+                *r.graph,
+                f"[ax{i}][xf{i}][ay{i}]concat=n=3:v=1:a=0,{settb}{out}",
+            ]
+        elif r is not None and r.type != "whip":
             offset = Fraction(starts[i] - r.half) / Fraction(fps)
             lines.append(f"{label}{src[i]}xfade=transition={xfade_name(r)}:duration={float(r.frames / Fraction(fps)):.6f}:"
                          f"offset={float(offset):.6f},{settb}{out}")
@@ -150,7 +177,7 @@ def sweeps(plan: ReelPlan, first_last: dict[str, tuple[Pose, Pose]], src_fps: di
     """Per clip id: the head/tail sweep its reframe applies (first_last: its unswept first and last pose)."""
     out: dict[str, Sweep] = {}
     for r in trs:
-        if r.type != "whip":
+        if r.type != "whip" and r.base != "whip":
             continue
         a, b = plan.clips[r.clip - 1], plan.clips[r.clip]
         total = sweep_total(first_last[a.id][1].yaw, first_last[b.id][0].yaw, r.direction)

@@ -752,6 +752,10 @@ The owner approved the spec on 2026-10-20 and decided:
 9. **Garbage collection.** `editz library gc [--dry-run]` deletes rejected items and unused drafts after 30 days. It never touches favourites or kept assets, or anything a lockfile references.
 10. **Recipe conflicts.** At most one recipe per clip field. Recipes may target different fields of the same clip.
 11. **Dynamic roles in an interactive session.** If Claude Code doesn't load new role files mid-session, the role runs through the claude-code runner as a subprocess (headless `claude -p`) with the generated definition.
+12. **Native camera cost compatibility (confirmed during v0.7 implementation).** Preserve the existing
+    packaged push-in and whip even when their spherical camera renderer exceeds the new filter limits.
+    Report that native cost separately. All newly authored processing remains capped, including graph
+    processing added to a native whip; this exception applies only to the verified packaged camera base.
 
 ### Still open
 

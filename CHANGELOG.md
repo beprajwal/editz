@@ -4,6 +4,40 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-10-20
+
+This milestone release contains source and release notes only. The v0.5.0 standalone binaries remain the
+latest binary release; install this version from source.
+
+### Added
+
+- **Generative asset library (#70–82).** Immutable, content-addressed transitions, effects, filters, looks and
+  graphics, with strict manifests, parameter schemas, dependency pins, project overlays and rebuildable search.
+  Owner reviews, favourites, rejection, deletion and restore are preserved in an audit log; deleted assets
+  remain readable by existing locked plans, while rejection blocks reuse.
+- **Bounded Tier 1 rendering.** Typed filter graphs and transition expressions compile through a whitelist.
+  Synthetic reference renders check frames, endpoints, black frames, flicker, determinism and render cost;
+  a separate bounded visual review checks intent and near copies. Eleven built-in transitions/effects retain
+  their existing behavior. A graph can extend the native spherical whip without changing its camera sweep.
+- **Crafter and Colorist authoring.** The Director can request assets with required fallbacks. Crafter drafts,
+  previews and validates them before checkpoint 1; Colorist can publish looks and filters. Draft limits,
+  the shared authoring budget, completed results and frozen library suggestions survive resumes.
+  `--invent off|low|normal|bold` controls invention; the default is `low`.
+- **Plan expansion and owner controls.** Asset references, parameter keyframes, effect stacks and reel filters
+  resolve into `plan.expanded.json` and `assets.lock.json`. `editz expand`, the `editz library` commands, an
+  offline review page and “New this run” checkpoint panels expose previews, validation, usage and cost.
+  `editz checkpoint <project> --reject-asset <ref>` persists rejection and reviews the fallback.
+- **Legacy migration.** `editz library migrate` imports existing LUT and SVG libraries without overwriting
+  them, validates imports and seeds built-ins. Existing plans and legacy look grain retain their behavior.
+
+### Compatibility
+
+- The exact packaged push-in and whip keep their native camera renderer. Its measured cost is reported
+  separately from filter limits; all newly authored processing remains subject to strict limits, including
+  filters layered on a native whip. Previewing an authored whip on arbitrary 2D clips is unsupported; its
+  reference preview uses genuine spherical camera motion.
+- Renderer plugins, new generated graphics workflows and custom agent roles remain later milestones.
+
 ## [0.5.0] - 2026-10-19
 
 The first full release with standalone binaries: the binaries, `install.sh` and the Homebrew formula are published to the

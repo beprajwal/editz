@@ -135,6 +135,8 @@ class ServedCall:
         self.budget = ImageBudget(self.cf.max_images - self.cf.prompt_images)
         tctx = self.ctx.tool_context(workdir / "tools" / f"session-{self.cf.session}", self.budget)
         self.bound = bind(self.ctx, tctx, Binding.from_json(self.cf.binding))
+        from editz.agents.library_tools import bind_provenance
+        bind_provenance(self.ctx, self.bound, self.cf)
         self.sub = Submission(self.bound.output, self.bound.check)
         self.replayed = 0
         specs = [*self.bound.tools, self.sub.tool(self.cf.submit_help)]

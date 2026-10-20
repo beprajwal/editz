@@ -99,7 +99,8 @@ def push_of(clip) -> float:
 
 def clip_sweeps(project: Project, plan, camera, inputs: list[ClipInput], aspect: str, cfg: Config) -> dict[str, Sweep]:
     """The whip transitions' camera sweeps (editz.transitions), per clip id; {} without whips."""
-    if not any(c.transition is not None and c.transition.type == "whip" for c in plan.clips):
+    if not any(c.transition is not None and (c.transition.type == "whip" or c.transition.base == "whip")
+               for c in plan.clips):
         return {}
     from fractions import Fraction
 
@@ -216,6 +217,11 @@ def run_reframe(project: Project, reel: int, cfg: Config, force: bool = False, r
                 count: Callable[[Path], int] | None = None, aspect: str | None = None) -> list[ReframedClip]:
     """One format (default: the plan's own)."""
     plan, camera = load_reel(project, reel)
+    from editz.assetlib.expand import expand_project
+    try:
+        plan = expand_project(project, reel, cfg, plan=plan).plan
+    except (ValueError, OSError) as e:
+        raise ReframeError(f"asset expansion: {e}") from e
     aspect = aspect or plan.aspect
     check_formats(plan, reel, [aspect])
     inputs = resolve_reel(project, plan, camera)

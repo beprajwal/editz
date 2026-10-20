@@ -7,6 +7,7 @@ import sys
 from pathlib import Path
 
 import pytest
+from editz.agents.binding import AGENTS
 
 SOURCE = Path(__file__).resolve().parents[1] / "editz"
 
@@ -49,7 +50,7 @@ assert r.exit_code == 0, r.output
 print(json.dumps([str(p.resolve()) for p in Path.cwd().glob(".codex/agents/*")]))
 ''')
     _, workspace = installed
-    assert len(out) == 5 and all(Path(p).is_relative_to(workspace) for p in out), f'export-defs writes into installation instead of current workspace: {out}'
+    assert len(out) == len(AGENTS) and all(Path(p).is_relative_to(workspace) for p in out), f'export-defs writes into installation instead of current workspace: {out}'
 
 
 def test_explicit_installed_mcp_export_is_not_overwritten(installed):
