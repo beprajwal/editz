@@ -224,7 +224,9 @@ def parse_expr(source: str, context: str = 'filter', params=None, kind: str = 'e
 
 
 def _seed(seed: int, slot: int) -> int:
-    return int(hashlib.sha256(f'{seed}:{slot}'.encode()).hexdigest()[:8], 16) % 2147483647
+    # FFmpeg 6's 64-bit LCG produces near-zero first samples from 31-bit seeds.
+    # Use the full integer precision of its double state for visible seeded variation.
+    return int(hashlib.sha256(f'{seed}:{slot}'.encode()).hexdigest()[:16], 16) & ((1 << 53) - 1)
 
 
 def compile_expr(source: str | Expression, params: Mapping[str, float], context,

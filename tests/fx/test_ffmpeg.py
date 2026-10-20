@@ -1,5 +1,6 @@
 """Real lavfi probes. A changed xfade P convention must fail loudly here."""
 import random
+import hashlib
 import shutil
 import subprocess
 
@@ -86,13 +87,15 @@ def test_xfade_progress_convention_and_endpoint_probe():
     assert max(builtin[:frame]) <= 1 and min(builtin[-frame:]) >= 253
 
 
-def test_seeded_noise_and_random_are_deterministic():
-    graph = one('noise', {'strength': 15})
-    assert render(graph, seed=10) == render(graph, seed=10)
-    assert render(graph, seed=10) != render(graph, seed=11)
-    graph = one('eq', {'brightness': {'expr': 'random(0)*.1'}})
-    assert render(graph, seed=10) == render(graph, seed=10)
-    assert render(graph, seed=10) != render(graph, seed=11)
+@pytest.mark.parametrize('name,params', [
+    ('noise', {'strength': 15}),
+    ('eq', {'brightness': {'expr': 'random(0)*.1'}}),
+])
+def test_seeded_noise_and_random_are_deterministic(name, params):
+    graph = one(name, params)
+    digests = [hashlib.sha256(render(graph, seed=seed)).hexdigest() for seed in (10, 10, 11)]
+    assert digests[0] == digests[1]
+    assert digests[0] != digests[2]
 
 
 def test_seeded_valid_expression_generator_roundtrips_and_renders():

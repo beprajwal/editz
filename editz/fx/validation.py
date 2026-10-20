@@ -65,7 +65,9 @@ def frame_stats(frames):
         image = np.asarray(frame, dtype=np.float32)
         finite = finite and bool(np.isfinite(image).all())
         means.append(float(np.mean(image @ np.array([.2126, .7152, .0722], dtype=np.float32))))
-        clipped.append(float(np.mean(np.all(image <= 0, axis=-1) | np.all(image >= 255, axis=-1))))
+        # RGB→YUV420→RGB rounding can decode clipped white as 253 on FFmpeg 6.
+        # Include two endpoint levels; the 98% output/50% input limits stay strict.
+        clipped.append(float(np.mean(np.all(image <= 2, axis=-1) | np.all(image >= 253, axis=-1))))
         small = image[::max(1, image.shape[0]//96), ::max(1, image.shape[1]//64)]
         if previous is not None:
             similarity.append(_ssim(previous, small))

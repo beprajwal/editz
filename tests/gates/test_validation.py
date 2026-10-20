@@ -188,6 +188,21 @@ def test_g4_detects_full_white_clipping(tmp_path, tiny):
     assert not numeric_gate({"finite": False}, [])["passed"]
 
 
+@pytest.mark.parametrize("value", [0, 1, 2, 253, 254, 255])
+def test_g4_counts_clipping_after_eight_bit_conversion_rounding(value):
+    output = frame_stats([np.full((4, 4, 3), value, dtype=np.uint8)])
+    reference = frame_stats([np.full((4, 4, 3), 128, dtype=np.uint8)])
+    assert not numeric_gate(output, [reference])["passed"]
+    assert numeric_gate(output, [output])["passed"]
+
+
+@pytest.mark.parametrize("value", [3, 16, 128, 235, 252])
+def test_g4_preserves_values_outside_endpoint_rounding_tolerance(value):
+    output = frame_stats([np.full((4, 4, 3), value, dtype=np.uint8)])
+    reference = frame_stats([np.full((4, 4, 3), 128, dtype=np.uint8)])
+    assert numeric_gate(output, [reference])["passed"]
+
+
 def test_g5_detects_midtone_flicker(tmp_path, tiny):
     report = validate_asset(*asset("eq", {"brightness": {"expr": ".2*cos(t*18.8495559215)"}}),
                             tmp_path, config=tiny)
