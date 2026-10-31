@@ -70,7 +70,7 @@ class Fake:
             (out / "f0000.npy").unlink()
             (out / "f0000.npy").symlink_to("/etc/hosts")
         frames = spec["frames"] - (1 if self.mode == "short" else 0)
-        ms = "nan" if self.mode == "badms" else self.ms
+        ms = "nan" if self.mode == "badms" else self.ms(spec["size"]) if callable(self.ms) else self.ms
         (out / "result.json").write_text(json.dumps({"ok": True, "frames": frames, "chunks": len(spec["chunks"]),
                                                      "ms_per_frame": ms, "log": "hi"}))
         return self.code, "", ""

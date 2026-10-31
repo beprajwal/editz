@@ -156,6 +156,42 @@ def _failure(exc):
     return {"failure": result()} if callable(result) and getattr(exc, "error_class", None) else {}
 
 
+FULL_SIZE = (1080, 1920)
+FULL_SIZE_FRAMES = 12
+
+
+def _tier2_full_size_cost(manifest, payload, workdir, cfg, samples, g9):
+    """G9 for Tier 2 at the size the caps are written for (#115). A preview-size measurement scaled by the pixel
+    ratio underestimates processors whose kernels grow with the frame (a blur radius in px@1080), so the costliest
+    sample is also run on a short 1080x1920 span and every G9 sample is held to the larger of the two."""
+    worst = max(range(len(samples)), key=lambda i: g9[i].get("measured_ms_per_frame_1080") or 0)
+    full = cfg.model_copy(update={"width": FULL_SIZE[0], "height": FULL_SIZE[1],
+                                  "duration": FULL_SIZE_FRAMES / cfg.fps, "transition_frames": FULL_SIZE_FRAMES,
+                                  "max_decode_bytes": max(cfg.max_decode_bytes,
+                                                          FULL_SIZE_FRAMES * FULL_SIZE[0] * FULL_SIZE[1] * 3)})
+    try:
+        rendered = render_asset(manifest, payload, workdir, config=full, params=samples[worst])
+        measured_full = float(rendered.stats["tier2"]["ms_per_frame"])
+    except Exception as exc:
+        for value in g9:
+            value.update(passed=False, reason=f"full-size cost probe failed: {str(exc)[:500]}", **_failure(exc))
+        return
+    kind = "effect" if manifest.kind == "graphic" else manifest.kind
+    for value in g9:
+        scaled = value.get("measured_ms_per_frame_1080") or 0.
+        estimate = CostEstimate.model_validate({**{k: value[k] for k in ("cost_class", "est_ms_per_frame_1080",
+                                                                         "temporal_frames") if k in value},
+                                                "measured_ms_per_frame_1080": max(scaled, measured_full)})
+        value.update(estimate.model_dump(), preview_scaled_ms_per_frame_1080=scaled,
+                     full_size_ms_per_frame_1080=measured_full, full_size_params=samples[worst])
+        value.pop("reason", None)
+        try:
+            check_cost(estimate, kind, cfg.cost)
+            value["passed"] = True
+        except ValueError as exc:
+            value.update(passed=False, reason=f"{exc} (measured at 1080x1920)" if measured_full > scaled else str(exc))
+
+
 def validate_asset(manifest, payload, workdir: Path, *, config=None, params=None, qa=None):
     if manifest.kind == "sound":  # rendered in-process and gated numerically (editz.fx.sound)
         from editz.fx.sound import validate_sound
@@ -282,6 +318,9 @@ def validate_asset(manifest, payload, workdir: Path, *, config=None, params=None
             for key in results:
                 if key != "G1" and len(results[key]) <= index:
                     results[key].append({"passed": False, "reason": str(exc)[:2000], **_failure(exc)})
+    if manifest.engine == "python" and len(results["G9"]) == len(samples) and all(
+            "measured_ms_per_frame_1080" in value for value in results["G9"]):
+        _tier2_full_size_cost(manifest, payload, workdir / "full-size", cfg, samples, results["G9"])
     for key, values in results.items():
         gates[key] = {"passed": len(values) == len(samples) and all(value["passed"] for value in values), "samples": values}
     if preview is not None:

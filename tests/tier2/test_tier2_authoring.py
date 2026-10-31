@@ -123,6 +123,20 @@ def test_slow_processor_fails_the_cost_gate(tmp_path, monkeypatch, sandbox_stub)
     assert not report["gates"]["G9"]["passed"] and all(report["gates"][f"G{i}"]["passed"] for i in range(9))
 
 
+def test_cost_is_also_measured_at_full_size(tmp_path, monkeypatch, sandbox_stub):
+    """#115: a processor that is cheap at preview size but over the cap at 1080x1920 fails G9."""
+    fake = Fake(ms=lambda size: 51.0 if size == [1080, 1920] else 0.2)  # 7.2 ms scaled from 180x320
+    monkeypatch.setattr(sandbox, "default_run", fake)
+    s = session(tmp_path)
+    report = s.validate(draft(s)["draft_id"])
+    g9 = report["gates"]["G9"]
+    assert not g9["passed"] and all(report["gates"][f"G{i}"]["passed"] for i in range(9))
+    sample = g9["samples"][0]
+    assert sample["full_size_ms_per_frame_1080"] == 51.0 and sample["measured_ms_per_frame_1080"] == 51.0
+    assert sample["preview_scaled_ms_per_frame_1080"] < 40 and "1080x1920" in sample["reason"]
+    assert [1080, 1920] in [job["size"] for job in fake.jobs]
+
+
 def test_validation_passes_measured_gates_and_records_the_reason(tmp_path, sandbox_stub):
     s = session(tmp_path)
     made = draft(s)
@@ -130,6 +144,7 @@ def test_validation_passes_measured_gates_and_records_the_reason(tmp_path, sandb
     assert all(report["gates"][f"G{i}"]["passed"] for i in range(10)), {
         k: v for k, v in report["gates"].items() if not v.get("passed")}
     assert report["tier2"] == {"reason": REASON}
+    assert report["gates"]["G9"]["samples"][0]["full_size_ms_per_frame_1080"] == 0.2
     assert report["gates"]["G10"]["status"] == "pending"
 
 
