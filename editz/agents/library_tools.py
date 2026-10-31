@@ -129,7 +129,7 @@ def bind_provenance(ctx, bound, request):
         request.scope.update(authoring_runner=runner, authoring_model=model)
 
 
-def session_for(ctx, scope_id, *, agent="crafter", call_id="crafter", kinds=("transition", "effect", "filter", "graphic"),
+def session_for(ctx, scope_id, *, agent="crafter", call_id="crafter", kinds=("transition", "effect", "filter", "graphic", "sound"),
                 invention=None, reel=None):
     def reel_preview(manifest, payload, workdir, **kwargs):
         from editz.fx.render import preview_asset
@@ -168,10 +168,16 @@ def authoring_tools(session, tctx, names=AUTHORING):
                 if not tctx.budget.take():
                     return _no_budget()
                 preview = session.preview(**raw)
-                path = preview.still if args.what == "still" else preview.sheet
-                images = [ImageBlock(path, "Asset preview" if args.what == "still" else "Asset contact sheet")]
-                result = {"stats": preview.stats, "what": args.what,
-                          "note": "A contact sheet represents the clip." if args.what == "clip" else ""}
+                if hasattr(preview, "waveform"):  # a sound: its waveform picture plus numbers to listen with
+                    images = [ImageBlock(preview.waveform, "Sound waveform (min/max per column, time left to right)")]
+                    result = {"stats": preview.stats, "what": "audio",
+                              "note": "peak_s is where `align: peak` lands; envelope_db_per_tenth is the level of "
+                                      "each tenth of the sound; true_peak_db stays <= -1."}
+                else:
+                    path = preview.still if args.what == "still" else preview.sheet
+                    images = [ImageBlock(path, "Asset preview" if args.what == "still" else "Asset contact sheet")]
+                    result = {"stats": preview.stats, "what": args.what,
+                              "note": "A contact sheet represents the clip." if args.what == "clip" else ""}
             elif name == "library_show":
                 if args.with_preview and not tctx.budget.take():
                     return _no_budget()

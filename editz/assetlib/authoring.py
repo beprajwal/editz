@@ -27,14 +27,17 @@ from editz.assetlib.store import (LibraryError, _directory, _json, _mkdir, _payl
                                  _regular, _rename, _root, _walk, _write, _write_json)
 
 STRICT = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
-AuthorKind = Literal["transition", "effect", "filter", "look", "graphic"]
-AuthorEngine = Literal["graph", "xfade-expr", "look", "svg", "python"]
+AuthorKind = Literal["transition", "effect", "filter", "look", "graphic", "sound"]
+AuthorEngine = Literal["graph", "xfade-expr", "look", "svg", "python", "synth"]
 DraftId = Annotated[str, StringConstraints(pattern=r"^d-[0-9a-f]{32}$", strict=True)]
 RequestId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,23}$", strict=True)]
 LEVELS = ("off", "low", "normal", "bold")
 ENGINES = {"transition": {"graph", "xfade-expr", "python"}, "effect": {"graph", "python"},
-           "filter": {"graph", "python"}, "look": {"graph", "look"}, "graphic": {"svg"}}
+           "filter": {"graph", "python"}, "look": {"graph", "look"}, "graphic": {"svg"}, "sound": {"synth"}}
 TIER2_REASON_MAX = 300
+# a sound's preview is its audio and a waveform picture (editz.fx.sound); the visual kinds' is a clip, still, sheet
+PREVIEW_FILES = {"sound": (("audio", "audio.wav"), ("waveform", "waveform.png")),
+                 "visual": (("video", "clip.mp4"), ("still", "still.png"), ("sheet", "sheet.png"))}
 MAX_INPUT = 2 * 1024 * 1024
 MAX_AUDIT = 16 * 1024 * 1024
 
@@ -78,7 +81,7 @@ class PreviewArgs(BaseModel):
     ref: AssetRef | None = None
     params: dict[ParamName, ParamValue] = Field(default_factory=dict, max_length=24)
     on: Literal["reference", "reel"] = "reference"
-    what: Literal["still", "clip", "sheet"] = "sheet"
+    what: Literal["still", "clip", "sheet", "audio"] = "sheet"  # a sound always previews as audio + waveform
 
     @model_validator(mode="after")
     def exactly_one(self):
@@ -185,7 +188,7 @@ def _source(engine, source, tier2_reason=None):
         value = _Python.model_validate(source)
         return {"processor.py": value.code.encode(),
                 "tier2.json": canonical_json({"api": 1, "reason": tier2_reason or ""})}
-    name = {"graph": "graph.json", "xfade-expr": "expr.json", "look": "look.json"}[engine]
+    name = {"graph": "graph.json", "xfade-expr": "expr.json", "look": "look.json", "synth": "patch.json"}[engine]
     return {name: canonical_json(source)}
 
 
@@ -256,6 +259,8 @@ def _worked_examples(kind, engine):
         return [{"description": "A minimal processor to copy (still needs a tier2_reason).",
                  "draft": {"kind": kind, "engine": "python", "name": f"tier2-{kind}-example",
                            "payload": {"code": code}, "tier2_reason": "example only"}}]
+    if kind == "sound":
+        return [example(name, description, patch) for name, description, patch in _sound_examples()]
     if kind == "look" and engine == "look":
         return [example(name, description, {"name": name, "colour": colour}) for name, description, colour in [
             ("clean-look", "A restrained contrast lift baked into a static LUT.", {"eq": {"contrast": 1.05}}),
@@ -263,6 +268,30 @@ def _worked_examples(kind, engine):
             ("vivid-look", "A modest colour saturation lift.", {"eq": {"saturation": 1.08}}),
         ]]
     return []
+
+
+def _sound_examples():
+    noise = {"id": "n", "node": "noise", "params": {"color": "pink"}}
+    return [
+        ("soft-whoosh", "Band-passed pink noise swelling to its middle and away: peak it on a cut (len_s param).",
+         {"length": {"param": "len_s"}, "nodes": [
+             noise, {"id": "fc", "node": "sweep", "params": {"from": 400, "to": 4000, "shape": "exp", "end": 0.5}},
+             {"id": "bp", "node": "biquad", "params": {"type": "bp", "cutoff": {"node": "fc"}, "q": 0.9}, "in": ["n"]},
+             {"id": "e", "node": "env", "params": {"times": "share", "attack": 0.5, "release": 0.5, "curve": 3},
+              "in": ["bp"]}], "out": "e"}),
+        ("deep-thump", "A falling sine with an exponential decay: starts on its first sample (align start).",
+         {"length": 0.8, "nodes": [
+             {"id": "f", "node": "sweep", "params": {"from": 110, "to": 40, "shape": "exp", "end": 0.3}},
+             {"id": "o", "node": "osc", "params": {"wave": "sine", "freq": {"node": "f"}}},
+             {"id": "e", "node": "env", "params": {"mode": "exp", "attack": 0.002, "tau": 0.25}, "in": ["o"]}],
+          "out": "e"}),
+        ("beat-riser", "Noise opening up over a beat-length (len_beats param) and ending on its last sample.",
+         {"length": {"param": "len_beats"}, "length_unit": "beats", "nodes": [
+             noise, {"id": "fc", "node": "sweep", "params": {"from": 300, "to": 6000, "shape": "exp"}},
+             {"id": "bp", "node": "biquad", "params": {"type": "bp", "cutoff": {"node": "fc"}, "q": 1.4}, "in": ["n"]},
+             {"id": "e", "node": "env", "params": {"times": "share", "attack": 0.96, "release": 0.04, "curve": 4},
+              "in": ["bp"]}], "out": "e"}),
+    ]
 
 
 class AuthoringSession:
@@ -408,7 +437,9 @@ class AuthoringSession:
         from editz.fx.whitelist import WHITELIST
         from editz.graphics import TemplateSpec
         from editz.looks import Look
-        model = {"graph": Graph, "xfade-expr": _Xfade, "look": Look, "svg": _SVG, "python": _Python}[engine]
+        from editz.sfx import NODES, Patch
+        model = {"graph": Graph, "xfade-expr": _Xfade, "look": Look, "svg": _SVG, "python": _Python,
+                 "synth": Patch}[engine]
         result = {"kind": kind, "engine": engine, "schema": model.model_json_schema(),
                   "functions": {k: list(v) for k, v in ARITIES.items()},
                   "variables": {k: sorted(v) for k, v in VARIABLES.items()},
@@ -421,6 +452,18 @@ class AuthoringSession:
             result = {"kind": kind, "engine": engine, "schema": model.model_json_schema(), "tier2": TIER2_GUIDE,
                       "rule": "Use Tier 2 only when no Tier 1 graph or expression can express the idea; state why "
                               "in tier2_reason (at most 300 characters). It counts double against the budget."}
+        if engine == "synth":
+            from editz.sfx import MAX_NODES, MAX_S, MIN_S, SR, TRUE_PEAK_DB
+            for key in ("functions", "variables", "expression_limits"):
+                result.pop(key)
+            result["nodes"] = {name: {"inputs": list(spec["in"]), "params": {
+                p: {"type": kind, "bounds": list(bounds), "default": default, "control": control}
+                for p, (kind, bounds, default, control) in spec["params"].items()}} for name, spec in NODES.items()}
+            result["rules"] = (f"48 kHz, {MIN_S:g}..{MAX_S:g} s, at most {MAX_NODES} nodes listed inputs-first; a value "
+                               "is a literal, {\"param\": name, \"mul\", \"add\"} or, for a control param, "
+                               "{\"node\": <earlier sweep id>}; noise is seeded by editz; the output is normalised "
+                               f"to level_db and kept under {TRUE_PEAK_DB:g} dBTP; declare len_s (unit s) or "
+                               "len_beats (unit beats, with length_unit beats) as a number param.")
         examples = _worked_examples(kind, engine)
         if examples:
             result["examples"] = examples
@@ -464,9 +507,15 @@ class AuthoringSession:
             manifest = manifest.model_copy(update={"content_sha256": content_sha256(manifest, payload)})
             if not errors:
                 try:
-                    from editz.fx.render import prepare_asset
-                    result = prepare_asset(manifest, payload, self._cfg())
-                    manifest = manifest.model_copy(update={"cost": result[4]})
+                    if args.kind == "sound":
+                        from editz.fx.sound import REFERENCE_BPM, prepare_sound
+                        from editz.sfx import check_patch
+                        _, patch, _ = prepare_sound(manifest, payload)
+                        check_patch(patch, resolve_params(manifest.params, {}), REFERENCE_BPM)
+                    else:
+                        from editz.fx.render import prepare_asset
+                        result = prepare_asset(manifest, payload, self._cfg())
+                        manifest = manifest.model_copy(update={"cost": result[4]})
                 except (ValueError, OSError, KeyError, TypeError, RuntimeError, GraphicsError) as exc:
                     errors.append(str(exc)[:2000])
             result = {"draft_id": draft_id, "content_sha256": manifest.content_sha256, "errors": errors}
@@ -501,30 +550,38 @@ class AuthoringSession:
         report = _json(folder / "validation.json") if (folder / "validation.json").exists() else None
         if report is not None:
             _successful_numeric(report, manifest.content_sha256)
-        preview = self._load_preview(folder / "reference-preview")
+        preview = self._load_preview(folder / "reference-preview", manifest.kind)
+        keys = [k for k, _ in PREVIEW_FILES["sound" if manifest.kind == "sound" else "visual"]]
         return {"draft_id": draft_id, "manifest": manifest, "payload": payload, "validation": report,
                 "report": report, "preview": preview,
-                "previews": {k: getattr(preview, k) for k in ("video", "still", "sheet")} if preview else {},
+                "previews": {k: getattr(preview, k) for k in keys} if preview else {},
                 "status": record["status"], "errors": record["draft_result"]["errors"]}
 
     def draft_info(self, draft_id):
         with self._locked() as state:
             return self._info(state, draft_id)
 
-    def _load_preview(self, folder):
+    def _load_preview(self, folder, kind=None):
         from editz.fx.render import Preview
+        from editz.fx.sound import SoundPreview
         if not (folder / "preview.json").exists():
             return None
         record = _json(folder / "preview.json")
-        paths = {"video": folder / "clip.mp4", "still": folder / "still.png", "sheet": folder / "sheet.png"}
-        for kind, path in paths.items():
-            if hashlib.sha256(_read(path, 64 * 1024 * 1024)).hexdigest() != record["hashes"][kind]:
+        sound = kind == "sound"
+        paths = {key: folder / name for key, name in PREVIEW_FILES["sound" if sound else "visual"]}
+        for key, path in paths.items():
+            if hashlib.sha256(_read(path, 64 * 1024 * 1024)).hexdigest() != record["hashes"][key]:
                 raise LibraryError("preview integrity mismatch")
+        if sound:
+            return SoundPreview(paths["audio"], paths["waveform"], record["stats"])
         return Preview(**paths, stats=record["stats"])
 
-    def _capture_preview(self, preview, workdir, folder):
+    def _capture_preview(self, preview, workdir, folder, kind=None):
         raw = {}
-        for key, name in (("video", "clip.mp4"), ("still", "still.png"), ("sheet", "sheet.png")):
+        from editz.fx.sound import SoundPreview
+        if isinstance(preview, SoundPreview):
+            kind = "sound"
+        for key, name in PREVIEW_FILES["sound" if kind == "sound" else "visual"]:
             path = Path(getattr(preview, key)).absolute()
             if not path.is_relative_to(workdir.absolute()) or ".." in path.parts:
                 raise LibraryError("renderer preview escaped its private work directory")
@@ -532,7 +589,7 @@ class AuthoringSession:
             _write(folder / name, raw[key])
         _write_json(folder / "preview.json", {"hashes": {k: hashlib.sha256(v).hexdigest() for k, v in raw.items()},
                                                "stats": preview.stats})
-        return self._load_preview(folder)
+        return self._load_preview(folder, kind)
 
     def preview(self, **kwargs):
         args = PreviewArgs(**kwargs)
@@ -552,7 +609,7 @@ class AuthoringSession:
                                                 "on": args.on, "call": self.call_id})).hexdigest()
             folder = self.session_dir / "previews" / key
             if key in state["previews"]:
-                cached = self._load_preview(folder)
+                cached = self._load_preview(folder, manifest.kind)
                 if cached is not None:
                     return cached
                 raise LibraryError("previous preview was interrupted or failed; charge remains consumed")
@@ -562,7 +619,15 @@ class AuthoringSession:
             state["previews"][key] = {"call_id": self.call_id, "status": "running"}
             self._persist(state, "preview-start", args.draft_id, preview_key=key)
             from editz.fx.render import preview_asset
-            renderer = self.reel_previewer if args.on == "reel" else self.previewer or preview_asset
+            if manifest.kind == "sound":
+                if args.on == "reel":
+                    raise LibraryError("a sound previews on its own (on=reference)")
+                from editz.fx.sound import preview_sound
+
+                def renderer(manifest, payload, workdir, config=None, params=None):
+                    return preview_sound(manifest, payload, workdir, params=params)
+            else:
+                renderer = self.reel_previewer if args.on == "reel" else self.previewer or preview_asset
             with tempfile.TemporaryDirectory(prefix=".preview-", dir=self.session_dir) as temp:
                 workdir = Path(temp)
                 result = renderer(manifest, payload, workdir, config=self._cfg(), params=values)
@@ -620,7 +685,15 @@ class AuthoringSession:
             report["passed"] = False
             report.setdefault("gates", {})["G10"] = {"passed": False, "status": "pending", "reason": "controller visual QA required"}
             report["flags"] = [x for x in report.get("flags", []) if x != "qa-skipped"]
-            if report.get("preview"):
+            if report.get("preview") and info["manifest"].kind == "sound":
+                from editz.fx.sound import SoundPreview
+                supplied = report["preview"]
+                captured = self._capture_preview(SoundPreview(Path(supplied["audio"]), Path(supplied["waveform"]),
+                                                              supplied.get("stats", {})), workdir,
+                                                 folder / "reference-preview")
+                report["preview"] = {"audio": str(captured.wav), "waveform": str(captured.waveform),
+                                     "stats": captured.stats}
+            elif report.get("preview"):
                 supplied = report["preview"]
                 preview = Preview(*(Path(supplied[k]) for k in ("video", "still", "sheet")), stats={})
                 captured = self._capture_preview(preview, workdir, folder / "reference-preview")
@@ -735,9 +808,9 @@ class AuthoringSession:
                 return result
             record["status"] = "publishing"
             self._persist(state, "qa-passed", draft_id)
-            previews = {name: _read(path, 64 * 1024 * 1024) for name, path in
-                        (("clip.mp4", info["previews"].get("video")), ("still.png", info["previews"].get("still")),
-                         ("sheet.png", info["previews"].get("sheet"))) if path is not None}
+            names = PREVIEW_FILES["sound" if info["manifest"].kind == "sound" else "visual"]
+            previews = {name: _read(info["previews"][key], 64 * 1024 * 1024) for key, name in names
+                        if info["previews"].get(key) is not None}
             asset = self.library.publish_global(info["manifest"], info["payload"], report, previews=previews)
             self.library.get(asset.ref)  # publication must never advertise an unavailable object
             result = {"draft_id": draft_id, "status": "published", "ref": asset.ref}
@@ -757,7 +830,8 @@ class AuthoringSession:
             source = {"code": payload["processor.py"].decode()}
             reason = json.loads(payload["tier2.json"])["reason"]
         else:
-            file = {"graph": "graph.json", "xfade-expr": "expr.json", "look": "look.json"}[manifest.engine]
+            file = {"graph": "graph.json", "xfade-expr": "expr.json", "look": "look.json",
+                    "synth": "patch.json"}[manifest.engine]
             source = json.loads(payload[file])
         new_name = args.name or (manifest.name[:43].rstrip("-") + "-fork")
         if manifest.engine == "look":
@@ -776,7 +850,7 @@ class AuthoringSession:
         result = {"ref": asset.ref, "manifest": asset.manifest.model_dump(mode="json"), "validation": asset.validation,
                   "status": asset.status, "params": {k: v.model_dump(mode="json") for k, v in asset.manifest.params.items()}}
         if args.with_preview:
-            path = asset.path / "previews" / "sheet.png"
+            path = asset.path / "previews" / ("waveform.png" if asset.manifest.kind == "sound" else "sheet.png")
             if path.exists():
                 _read(path, 64 * 1024 * 1024)
                 result["sheet"] = path
