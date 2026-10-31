@@ -115,8 +115,8 @@ def process(frames, ctx):  # effect / filter; a transition defines transition(a,
   code attributes; `np.load`/`save`/`fromfile`/`memmap`/`lib`, and `cv2.imread`/`imwrite`/`VideoCapture`/`dnn`.
 - **Previews.** Every preview runs twice in fresh sandboxes (G7). A processor whose two outputs differ fails as
   `nondeterministic`.
-- **Validation (G1–G9).** The same gates as Tier 1. G9 uses the processor's own measured time, scaled to
-  1080×1920.
+- **Validation (G1–G9).** The same gates as Tier 1. G9 uses the processor's own measured time, both scaled
+  from the preview and measured directly at 1080×1920.
 - **Failures.** They come back to the agent as
   `{gate, error_class: timeout|oom|exception|contract|ast|nondeterministic|unavailable, message, traceback_tail}`,
   with host paths scrubbed.
@@ -134,9 +134,7 @@ Renders are cached in `projects/<p>/cache/tier2/`, keyed by the asset hash, para
 geometry. Tier 2 **transitions and whole-reel filters** are not rendered in reels yet. They work in previews and in
 the library, the Crafter never places one in a reel, and compose refuses a plan that does.
 
-**Known limit.** G9 measures cost at 540×960 and scales it up. A processor whose kernel grows with the frame size
-(for example a blur radius in `px@1080`) can cost more at 1080×1920 than that. The v0.10 demo effect measured
-22–35 ms at 540p (scaled) and 51 ms at full size.
+**Cost at full size (#115).** G9 measures cost at 540×960 and scales the result to 1080×1920. That scaling underestimates processors whose kernels grow with the frame, such as a blur radius in `px@1080`, so validation also runs the costliest sample on 12 frames at 1080×1920. Every G9 sample is then held to whichever measurement is larger. The v0.10 demo effect measured 20–25 ms scaled but 49.7 ms at full size, so it now fails against the 40 ms effect cap.
 
 ## CI
 
