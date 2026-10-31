@@ -7,7 +7,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 
-from editz.config import Config, SdkConfig, fonts_root
+from editz.config import Config, FxConfig, SdkConfig, fonts_root
 from editz.fonts import FontError, load_catalog
 from editz.raster import BytesRunner, run_bytes
 from editz.runtime import RuntimeUnavailable, build_run_cmd, select_runtime
@@ -267,4 +267,26 @@ def graphics_checks(cfg: Config, version: Callable[[], str | None] | None = None
         checks.append(Check("graphic templates", not lib.broken, detail))
     except (GraphicsError, OSError) as e:
         checks.append(Check("graphic templates", False, str(e)))
+    return checks
+
+
+def fx_checks(fx: FxConfig, status=None) -> list[Check]:
+    """Tier 2 (spec §11.2): the runtime and the isolation it enforces, the editz-fx image digest and a fresh
+    selftest. No image is not a failure ("Tier 2: unavailable"); an image whose selftest fails is, because Tier 2
+    is then disabled even when [fx] enabled = true."""
+    from editz.tier2.sandbox import ISOLATION, tier2_status
+    status = status or tier2_status(fx, refresh=True, require_enabled=False)
+    if status.cli is None:
+        return [Check("Tier 2", True, f"unavailable ({status.reason})")]
+    checks = [Check("Tier 2 runtime", True, ISOLATION.get(status.cli, status.cli))]
+    if status.digest is None:
+        checks.append(Check("editz-fx image", True, f"Tier 2: unavailable ({status.reason})"))
+        return checks
+    checks.append(Check("editz-fx image", True, f"{fx.image} {status.digest}"))
+    if not status.available:
+        checks.append(Check("Tier 2 sandbox selftest", False, f"Tier 2 disabled: {status.reason}"))
+        return checks
+    libraries = status.selftest.get("libraries", {}).get("detail", "")
+    checks.append(Check("Tier 2 sandbox selftest", True, f"network, root, user, caps, limits, harness ok; {libraries}"))
+    checks.append(Check("Tier 2", True, "enabled" if fx.enabled else "available, off ([fx] enabled = false)"))
     return checks

@@ -444,6 +444,23 @@ class LibraryConfig(BaseModel):
         return self
 
 
+class FxConfig(BaseModel):
+    """[fx]: the Tier 2 sandbox (spec §11). Agent-written Python runs only in the editz-fx image, never on the host."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    enabled: bool = False  # opt in: Tier 2 authoring and Tier 2 assets (`editz run --tier2` turns it on for a run)
+    runtime: Literal["auto", "container", "docker", "podman"] = "auto"  # separate from [sdk] runtime
+    image: Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9._/-]{0,127}:[A-Za-z0-9._-]{1,64}$")] = "editz-fx:1"
+    cpus: int = Field(2, ge=1, le=64)
+    memory: Annotated[str, StringConstraints(pattern=r"^\d+[mgMG]$")] = "2g"
+    pids: int = Field(128, ge=16, le=4096)  # processes/threads inside the sandbox (docker/podman --pids-limit, apple nproc)
+    tmpfs_mb: int = Field(256, ge=16, le=4096)  # the only writable path besides /out
+    timeout_s: int = Field(120, ge=5, le=3600)  # wall clock per sandbox run for previews and validation
+    reel_timeout_s: int = Field(900, ge=5, le=7200)  # wall clock per sandbox run for a reel render
+    chunk_frames: int = Field(48, ge=1, le=48)  # frames per .npy chunk
+
+
 class SourceOverride(BaseModel):
     """[sources.<id>]: per-source overrides of what `editz probe` detects."""
 
@@ -471,6 +488,7 @@ class Config(BaseModel):
     agents: AgentsConfig = AgentsConfig()
     run: RunConfig = RunConfig()
     library: LibraryConfig = LibraryConfig()
+    fx: FxConfig = FxConfig()
     platforms: dict[PlatformName, PlatformConfig] = Field(default_factory=dict, validate_default=True)
 
     @model_validator(mode="before")

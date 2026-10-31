@@ -205,3 +205,17 @@ gl = "xvfb"                # "xvfb" (GLX on a virtual X server) or "egl" (surfac
 # reel_duration_multiplier = 2.0
 # The exact packaged push-in/whip retain the native camera renderer; its measured
 # overhead is reported separately. Newly authored processing stays under these caps.
+
+[fx]
+# Tier 2: sandboxed Python effects/filters/transitions, run only in the local editz-fx image
+# (`editz build-image --fx`; `editz doctor` runs the sandbox selftest). Off unless you opt in.
+# enabled = false
+# runtime = "auto"            # auto | container | docker | podman (separate from [sdk] runtime)
+# image = "editz-fx:1"
+# cpus = 2
+# memory = "2g"
+# pids = 128
+# tmpfs_mb = 256
+# timeout_s = 120             # per sandbox run: previews and validation
+# reel_timeout_s = 900        # per sandbox run: reel renders
+# chunk_frames = 48

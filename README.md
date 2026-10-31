@@ -68,6 +68,7 @@ uv sync
 scripts/vendor-sdks.sh ~/Downloads/Linux_CameraSDK-2.1.8_MediaSDK-3.1.5.zip   # → container/vendor/ (gitignored)
 uv run editz build-image        # builds editz-sdk:3.1.5
 uv run editz doctor             # checks runtime, Rosetta, image, ffmpeg, MediaSDK, software GL
+uv run editz build-image --fx   # optional: the Tier 2 sandbox image (docs/tier2-sandbox.md)
 ```
 
 Run any SDK binary inside the container:
