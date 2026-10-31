@@ -173,7 +173,8 @@ def _factory(cfg, project, resume: list[str]):
         if name == "sdk":
             return SdkRunner(prices=cfg.agents.prices)  # module-level name, so tests can stand in for it
         if name == "interactive":
-            return InteractiveRunner(project.root, resume)
+            return InteractiveRunner(project.root, resume, role_runner=lambda: make_runner("claude-code", cfg, project.root),
+                                     role_mode=cfg.roles.interactive)
         return make_runner(name, cfg, project.root)
 
     return make
@@ -514,23 +515,27 @@ def codex_cmd(ctx: typer.Context) -> None:
     os.execv(exe, codex_session_argv(exe) + list(ctx.args))
 
 
-def codex_session_argv(exe: str, roles_dir=None) -> list[str]:
+def _one_line(text: str) -> str:
+    return " ".join(text.split())
+
+
+def codex_session_argv(exe: str, roles_dir=None, library: dict | None = None) -> list[str]:
     """codex with one editz_<agent> MCP server per agent (started like this install: binary or interpreter; tools
     pre-approved) and the editz-<agent> agent roles declared with `agents.<name>.config_file` pointing at role
     files written into the user cache (or roles_dir) from the packaged prompts."""
-    from editz.agents.defs import WHAT, codex_roles
+    from editz.agents.defs import codex_roles, library_roles, what
     from editz.agents.external import mcp_server_argv
 
-    roles = codex_roles(roles_dir)
+    roles = codex_roles(roles_dir, library_roles(_load_config()[0]) if library is None else library)
     a = [exe]
-    for agent in AGENTS:
+    for agent in roles:  # the built-ins, then the library's offered dynamic roles (x-<slug>)
         key = f"mcp_servers.editz_{agent}"
         role = f"agents.editz-{agent}"
         server = mcp_server_argv("--interactive", "--agent", agent)
         a += ["-c", f'{key}.command={json.dumps(server[0])}',
               "-c", f'{key}.args={json.dumps(server[1:])}',
               "-c", f'{key}.default_tools_approval_mode="approve"',
-              "-c", f'{role}.description={json.dumps(f"editz {agent}: {WHAT[agent]}", ensure_ascii=True)}',
+              "-c", f'{role}.description={json.dumps(f"editz {agent}: {_one_line(what(agent))}", ensure_ascii=True)}',
               "-c", f'{role}.config_file={json.dumps(str(roles[agent]))}']
     return a
 
@@ -546,22 +551,26 @@ def export_defs_cmd(
     the packaged prompts."""
     from pathlib import Path
 
-    from editz.agents.defs import export, merged_mcp_json, stale
+    from editz.agents.defs import agents, export, library_roles, merged_mcp_json, removals, stale
     from editz.fsutil import write_text_atomic
 
+    roles = library_roles(_load_config()[0])  # the library's offered dynamic roles (x-<slug>)
     if check:
-        bad = stale(Path(root))
+        bad = stale(Path(root), roles)
         for p in bad:
             typer.echo(f"stale: {p}")
         raise typer.Exit(1 if bad else 0)
-    files = export(Path(root))
+    files = export(Path(root), roles)
     if mcp_json:  # one writer per file: --mcp-json is this install's config, merged into that file
         target = Path(mcp_json)
         files = {p: t for p, t in files.items() if p.resolve() != target.resolve()}
-        files[target] = merged_mcp_json(target, None)
+        files[target] = merged_mcp_json(target, None, agents(roles))
     for path, text in files.items():
         write_text_atomic(path, text)
         typer.echo(f"wrote {path}")
+    for path in removals(Path(root), files):  # a role that is no longer offered (rejected or deleted)
+        path.unlink()
+        typer.echo(f"removed {path}")
 
 
 def _fmt_duration(s: float | None) -> str:

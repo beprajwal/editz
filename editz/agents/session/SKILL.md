@@ -52,8 +52,11 @@ Then:
    - **0**: done. Report the export paths and the `agents:` usage line it printed. Stop.
    - **10**: an agent task is waiting. Run `uv run editz agents pending <project> --json`. Its `agent.subagent`
      is the subagent to dispatch: `editz-scout`, `editz-director`, `editz-colorist`, `editz-cameraman` or
-     `editz-crafter`, `editz-qa`. Dispatch it with the Agent tool and this prompt only: "Do the waiting editz task: start with
+     `editz-crafter`, `editz-qa`, or a dynamic role `editz-x-<slug>` (a specialist the Director chose from the
+     library). Dispatch it with the Agent tool and this prompt only: "Do the waiting editz task: start with
      get_task." Don't do the task yourself and don't pass it anything from the task. When it replies, go to 1.
+     A dynamic role's files are written into this workspace when it runs; if this session hasn't loaded that
+     subagent, editz runs the role itself through `claude -p` (`[roles] interactive`), so you only wait.
    - **11**: a checkpoint is waiting. Run `uv run editz agents pending <project> --json`; `checkpoint` holds the
      review page, a summary, image paths and the allowed answers. Show the user:
      - checkpoint 1: per reel, the clips (source, in/out, intent), the hook and captions, the track and the

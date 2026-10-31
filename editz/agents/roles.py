@@ -523,6 +523,7 @@ def run_stage(ctx, role: LoadedRole, reel: int, plan, pairs=(), scout_file=None)
         kinds = sorted((set(spec.owns_kinds) & AUTHORABLE) or {"effect", "transition", "filter", "graphic"})
         digest = session_for(ctx, ctx.authoring_scope_id, agent=role.agent, call_id=call_id + ":digest",
                              kinds=kinds).snapshot_digest(call_id, kinds=kinds, text=ctx.opts.brief)
+    export_to_workspace(ctx, role)
     content = _content(ctx, role, reel, plan, pairs, scout_file, stills, sheet, digest)
     req, bound = ctx.bound(role.agent, None, role.agent, reel, content, Binding(KINDS[spec.output], params),
                            SUBMIT_HELP, system=instructions(spec, role.prompt))
@@ -706,6 +707,7 @@ def draft_role(ctx, args: RoleDraftArgs, allowance: int) -> dict:
         return {"status": "invalid", "errors": g0.get("errors", []) + ([g1["error"]] if g1.get("error") else []),
                 "warnings": g0.get("warnings", [])}
     write_json(drafted_path(ctx), {"version": 1, "refs": [*done, asset.ref]})
+    export_to_workspace(ctx, load(library, asset.ref))
     return {"status": "published", "ref": asset.ref, "warnings": report["gates"]["G0"]["warnings"],
             "note": "saved as a new (unreviewed) role; put the ref in the plan's roles to run it"}
 
@@ -734,3 +736,27 @@ def page_rows(ctx, selection: Selection, reels: list[int]) -> list[dict]:
                          "result": saved.get("result"), "dropped": saved.get("dropped", []),
                          "state": "" if saved else "not run yet"})
     return rows
+
+
+def export_to_workspace(ctx, role: LoadedRole, root: Path | None = None) -> list[Path]:
+    """Under the interactive runner, write the role's .claude/.codex definitions and its MCP server into the
+    workspace at once (the folder `editz run` runs in, when it is one: it has .mcp.json or .claude/), so a session
+    that loads new subagents can use them. Other runners don't need files."""
+    from editz.agents import defs
+    from editz.agents.library_tools import _runner_name
+    from editz.fsutil import write_text_atomic
+
+    if _runner_name(ctx, role.agent) != "interactive":
+        return []
+    root = root or Path.cwd()
+    if not ((root / ".mcp.json").is_file() or (root / ".claude").is_dir()):
+        return []
+    offered = {**defs.library_roles(ctx.cfg), role.agent: role}
+    files = defs.export(root, offered)
+    wrote = []
+    for path, text in files.items():
+        if (path.name == ".mcp.json" or path.stem == f"editz-{role.agent}") and (
+                not path.is_file() or path.read_text() != text):
+            write_text_atomic(path, text)
+            wrote.append(path)
+    return wrote
