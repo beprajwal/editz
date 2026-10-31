@@ -46,6 +46,7 @@ class Bound:
     tools: list[ToolSpec]
     check: Callable | None = None
     state: object = None
+    submissions: int = 2  # submit_result attempts per call (runner.MAX_SUBMISSIONS; more for stages with many checks)
 
 
 Binder = Callable[["RunContext", "ToolContext", dict], Bound]

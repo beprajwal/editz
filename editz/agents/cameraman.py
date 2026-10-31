@@ -201,4 +201,5 @@ def bind_cameraman(ctx: RunContext, tctx, params: dict) -> Bound:
 
     tools = [stitched_view_tool(tctx, stitched, formats),
              track_query_tool(tctx, {k: v.file for k, v in tracks.items()})]
-    return Bound(CameramanOutput, tools, check, make_path)
+    # on a vehicle mount the rider rule comes on top of the variety and format checks: room for a few more tries
+    return Bound(CameramanOutput, tools, check, make_path, submissions=4 if avoid else 2)
