@@ -11,6 +11,14 @@ from editz.assetlib.models import Provenance
 from editz.assetlib.canonical import canonical_json
 from editz.assetlib.store import Library, LibraryError, _json, _write_json
 from editz.config import library_root
+from typing import Annotated
+
+from pydantic import BaseModel, ConfigDict, Field, model_validator
+
+from editz.assetlib.authoring import DraftId
+from editz.assetlib.models import AssetRef, ParamName, ParamValue
+from editz.assetlib.plan import PlanClipId, SlotName
+from editz.edit import ReelPlan
 
 DISCOVERY = ("library_search", "library_show")
 AUTHORING = (*DISCOVERY, "asset_schema", "asset_draft", "asset_preview", "asset_validate", "asset_save", "asset_fork")
@@ -26,6 +34,28 @@ ASSET_DOCS = {
     "asset_fork": "Start a draft from an offered asset, preserving parent provenance.",
 }
 ASSET_ARGS = dict(zip(AUTHORING, (SearchArgs, ShowArgs, SchemaArgs, DraftArgs, PreviewArgs, ValidateArgs, SaveArgs, ForkArgs)))
+RECIPE_PREVIEW = "recipe_expand_preview"
+ASSET_DOCS[RECIPE_PREVIEW] = ("Expand a recipe (library ref or your draft_id) on a plan with its slots bound to clip ids: "
+                              "returns the plan diff, the ops and the affected reel span. Without a plan, it runs on "
+                              "the 12-clip reference reel (slots bound to c02, c03, ...).")
+
+
+class RecipePreviewArgs(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
+    ref: AssetRef | None = None
+    draft_id: DraftId | None = None
+    bind: Annotated[dict[SlotName, PlanClipId], Field(max_length=8)] = {}
+    params: Annotated[dict[ParamName, ParamValue], Field(max_length=24)] = {}
+    plan: ReelPlan | None = None
+
+    @model_validator(mode="after")
+    def _one(self):
+        if (self.ref is None) == (self.draft_id is None):
+            raise ValueError("give exactly one of ref or draft_id")
+        return self
+
+
+ASSET_ARGS[RECIPE_PREVIEW] = RecipePreviewArgs
 
 
 def tier2_config(ctx):
@@ -202,3 +232,36 @@ def authoring_tools(session, tctx, names=AUTHORING):
             return ToolResult(text, images)
         return run
     return [_tool(name, ASSET_DOCS[name], ASSET_ARGS[name], handler(name), tctx) for name in names]
+
+
+def recipe_preview(session, args: RecipePreviewArgs, env_for=None) -> dict:
+    """The plan diff a recipe would make; `env_for(plan)` gives the timing of a real plan (probe + beats)."""
+    from editz.assetlib.macro_validation import preview_recipe, reference_env, reference_plan
+    from editz.assetlib.recipes import load_macro
+
+    if args.ref is not None:
+        asset = session.library.get(args.ref, kind="recipe")
+        manifest, payload = asset.manifest, asset.payload()
+    else:
+        info = session.draft_info(args.draft_id)
+        manifest, payload = info["manifest"], info["payload"]
+        if manifest.kind != "recipe":
+            raise LibraryError("recipe_expand_preview needs a recipe draft")
+    macro = load_macro(payload)
+    if args.plan is None:
+        plan, env = reference_plan(), reference_env()
+        bind = args.bind or {slot: f"c{k + 2:02d}" for k, slot in enumerate(macro.slots)}
+    else:
+        plan, bind = args.plan, args.bind
+        env = env_for(plan) if env_for else None
+    result = preview_recipe(plan, macro, manifest, bind, args.params, env)
+    result["recipe"] = f"{manifest.name}@{manifest.version}" if args.ref else args.draft_id
+    return result
+
+
+def recipe_preview_tool(session, tctx, env_for=None):
+    from editz.agents.tools import _tool
+
+    def run(args):
+        return ToolResult(untrusted(RECIPE_PREVIEW, recipe_preview(session, args, env_for)))
+    return _tool(RECIPE_PREVIEW, ASSET_DOCS[RECIPE_PREVIEW], RecipePreviewArgs, run, tctx)

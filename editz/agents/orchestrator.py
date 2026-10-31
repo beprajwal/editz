@@ -604,7 +604,10 @@ class Pipeline:
         def go():
             plan = self.plan(n)
             base = colorist.load_grade(self.ctx, n).base
-            jobs = [StitchJob(source=c.source, in_s=c.in_s, out_s=c.out_s,
+            # recipes may re-time a clip inside its source (a ramp re-solves its out point): stitch what the
+            # expanded plan plays as well as what was authored
+            wide = {c.id: c for c in self.resolved_plan(n).clips}
+            jobs = [StitchJob(source=c.source, in_s=min(c.in_s, wide[c.id].in_s), out_s=max(c.out_s, wide[c.id].out_s),
                               params=StitchParams(color=base[c.id].color)) for c in plan.clips]
             results = self.engines.stitch(self.project, self.cfg, jobs)
             clips = [c.model_copy(update={"stitched": r["key"]}) for c, r in zip(plan.clips, results)]
@@ -627,7 +630,7 @@ class Pipeline:
 
     def stage_track(self, n: int, feedback: str | None):
         def go():
-            plan = self.plan(n)
+            plan = self.resolved_plan(n)  # the ranges the reel plays (recipes may re-time clips)
             out = {}
             for c in plan.clips:
                 inp = stitched_input(self.project, c.stitched)
@@ -650,7 +653,7 @@ class Pipeline:
 
     def stage_cameraman(self, n: int, feedback: str | None):
         def go():
-            plan = self.plan(n)
+            plan = self.resolved_plan(n)  # recipe ranges and camera hints (intents, push-ins) included
             clips, stab = self.stitched(plan)
             camera = cameraman.run_cameraman(self.ctx, n, plan, clips, self.load_tracks(n), stab, self.pairs(),
                                              feedback)

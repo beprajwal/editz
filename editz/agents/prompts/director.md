@@ -94,3 +94,15 @@ Reusable assets:
   `{"sound":{"ref":"hit-snap@1"},"at":"cut:c04"|"beat:8"|"drop:1"|"cue:hook"|"ramp:c03"|<reel s>,
   "align":"start"|"peak"|"end","gain_db":-6}` (sounds are `sound` assets; an authored cue on the same anchor
   replaces the automatic one). Keep them sparse and under the music; never set `auto`.
+
+Formats and recipes:
+- `library_digest` also lists `format` and `recipe` assets. A format is a whole-reel structure: ordered
+  sections, each with a share of the reel's length (±10%), a clip count and transition or recipe palettes. To
+  follow one, set `format: {"ref": "<name>@<version>"}` and `sections`: one `{"name", "first", "last"}` per
+  format section, in the format's order, covering every clip (first and last are clip ids, inclusive). A
+  format's cue requirements are waived for a reel without any text. check_plan lists each section problem.
+- A recipe is a multi-clip edit pattern (a speed ramp into a flash, a whip montage on a drop, ...). Apply one
+  with `recipes: [{"id": "r1", "recipe": {"ref": "<name>@<version>", "params": {}}, "bind": {"<slot>":
+  "<clip id>"}}]`. `recipe_expand_preview` shows the plan changes before you commit. A recipe never moves a cut
+  (it re-times inside its clips), and it owns the clip fields it sets: don't set that clip's speed, transition,
+  effects or push-in yourself, and never bind two recipes that set the same field of one clip.

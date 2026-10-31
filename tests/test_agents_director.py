@@ -79,7 +79,7 @@ def test_run_director_with_tools(tmp_path: Path, built: Path):
                                                                            yaw=0, pitch=0, description="d")])
     plans = director.run_director(ctx, sc, [1], {})
     call = runner.calls[0]
-    assert call.tool_names() == ["beats", "text_preview", "check_plan", "library_search", "library_show",
+    assert call.tool_names() == ["beats", "text_preview", "check_plan", "library_search", "library_show", "recipe_expand_preview",
                                  "submit_result"]
     assert call.images == 1 and any('name="music_catalog"' in b for b in call.content if isinstance(b, str))
     beats, checked, accepted = runner.results[0]
@@ -110,3 +110,16 @@ def test_a_brief_may_ask_for_a_reel_without_text(tmp_path: Path, built: Path):
     _, errs = checker(briefed).one(_plan(project, cfg, cues=[{"role": "caption", "text": "hi", "start_s": 0,
                                                               "end_s": 1}]), 1)
     assert any("needs a hook cue" in e for e in errs)  # text, but no hook: still refused
+
+
+def test_director_checks_format_sections(tmp_path: Path, built: Path):
+    project, cfg = copy_template(built, tmp_path)
+    ctx = context(project, cfg, FakeRunner({}))
+    sections = [{"name": "before", "first": "a", "last": "a"}, {"name": "switch", "first": "b", "last": "b"},
+                {"name": "after", "first": "c", "last": "c"}]
+    _, errors = checker(ctx).one(_plan(project, cfg, format={"ref": "before-after@1"}, sections=sections), 1)
+    assert "reel 1: assets: section switch: needs one of the transitions whip, zoom, slide, asset" not in errors
+    assert "assets: section switch: needs one of the transitions whip, zoom, slide, asset" in errors
+    assert any(e.startswith("assets: section before: 33% of the reel") for e in errors)
+    _, errors = checker(ctx).one(_plan(project, cfg, format={"ref": "before-after@1"}, sections=sections[:2]), 1)
+    assert errors == ["assets: format: sections must be before, switch, after in this order (got before, switch)"]

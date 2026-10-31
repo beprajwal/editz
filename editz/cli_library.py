@@ -241,7 +241,7 @@ def calibrate(project: ProjectOpt = None):
 def migrate(project: ProjectOpt = None,
             runner: Annotated[str | None, typer.Option("--runner", help="Runner for visual asset review.")] = None):
     from editz.assetlib.migrate import migrate as import_legacy
-    from editz.assetlib.builtins import BUILTIN_NAMES
+    from editz.assetlib.builtins import NATIVE_NAMES, seed_macros
     from editz.agents.asset_review import review_asset
     from editz.agents.context import RunContext, RunOptions
     from editz.agents.interactive import AwaitingAgent, InteractiveRunner
@@ -250,7 +250,7 @@ def migrate(project: ProjectOpt = None,
     from editz.fx.validation import validate_asset
     try:
         cfg, lib = _library(project)
-        seeded = [lib.seed_builtin(name).ref for name in sorted(BUILTIN_NAMES)]
+        seeded = [lib.seed_builtin(name).ref for name in sorted(NATIVE_NAMES)] + seed_macros(lib)
         ctx = None
 
         def qa(manifest, preview, report):
