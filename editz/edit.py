@@ -416,6 +416,31 @@ class MusicCue(BaseModel):
     reason: Annotated[str, Field(max_length=300)] = ""
 
 
+MAX_SFX = 60
+SfxAnchor = Annotated[str, StringConstraints(pattern=(
+    r"^(cut:[a-z0-9][a-z0-9_-]{0,31}|ramp:[a-z0-9][a-z0-9_-]{0,31}(:[1-9][0-9]{0,2})?"
+    r"|(beat|downbeat|drop):[1-9][0-9]{0,4}|cue:(hook|caption|cta)(:[1-9][0-9]{0,2})?)$"))]
+
+
+class SfxCue(BaseModel):
+    """One sound effect on the reel's sfx bus (v0.9, issue #92). `at` is reel seconds or an anchor that editz
+    resolves on the composed timeline: `cut:<clip>` (the cut into that clip; the first clip's is 0), `beat:<n>`,
+    `downbeat:<n>`, `drop:<n>` (1-based, counting from reel time 0 on the music's grid), `cue:<role>[:<n>]` (the
+    n-th text cue of that role starts) and `ramp:<clip>[:<n>]` (the n-th speed change inside that clip). `align`
+    says which point of the sound lands on `at`: its first sample, its loudest peak, or its last sample. `auto`
+    marks the cues the auto-sfx pass writes into plan.expanded.json; authored cues leave it false, and an
+    authored cue on the same anchor replaces the automatic one."""
+
+    model_config = STRICT
+
+    sound: AssetUse  # a `sound` asset: "whoosh-air@1", or "new:<request>" for the Crafter
+    at: Seconds | SfxAnchor
+    align: Literal["start", "peak", "end"] = "peak"
+    gain_db: Annotated[float, Field(ge=-30, le=6)] = 0.0
+    pan: Annotated[float, Field(ge=-1, le=1)] = 0.0  # -1 left .. +1 right
+    auto: bool = False
+
+
 class FontPair(BaseModel):
     model_config = STRICT
 
@@ -446,11 +471,20 @@ class ReelPlan(BaseModel):
     filters: Annotated[list[AssetUse], Field(max_length=3)] = []
     asset_requests: Annotated[list[AssetRequest], Field(max_length=8)] = []
     invention: Invention | None = None
+    sfx: Annotated[list[SfxCue], Field(max_length=MAX_SFX)] = []  # sound effects (v0.9; editz.sfxcue)
 
     @model_validator(mode="after")
     def _check(self) -> "ReelPlan":
         check_requests(self)
         ids = [c.id for c in self.clips]
+        by_id = {c.id: c for c in self.clips}
+        for cue in self.sfx:
+            if isinstance(cue.at, str) and cue.at.split(":")[0] in ("cut", "ramp"):
+                clip = by_id.get(cue.at.split(":")[1])
+                if clip is None:
+                    raise ValueError(f"sfx at {cue.at!r}: no clip with that id")
+                if cue.at.startswith("ramp:") and not clip.speed:
+                    raise ValueError(f"sfx at {cue.at!r}: clip {clip.id} has no speed segments")
         dupes = sorted({i for i in ids if ids.count(i) > 1})
         if dupes:
             raise ValueError(f"duplicate clip id(s): {', '.join(dupes)}")

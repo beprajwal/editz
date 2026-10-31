@@ -322,6 +322,29 @@ optical push on the sphere), pulse a vignette on the beat (`vignette_pulse`), br
 "styles": {"hook": {"font": "display", "animation": "words"}}
 ```
 
+### Sound effects
+
+A plan's `sfx` list puts synthesised sound effects (library assets of kind `sound`) on the reel. Each cue names
+its `sound` (an asset use: `ref`, optional `params`), `at` (reel seconds or an anchor), `align` (`start`, `peak`
+(default) or `end`: which point of the sound lands on `at`), `gain_db` (-30..+6) and `pan` (-1..1). Anchors keep a
+cue on its moment when the edit is retimed:
+
+| Anchor | Lands on |
+|---|---|
+| `cut:<clip>` | the cut into that clip (the first clip's is 0 s) |
+| `beat:<n>`, `downbeat:<n>`, `drop:<n>` | the n-th (1-based) beat / downbeat / drop of the music from reel time 0 |
+| `cue:<hook\|caption\|cta>[:<n>]` | the start of the n-th text cue of that role |
+| `ramp:<clip>[:<n>]` | the n-th speed change inside that clip (where a ramp ends) |
+
+```json
+"sfx": [{"sound": {"ref": "whoosh-air@1"}, "at": "cut:c04"},
+        {"sound": {"ref": "riser-soft@1", "params": {"len_beats": 2}}, "at": "ramp:c03", "align": "end", "gain_db": -3},
+        {"sound": {"ref": "impact-sub@1"}, "at": "drop:1", "align": "start"}]
+```
+
+An anchor that isn't on the reel is a plan error. `auto` marks the cues the auto-sfx pass writes into
+`plan.expanded.json`; an authored cue on the same anchor (or within 0.25 s) replaces the automatic one.
+
 Compose and export check every video for black frames (`blackdetect`) and black edges; export refuses a file
 that has any.
 
