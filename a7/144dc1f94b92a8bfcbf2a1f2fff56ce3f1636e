@@ -1,0 +1,27 @@
+docs/tier2-sandbox.md
+  s_e84bd860941f2b::t_df1fc46d439d81 126-142
+editz/agents/crafter.py
+  s_e84bd860941f2b::t_9d8e706ba382a8 351-352
+editz/compose.py
+  s_e84bd860941f2b::t_cb1459895df9f2 80,87,96-136,473-474,483-497,499-500,504-507,513,517,612,615-618,621-622
+editz/tier2/reel.py
+  s_e84bd860941f2b::t_92e38820728a78 11-19,129-246
+tests/tier2/test_tier2_reel.py
+  s_e84bd860941f2b::t_ebcfd699383c89 36,40-41,49,54-55,111-133,137-177
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "a7144dc1f94b92a8bfcbf2a1f2fff56ce3f1636e",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
