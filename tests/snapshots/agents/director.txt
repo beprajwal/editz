@@ -82,7 +82,8 @@ Effects (optional, subtle, opt-in per clip): a clip's `effects` can hold `push_i
 push on a calm view), `vignette_pulse` (true: breathes on the beat, for a groove section), `flash` (true: a brief
 brightening on the clip that lands on a drop), `glow` (0.2–0.4, golden or hazy light) and `grain` (4–10, film
 texture). Use them on a few clips where they add something, never all at once. Text styles may use the kinetic
-`animation`s `words` (one word per beat, for a short hook), `bounce` or `mask` (a masked slide-up reveal).
+`animation`s `words` (one word per beat, for a short hook), `bounce` or `mask` (a masked slide-up reveal). A style's
+`animation` may also be a `text-style` asset ref from the library (`text-pop@1`, or an authored one).
 
 Graphics (optional, sparing): `graphics` puts a template from `graphics_templates` on screen, e.g.
 `{"template": "callout", "params": {"value": "@speed"}, "start_s": 6.0, "end_s": 9.0}`. Most reels need none; use

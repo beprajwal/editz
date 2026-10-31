@@ -51,6 +51,12 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
   renders such clips through a second (stereographic) v360 mixed by sendcmd; the stereographic view converges
   on the flat view's direction and centre scale before a short crossfade. Clips without a planet keep their
   reframe fingerprints and render exactly as before.
+- **Text styles (#88).** `CueStyle.animation` accepts a `text-style` asset ref. A text style is a whitelisted
+  ASS override-tag program (≤ 12 keyframes of `\fscx \fscy \frz \frx \fry \alpha \1a-\4a \blur \bord
+  \shad \fsp`, plus `move`, `clip` and `org` relative to the text block, per line or per word with a
+  stagger) with numeric bounds; editz compiles it to `\t()` tags and never accepts free ASS text. The native
+  presets are seeded as `text-pop`, `text-slide`, `text-fade`, `text-typewriter`, `text-words`,
+  `text-bounce` and `text-mask`, which lower to the existing animations unchanged.
 
 ## [0.7.0] - 2026-10-20
 

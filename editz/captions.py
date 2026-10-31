@@ -142,7 +142,7 @@ def build_captions(plan: ReelPlan, cfg: Config, fonts_root: Path, video: Path, v
                    duration_s: float, rect: SafeRect, frame: tuple[int, int], subjects: Subjects,
                    mode: str | Point | None = None, replace: bool = False, run: BytesRunner = run_bytes,
                    track_shas: dict | None = None, aspect: str | None = None,
-                   beats: list[float] | None = None) -> Captions:
+                   beats: list[float] | None = None, text_styles: dict | None = None) -> Captions:
     aspect = aspect or plan.aspect
     if not plan.cues:
         return Captions(ass.document(frame, {}, []), [], {}, [])
@@ -234,8 +234,12 @@ def build_captions(plan: ReelPlan, cfg: Config, fonts_root: Path, video: Path, v
         laid = ass.layout(metrics, cue.text, size, tstyle, rect, frame, pos, al, max_width)
         name = f"{cue.role}{idx}"
         styles[name] = (file.ass_name, size, file.ass_bold, tstyle)
-        events.append(ass.Event(name, laid, cue.start_s, end, st.animation,
-                                tuple(b for b in beats or () if cue.start_s < b < end) if st.animation == "words" else ()))
+        program = (text_styles or {}).get(st.animation) if "@" in st.animation else None
+        if "@" in st.animation and program is None:
+            raise CaptionError(f"text style {st.animation} is not resolved (run `editz expand`)")
+        events.append(ass.Event(name, laid, cue.start_s, end, "none" if program is not None else st.animation,
+                                tuple(b for b in beats or () if cue.start_s < b < end) if st.animation == "words" else (),
+                                program, min(frame) / 1080))
         fonts.append(fpath)
         earlier.append((cue.start_s, end, tuple(laid.box)))
         missing = metrics.missing(cue.text)
