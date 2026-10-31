@@ -1,0 +1,41 @@
+.claude/agents/editz-cameraman.md
+  s_e84bd860941f2b::t_ca4b6a31cb1835 78
+.codex/agents/editz-cameraman.toml
+  s_e84bd860941f2b::t_7bf4949642aedf 76
+README.md
+  s_e84bd860941f2b::t_cdf02906ccca13 235
+config.toml
+  s_e84bd860941f2b::t_17bd897cb2db77 111-112
+editz/agents/prompts/cameraman.md
+  s_e84bd860941f2b::t_5d3d35cdc517d1 31
+editz/config.py
+  s_e84bd860941f2b::t_ad43eedc4cfa54 293-294
+editz/heading.py
+  s_e84bd860941f2b::t_7ad9b34abeba5a 28-30,62,64,66-67,105-106
+editz/rider.py
+  s_e84bd860941f2b::t_e51029df4b115f 75,78-79
+tests/snapshots/agents/cameraman.txt
+  s_e84bd860941f2b::t_c29f20420334cb 58
+tests/test_agents_cameraman.py
+  s_e84bd860941f2b::t_f193789760d833 87,127,146
+tests/test_heading.py
+  s_e84bd860941f2b::t_ef0a1fdfbfaa24 89-90,94-95
+tests/test_rider.py
+  s_e84bd860941f2b::t_3f885568b89a50 99,103,107
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e07ad0c1185867b97e9f802244e8b0210e559ec9",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
