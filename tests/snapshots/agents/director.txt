@@ -62,7 +62,9 @@ Music and cuts:
   changes: a clip's `transition` (into that clip) is `{"type": "dissolve"}` (soft cross), `"slide"` (smooth push,
   `direction` left/right/up/down), `"zoom"`, `"blur"`, or `"whip"` (a fast 360 pan from the previous clip's view;
   only between clips of the same source). Lengths default to half a beat (a quarter for whip); the cut stays on
-  its beat. Never a transition into the first clip.
+  its beat. Never a transition into the first clip. When the brief asks for smooth transitions, the brief wins:
+  give most cuts one (dissolve or slide; whip between clips of the same source), keeping a hard cut or two on
+  drops for punch.
 - Total length: the target given in the task, and never above the shortest duration cap of the platforms.
 
 Text:
