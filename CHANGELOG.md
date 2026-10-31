@@ -14,6 +14,13 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
   a true-peak ceiling and a WAV cache. Ten seeded sounds (whooshes, swish, risers, swell, impacts, sub drop,
   snap, tick) with audio and waveform previews; numeric gates G0/G1/G7/G8/G9 replace the visual gates.
   `editz library preview <sound> -o x.wav|x.png` renders one; the review page plays them.
+- **Sfx bus, ducking and master integration (#94).** Compose places every cue sample-accurately on a stereo bus,
+  limits it, sidechain-ducks the music under it and masters the mix through the existing chain (-14 LUFS, -1 dBTP,
+  AAC retry). `_silent` exports keep the sfx stem and drop only the music (decision 8); `audio_cue.txt` lists the
+  cues. New `[sfx]` settings.
+- **Auto-sfx (#93).** `[sfx] auto = "subtle" | "bold" | "off"` (default subtle) adds whooshes on non-cut
+  transitions, risers into speed-ramp ends and impacts on flashes and drops to `plan.expanded.json`; authored
+  cues replace them.
 
 ## [0.7.0] - 2026-10-20
 

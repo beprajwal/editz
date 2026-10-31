@@ -27,7 +27,7 @@ from fractions import Fraction
 from pathlib import Path
 
 from editz import generations
-from editz.audio import AudioError, loudness, render_bed
+from editz.audio import AudioError, loudness, render_bed, render_mix
 from editz.beats import BeatsError, beats_for
 from editz.blackcheck import BlackFrames, check_video, describe
 from editz.aspects import DEFAULT_ASPECT, slug
@@ -363,6 +363,7 @@ class Prepared:
     assets: dict = None
     asset_cost: dict = None
     tier2: dict = None  # clip index -> what to pre-render in the sandbox (editz.tier2.reel), plus the beat grid
+    sfx: list = None  # editz.sfxcue.PlacedCue, in time order (empty: the music bed alone, as before v0.9)
 
 
 def prepare(project: Project, reel: int, cfg: Config, mode: str | Point | None = None, no_text: bool = False,
@@ -469,6 +470,14 @@ def prepare(project: Project, reel: int, cfg: Config, mode: str | Point | None =
             asset_cost = check_plan_cost(expansion, timings, trs, contexts, cfg.library.cost, coefficients=coefficients)
         except (ValueError, KeyError) as e:
             raise ComposeError(f"asset rendering: {e}") from e
+    placed_sfx = []
+    if plan.sfx:
+        from editz.sfxcue import SfxCueError, anchors_for, resolve_cues
+        try:
+            placed_sfx = resolve_cues(plan.sfx, anchors_for(plan, timings, info.beats, info.downbeats, info.drops,
+                                                            duration))
+        except SfxCueError as e:
+            raise PlanProblem(str(e)) from e
     beats_ok, cuts = check_beats(cut_times(timings), info.beats, plan.music.start_s, fps,
                                  cfg.compose.beat_tolerance_frames)
     if not beats_ok and not allow_off_beat:
@@ -502,8 +511,14 @@ def prepare(project: Project, reel: int, cfg: Config, mode: str | Point | None =
     fp = _sha({"video": video_fp, "plan": render_plan_data(unplaced), "music": info.sha256, "graphics": graphics_fp,
                "fonts": _file_sha(catalog_path(fonts_root(cfg))), "mode": mode.model_dump() if isinstance(mode, Point)
                else mode, "text": text, "platforms": names, "rect": [rect.x0, rect.y0, rect.x1, rect.y1],
-               "placement": cfg.placement.model_dump(mode="json"), "tracks": track_shas, "min_contrast": cfg.text.min_contrast})
-    return Prepared(plan, camera, aspect, inputs, rgen, rmeta, size, fps, timings, frames, duration, track, info, names, beats_ok, cuts, rect, applied, look, text, video_fp, track_shas, fp, trs, fx, filters, assets, asset_cost, tier2)
+               "placement": cfg.placement.model_dump(mode="json"), "tracks": track_shas, "min_contrast": cfg.text.min_contrast,
+               **({"sfx": [cfg.sfx.model_dump(mode="json"), sfx_version()]} if plan.sfx else {})})
+    return Prepared(plan, camera, aspect, inputs, rgen, rmeta, size, fps, timings, frames, duration, track, info, names, beats_ok, cuts, rect, applied, look, text, video_fp, track_shas, fp, trs, fx, filters, assets, asset_cost, tier2, placed_sfx)
+
+
+def sfx_version() -> int:
+    from editz.sfx import SYNTH_VERSION
+    return SYNTH_VERSION
 
 
 def compose_current(project: Project, reel: int, cfg: Config, aspect: str, mode: str | Point | None = None) -> bool:
@@ -557,9 +572,18 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
         if got != frames:
             raise ComposeError(f"compose video has {got} frames, the timeline {frames}")
         bed = gen / "music.m4a"
+        bus_cues = []
         try:
-            audio = render_bed(track, plan.music, duration, bed, cfg.compose.loudness_lufs, cfg.compose.true_peak_db,
-                               cfg.compose.audio_kbps, run)
+            if p.sfx:  # v0.9: the sfx bus, mixed with the ducked bed through the same master
+                from editz import sfxbus
+                bus_cues = sfxbus.render_cues(p.sfx, p.assets, project.root / "cache" / "sfx", info.bpm)
+                lift = sfxbus.write_bus(sfxbus.mix_bus(bus_cues, duration), gen / "sfx.wav")
+                audio = render_mix(track, plan.music, duration, gen / "sfx.wav", bed, cfg.compose.loudness_lufs,
+                                   cfg.compose.true_peak_db, cfg.compose.audio_kbps, cfg.sfx, lift, run)
+                audio["sfx_lift_db"] = lift
+            else:
+                audio = render_bed(track, plan.music, duration, bed, cfg.compose.loudness_lufs,
+                                   cfg.compose.true_peak_db, cfg.compose.audio_kbps, run)
         except AudioError as e:
             if "is silent" in str(e):  # the passage (past the track's end, or a gap) has no sound: another plan
                 raise PlanProblem(str(e)) from e
@@ -630,6 +654,8 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
             "music": {**audio, "track": str(track), "track_id": plan.music.track, "start_s": plan.music.start_s, "track_sha256": info.sha256, "draft_lufs": measured["lufs"],
                       "draft_true_peak": measured["true_peak"],
                       "short_by_s": round(max(0.0, plan.music.start_s + duration - info.duration_s), 3)},
+            **({"sfx": {"bus": "sfx.wav", "config": cfg.sfx.model_dump(mode="json"),
+                        "cues": [c.report() for c in bus_cues]}} if bus_cues else {}),
             "platforms": names, "safe_rect": [rect.x0, rect.y0, rect.x1, rect.y1],
             "fits": {n: duration <= cfg.platforms[n].max_duration_s for n in names},
             "captions": captions.items if captions else [],

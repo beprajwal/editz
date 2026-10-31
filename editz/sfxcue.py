@@ -9,11 +9,26 @@ An anchor names a point of the composed reel, so a cue stays on its cut, beat or
 
 Resolution is a pure function of the plan, its timeline and the beat grid. An authored cue whose anchor isn't on
 this reel (beat 400 of a 15 s reel) is a plan problem; an automatic one (`auto`, written by the auto-sfx pass) is
-dropped, and so is an automatic cue that an authored cue replaces (same anchor, or within REPLACE_S of it).
+dropped, and so is an automatic cue that an authored cue replaces (same anchor, or within REPLACE_S of it) or that
+repeats an earlier automatic cue of the same sound within REPLACE_S (a flash on a drop gets one impact), or
+that lands within AUTO_GAP_S of an earlier automatic cue on another anchor (a drop just before a whoosh).
+
+Auto-sfx (issue #93, `[sfx] auto`): auto_cues() adds, as anchors, a whoosh whose peak lands on every non-cut
+transition (whoosh-low under a whip), a riser ending where each slow segment speeds up again, and an impact
+starting on every `flash` and on the music's drops. Expansion appends them to plan.expanded.json (so a re-run
+repeats them and the lockfile pins them); `subtle` keeps them well under the music, `bold` brings them forward.
 """
 from dataclasses import dataclass, field
 
 REPLACE_S = 0.25  # an authored cue this close to an automatic one replaces it
+AUTO_GAP_S = 0.75  # automatic cues closer than this (on different anchors) would pile up: the later one in plan
+# order (drops come last) is left out
+
+
+AUTO_LEVELS = {  # gain_db per family, and how many of the music's drops get an impact
+    "subtle": {"whoosh": -5.0, "riser": -8.0, "impact": -6.0, "drops": 1},
+    "bold": {"whoosh": -1.0, "riser": -3.0, "impact": -2.0, "drops": 3},
+}
 
 
 class SfxCueError(ValueError):
@@ -87,6 +102,67 @@ def resolve_at(at: float | str, anchors: Anchors) -> float | None:
     return grid[k - 1] if k <= len(grid) else None
 
 
+def _speeds(clip) -> list[float]:
+    """The clip's playback speeds in order, gaps at 1x included (editz.timeline's pieces, in source seconds)."""
+    out, at = [], clip.in_s
+    for seg in clip.speed:
+        if at is not None and seg.from_s > at + 1e-6:
+            out.append(1.0)
+        out.append(seg.speed)
+        at = seg.to_s
+    if clip.out_s is None or (at is not None and at < clip.out_s - 1e-6):
+        out.append(1.0)
+    merged = [s for i, s in enumerate(out) if i == 0 or s != out[i - 1]]
+    return merged
+
+
+def approx_seconds(plan) -> float | None:
+    """The reel's length from the plan alone (None when a clip is given in frames): bounds the drops auto-sfx
+    marks. The exact timeline decides later; an anchor past the end is simply not placed."""
+    total = 0.0
+    for clip in plan.clips:
+        if clip.in_s is None or clip.out_s is None:
+            return None
+        stretch = sum((s.to_s - s.from_s) * (1 / s.speed - 1) for s in clip.speed)
+        total += clip.out_s - clip.in_s + stretch
+    return total
+
+
+def auto_cues(plan, level: str, drops=()) -> list:
+    """The automatic cues for a plan (anchors, `auto` set), at most what fits beside its authored cues. `drops`:
+    the music's drops in TRACK seconds (BeatInfo.drops); only those that play in the reel get an impact."""
+    from editz.assetlib.plan import AssetUse
+    from editz.edit import MAX_SFX, SfxCue
+    if level not in AUTO_LEVELS:
+        return []
+    g = AUTO_LEVELS[level]
+    out = []
+
+    def add(ref, at, align, gain, params=None):
+        out.append(SfxCue(sound=AssetUse(ref=ref, params=params or {}), at=at, align=align, gain_db=gain, auto=True))
+
+    for i, clip in enumerate(plan.clips):
+        tr = clip.transition
+        flash = clip.effects is not None and clip.effects.flash
+        if i and tr is not None and tr.type != "cut":
+            whip = tr.type == "whip" or tr.base == "whip"
+            # into a flash the whoosh ends on the cut and the impact takes over, rather than both at once
+            add("whoosh-low@1" if whip else "whoosh-air@1", f"cut:{clip.id}", "end" if flash else "peak",
+                g["whoosh"] + (3.0 if whip else 0.0))  # the low whoosh reads quieter at the same level
+        if flash:
+            add("impact-sub@1", f"cut:{clip.id}", "start", g["impact"])
+        speeds = _speeds(clip)
+        for n, (a, b) in enumerate(zip(speeds, speeds[1:]), 1):
+            if a < 1.0 <= b or (a < 1.0 and b > a * 1.5):  # a slow-motion stretch speeding up: the ramp's end
+                add("riser-soft@1", f"ramp:{clip.id}:{n}" if n > 1 else f"ramp:{clip.id}", "end", g["riser"])
+    length = approx_seconds(plan)
+    on_reel = [d for d in drops if d >= plan.music.start_s - 1e-6
+               and (length is None or d - plan.music.start_s <= length + 0.5)]
+    for k in range(1, min(g["drops"], len(on_reel)) + 1):
+        add("impact-sub@1", f"drop:{k}", "start", g["impact"])
+    return out[:max(0, MAX_SFX - len(plan.sfx))]
+
+
 def resolve_cues(sfx, anchors: Anchors) -> list[PlacedCue]:
     """Every cue that plays, in time order (ties: plan order). Raises SfxCueError for an authored cue whose
     anchor isn't on the reel."""
@@ -100,6 +176,13 @@ def resolve_cues(sfx, anchors: Anchors) -> list[PlacedCue]:
                               f"({anchors.duration_s:.2f} s)")
         (automatic if cue.auto else authored).append(PlacedCue(i, cue, t))
     taken = {c.cue.at for c in authored if isinstance(c.cue.at, str)}
-    kept = [c for c in automatic if c.cue.at not in taken
-            and all(abs(c.t - a.t) > REPLACE_S for a in authored)]
+    kept: list[PlacedCue] = []
+    for c in automatic:
+        if c.cue.at in taken or any(abs(c.t - a.t) <= REPLACE_S for a in authored):
+            continue
+        if any(k.cue.sound.ref == c.cue.sound.ref and abs(c.t - k.t) <= REPLACE_S for k in kept):
+            continue
+        if any(k.cue.at != c.cue.at and abs(c.t - k.t) < AUTO_GAP_S for k in kept):
+            continue
+        kept.append(c)
     return sorted(authored + kept, key=lambda c: (c.t, c.index))

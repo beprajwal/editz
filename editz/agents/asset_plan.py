@@ -30,7 +30,8 @@ def invention_caps(ctx, plans):
 
 
 def check_assets(ctx, plan, info, *, library=None):
-    if not has_assets(plan):
+    from editz.assetlib.expand import with_auto_sfx
+    if not has_assets(with_auto_sfx(plan, ctx.cfg.sfx.auto, getattr(info, "drops", ()))):
         return invention_caps(ctx, [plan])
     from editz.agents.cuts import reel_rate, timings
     from editz.agents.library_tools import library_for
@@ -56,7 +57,8 @@ def check_assets(ctx, plan, info, *, library=None):
         from editz.reel import reel_dir
         path = reel_dir(ctx.project, plan.reel) / "assets.lock.json"
         lock = AssetLock.model_validate(_json(path)) if path.exists() else None
-        expanded = expand_plan(plan, library, lock=lock, use_fallbacks=True)
+        expanded = expand_plan(plan, library, lock=lock, use_fallbacks=True, auto_sfx=ctx.cfg.sfx.auto,
+                               drops=getattr(info, "drops", ()))
         resolved = expanded.plan
         sources = ctx.source_info()
         spans = timings(resolved, sources, ctx.cfg)

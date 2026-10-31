@@ -31,13 +31,33 @@ def has_assets(plan: ReelPlan) -> bool:
                 (plan.look and "@" in plan.look) or any("@" in g.template for g in plan.graphics))
 
 
+def with_auto_sfx(plan: ReelPlan, auto_sfx: str = "off", drops=()) -> ReelPlan:
+    """The plan plus the auto-sfx pass's cues (editz.sfxcue.auto_cues), after its authored ones."""
+    from editz.sfxcue import auto_cues
+    extra = auto_cues(plan, auto_sfx, drops)
+    return plan.model_copy(update={"sfx": [*plan.sfx, *extra]}) if extra else plan
+
+
 def expand_plan(plan: ReelPlan, library, lock: AssetLock | None = None,
-                outcomes: dict[str, str] | None = None, *, use_fallbacks: bool = False) -> Expansion:
-    """Pin an edit without changing it. Existing locks may read pinned tombstones."""
+                outcomes: dict[str, str] | None = None, *, use_fallbacks: bool = False,
+                auto_sfx: str = "off", drops=()) -> Expansion:
+    """Pin an edit without changing it. Existing locks may read pinned tombstones. `auto_sfx` ([sfx] auto) adds the
+    automatic sound cues to the expanded plan; `drops` are the music's drops (track seconds) for its impacts."""
     from editz.assetlib.builtins import get_or_seed, native_effect, native_transition
 
     previous = lock or AssetLock()
-    result = Expansion(plan.model_copy(deep=True), AssetLock())
+    automatic = with_auto_sfx(plan, auto_sfx, drops)
+    if len(automatic.sfx) > len(plan.sfx):  # an automatic sound the owner rejected is left out, never an error
+        from editz.assetlib.store import LibraryError
+        usable = []
+        for cue in automatic.sfx[len(plan.sfx):]:
+            try:
+                get_or_seed(library, cue.sound.ref)
+                usable.append(cue)
+            except LibraryError:
+                pass
+        automatic = plan.model_copy(update={"sfx": [*plan.sfx, *usable]})
+    result = Expansion(automatic.model_copy(deep=True), AssetLock())
     requests = {r.id: r for r in plan.asset_requests}
     outcomes = outcomes or {}
     deps_seen: set[str] = set()
@@ -151,6 +171,19 @@ def expand_plan(plan: ReelPlan, library, lock: AssetLock | None = None,
     return result
 
 
+def music_drops(plan: ReelPlan, cfg) -> list[float]:
+    """The plan track's drops (track seconds, from the cached beat analysis); none when it can't be read: the
+    auto-sfx impacts then wait until the track is there."""
+    from editz.beats import BeatsError, beats_for
+    from editz.config import music_root
+    from editz.music import MusicError, cache_dir, resolve_plan_track
+    try:
+        track = resolve_plan_track(music_root(cfg), plan.music.track)
+        return list(beats_for(track, cache_dir(music_root(cfg)), backend=cfg.music.beat_backend).drops)
+    except (MusicError, BeatsError, OSError, ValueError):
+        return []
+
+
 def expand_project(project, reel: int, cfg, *, plan: ReelPlan | None = None,
                    outcomes: dict[str, str] | None = None, use_fallbacks: bool = False,
                    save: bool = True) -> Expansion:
@@ -162,7 +195,9 @@ def expand_project(project, reel: int, cfg, *, plan: ReelPlan | None = None,
 
     folder = reel_dir(project, reel)
     plan = plan or load_plan(folder / "plan.json")
-    if not has_assets(plan):
+    auto_sfx = cfg.sfx.auto if hasattr(cfg, "sfx") else "off"
+    drops = music_drops(plan, cfg) if auto_sfx != "off" else ()
+    if not has_assets(with_auto_sfx(plan, auto_sfx, drops)):
         result = Expansion(plan, AssetLock())
         if save and any((folder / name).exists() for name in (
                 "assets.lock.json", "plan.expanded.json", "expansion.json")):
@@ -191,7 +226,7 @@ def expand_project(project, reel: int, cfg, *, plan: ReelPlan | None = None,
     if cfg.fx.enabled:
         from editz.tier2 import sandbox
         lib.tier2_available = sandbox.tier2_status(cfg.fx).available
-    expanded = expand_plan(plan, lib, lock, outcomes, use_fallbacks=use_fallbacks)
+    expanded = expand_plan(plan, lib, lock, outcomes, use_fallbacks=use_fallbacks, auto_sfx=auto_sfx, drops=drops)
     if save:
         write_json(lock_path, expanded.lock.model_dump(mode="json"))
         write_json(folder / "plan.expanded.json", expanded.plan.model_dump(mode="json"))

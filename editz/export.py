@@ -33,7 +33,7 @@ from pathlib import Path
 
 from editz import generations
 from editz.aspects import DEFAULT_ASPECT
-from editz.audio import AudioError, loudness, renormalise
+from editz.audio import AudioError, loudness, render_stem, renormalise
 from editz.blackcheck import BlackFrames, check_video, describe
 from editz.compose import ComposeError, load_draft, plan_digest
 from editz.config import Config, PlatformConfig, music_root
@@ -93,7 +93,12 @@ def export_cmd(draft: Path, out: Path, p: PlatformConfig, size: tuple[int, int],
                        "-c:a", "copy", "-movflags", "+faststart", "-f", "mp4", str(out))
 
 
-def silent_cmd(src: Path, out: Path) -> list[str]:
+def silent_cmd(src: Path, out: Path, sfx: Path | None = None) -> list[str]:
+    """The same video stream; no audio, or (v0.9, decision 8) only the sfx stem, so the in-app track replaces the
+    music bed and the whooshes stay."""
+    if sfx is not None:
+        return ffmpeg_argv("-i", str(src), "-i", str(sfx), "-map", "0:v:0", "-map", "1:a:0", "-c", "copy",
+                           "-movflags", "+faststart", "-f", "mp4", str(out))
     return ffmpeg_argv("-i", str(src), "-map", "0:v:0", "-c", "copy", "-an", "-movflags", "+faststart", "-f", "mp4",
                        str(out))
 
@@ -130,8 +135,9 @@ def _same_rate(text: str | None, want: Fraction) -> bool:
 
 
 def check(path: Path, p: PlatformConfig, target: tuple[int, int], duration_s: float, silent: bool,
-          fps: int | Fraction, run: BytesRunner = run_bytes) -> dict:
-    """ffprobe the file against the preset: {check: {"ok", "got"}}."""
+          fps: int | Fraction, run: BytesRunner = run_bytes, stem: bool = False) -> dict:
+    """ffprobe the file against the preset: {check: {"ok", "got"}}. A silent twin has no audio, or with `stem` the
+    sfx stem: AAC-LC 48 kHz stereo under the true-peak ceiling (its loudness is the cues', not a target)."""
     try:
         info = ffprobe_json(path, run)
     except MediaError as e:
@@ -152,7 +158,7 @@ def check(path: Path, p: PlatformConfig, target: tuple[int, int], duration_s: fl
         "duration": (abs(dur - duration_s) <= 1 / float(rate) + 0.03 and dur <= p.max_duration_s, round(dur, 3)),
         "faststart": (faststart(path), " ".join(atoms(path))),
     }
-    if silent:
+    if silent and not stem:
         got["audio"] = (not a, f"{len(a)} audio stream(s)")
     else:
         s = a[0] if a else {}
@@ -164,7 +170,8 @@ def check(path: Path, p: PlatformConfig, target: tuple[int, int], duration_s: fl
             lufs, peak = measured["lufs"], measured["true_peak"]
         except AudioError as e:
             raise ExportError(str(e)) from e
-        got["loudness"] = (lufs is not None and abs(lufs - p.loudness_lufs) <= LOUDNESS_TOLERANCE, lufs)
+        if not silent:
+            got["loudness"] = (lufs is not None and abs(lufs - p.loudness_lufs) <= LOUDNESS_TOLERANCE, lufs)
         got["true_peak"] = (peak is not None and peak <= p.true_peak_db + TRUE_PEAK_SLACK_DB, peak)
     return {k: {"ok": bool(ok), "got": g} for k, (ok, g) in got.items()}
 
@@ -189,6 +196,11 @@ def audio_cue(reel: int, music_dir: Path, draft_report: dict) -> str:
              "",
              "Post a *_silent.mp4 and add this sound in the app starting at the offset above: the cuts sit on its "
              "beats, and an in-app sound counts towards the trend."]
+    cues = (draft_report.get("sfx") or {}).get("cues", [])
+    if cues:
+        lines += ["", f"sfx: {len(cues)} sound effect(s) stay on the *_silent.mp4 files (only the music is removed):",
+                  *[f"  {c['at_s']:7.3f} s  {c['ref'].split('#')[0]} ({c['align']}, {c['gain_db']:+g} dB"
+                    f"{', auto' if c.get('auto') else ''})" for c in cues]]
     return "\n".join(lines) + "\n"
 
 
@@ -361,15 +373,29 @@ def run_export(project: Project, reel: int, cfg: Config, platforms: str | None =
                                            exact_duration)
                 except AudioError as e:
                     raise ExportError(str(e)) from e
+            stem, stem_report = None, None
+            if report.get("sfx"):  # the silent twin keeps the sfx bus, at its level in this preset's master
+                from editz.config import SfxConfig
+                stem = gen / f".{o.stem}.sfx.m4a"
+                try:
+                    stem_report = render_stem(
+                        o.draft.parent / report["sfx"]["bus"], stem,
+                        music["gain_db"] + p.loudness_lufs - target, p.true_peak_db, p.audio_kbps,
+                        SfxConfig.model_validate(report["sfx"]["config"]), music.get("sfx_lift_db", 0.0), run,
+                        exact_duration)
+                except AudioError as e:
+                    raise ExportError(str(e)) from e
             try:
                 render_to(file, lambda t: export_cmd(o.draft, t, p, size, fps, audio, out_size), run, timeout=TIMEOUT)
-                render_to(silent, lambda t: silent_cmd(file, t), run, timeout=TIMEOUT)
+                render_to(silent, lambda t: silent_cmd(file, t, stem), run, timeout=TIMEOUT)
             except RasterError as e:
                 raise ExportError(f"export for {o.key} failed: {e}") from e
             if audio:
                 audio.unlink()
+            if stem:
+                stem.unlink()
             checks = {"file": check(file, p, out_size, duration, False, fps, run),
-                      "silent": check(silent, p, out_size, duration, True, fps, run)}
+                      "silent": check(silent, p, out_size, duration, True, fps, run, stem=stem is not None)}
             try:  # no black frames or black edges anywhere (the owner's rule for every export)
                 black = check_video(file, float(out_fps(p, fps)), out_size, run)
             except BlackFrames as e:
@@ -382,7 +408,9 @@ def run_export(project: Project, reel: int, cfg: Config, platforms: str | None =
                           "fingerprint": o.fingerprint, "checks": checks,
                           "audio": {k: mastered.get(k) for k in ("copied", "gain_db", "headroom_db", "attempts", "kbps")
                                     if k in mastered},
-                          "draft_lufs": target}
+                          "draft_lufs": target,
+                          **({"silent_sfx": {k: stem_report[k] for k in ("gain_db", "true_peak_out", "lufs_out",
+                                                                          "attempts")}} if stem_report else {})}
         main = outputs[0].report  # the music is the same in every format's draft
         (gen / "audio_cue.txt").write_text(audio_cue(reel, music_root(cfg), main))
         formats = list(dict.fromkeys(o.aspect for o in outputs))

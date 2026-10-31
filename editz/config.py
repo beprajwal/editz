@@ -293,6 +293,22 @@ class ComposeConfig(BaseModel):
     beat_tolerance_frames: float = Field(1.0, ge=0, le=10)  # cuts must sit this close to a beat
 
 
+class SfxConfig(BaseModel):
+    """[sfx]: the sound-effects bus (v0.9). `auto` adds whooshes on non-cut transitions, risers into speed-ramp
+    ends and impacts on flashes and drops (editz.sfxcue.auto_cues); authored `plan.sfx` cues replace them."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    auto: Literal["off", "subtle", "bold"] = "subtle"
+    level_db: float = Field(0.0, ge=-24, le=12)  # the whole bus, before its limiter
+    bus_limit_db: float = Field(-6.0, ge=-20, le=-1)  # the bus's own peak limiter (dBFS)
+    bed_lufs: float = Field(-20.0, ge=-30, le=-10)  # the music's level in the mix, before the master
+    duck_threshold_db: float = Field(-32.0, ge=-60, le=0)  # sidechain: the bus level where the music starts to duck
+    duck_ratio: float = Field(3.0, ge=1, le=20)
+    duck_attack_ms: float = Field(5.0, ge=0.1, le=500)
+    duck_release_ms: float = Field(220.0, ge=10, le=3000)
+
+
 class PlacementConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -485,6 +501,7 @@ class Config(BaseModel):
     reframe: ReframeConfig = ReframeConfig()
     compose: ComposeConfig = ComposeConfig()
     placement: PlacementConfig = PlacementConfig()
+    sfx: SfxConfig = SfxConfig()
     agents: AgentsConfig = AgentsConfig()
     run: RunConfig = RunConfig()
     library: LibraryConfig = LibraryConfig()
