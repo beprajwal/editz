@@ -1,0 +1,41 @@
+.claude/agents/editz-crafter.md
+  s_e84bd860941f2b::t_e948b3463aa769 54-55
+.codex/agents/editz-crafter.toml
+  s_e84bd860941f2b::t_116535bbb8b5d8 52-53
+CHANGELOG.md
+  s_e84bd860941f2b::t_f52d0b5637da0e 7-8,42-47
+editz/agents/prompts/crafter.md
+  s_e84bd860941f2b::t_12a238229f30d9 7-8
+editz/fx/render.py
+  s_e84bd860941f2b::t_f3f622fb30b841 117,123,285-286,288-293,295-306,409-412
+editz/graphics.py
+  s_e84bd860941f2b::t_e6023d2710a1e2 78,84-91,105-110,161-173,548-553,555,578-579,581,586
+tests/snapshots/agents/crafter.txt
+  s_e84bd860941f2b::t_6da876bd9a2de8 34-35
+tests/test_graphics.py
+  s_f4a438c914c462::t_8cf2b7da902be6 196-254
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1470c4703c599f9e7620aa433f4a139c104b7e60",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    },
+    "s_f4a438c914c462": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a1d620ca-4ac7-4222-b50b-b9edd15a9c04",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
