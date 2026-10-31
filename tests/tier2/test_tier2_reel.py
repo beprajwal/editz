@@ -33,9 +33,12 @@ def stored(name="warm", kind="effect"):
 
 def install(monkeypatch, *assets):
     entries = {f"{a.manifest.name}@1": a for a in assets}
+    real = Library.get
 
     def get(self, ref, *, kind=None, allow_deleted=False, locked_dependencies=None):
         base, _, digest = ref.partition("#")
+        if base not in entries:  # packaged assets (e.g. the automatic sfx) resolve as usual
+            return real(self, ref, kind=kind, allow_deleted=allow_deleted, locked_dependencies=locked_dependencies)
         asset = entries[base]
         if digest and not asset.manifest.content_sha256.startswith(digest):
             raise ValueError("hash mismatch")
@@ -43,11 +46,13 @@ def install(monkeypatch, *assets):
     monkeypatch.setattr(Library, "get", get)
 
 CODE = b"import numpy as np\nAPI = 1\ndef process(frames, ctx):\n    return 255 - frames\n"
+TCODE = b"import numpy as np\nAPI = 1\ndef transition(a, b, ctx):\n    return b\n"
 
 
 def tier2(name="invert", kind="effect"):
     base = stored(name, kind)
-    payload = {"processor.py": CODE, "tier2.json": json.dumps({"api": 1, "reason": "test"}).encode()}
+    code = TCODE if kind == "transition" else CODE
+    payload = {"processor.py": code, "tier2.json": json.dumps({"api": 1, "reason": "test"}).encode()}
     manifest = base.manifest.model_copy(update={"engine": "python", "tier": 2, "params": {},
                                                 "cost": CostEstimate(cost_class=4, est_ms_per_frame_1080=5.0)})
     manifest.constraints = Constraints()
@@ -103,18 +108,70 @@ def test_reel_with_a_tier2_clip_effect_composes_and_caches(tmp_path, monkeypatch
 
 
 @needs_ffmpeg
-@pytest.mark.parametrize("where", ["transition", "filter"])
-def test_reel_refuses_tier2_transitions_and_whole_reel_filters(tmp_path, monkeypatch, stub, where):
-    cross, flt = tier2("cross", "transition"), tier2("flt", "filter")
-    install(monkeypatch, cross, flt)
+def test_reel_with_a_tier2_transition_renders_its_span_in_the_sandbox(tmp_path, monkeypatch, stub):
+    cross, warm = tier2("cross", "transition"), stored()
+    install(monkeypatch, cross, warm)
+    cfg = cfg_for(tmp_path)
+    cfg.paths.library_dir = tmp_path / "assets"
+    clips = [{"id": "a", "source": SID, "frames": [0, 20], "effects": {"stack": [{"ref": "warm@1"}]}},
+             {"id": "b", "source": SID, "frames": [40, 60],
+              "transition": {"type": "asset", "frames": 8, "asset": {"ref": "cross@1"}}}]
+    project, _ = reel(tmp_path, clips, cfg)
+    result = run_compose(project, 1, cfg)
+    assert result["frames"] == 120  # exact: the span replaces the d frames it was cut from
+    assert result["transitions"][0]["asset"] == cross.ref
+    [job] = stub.jobs
+    assert job["kind"] == "transition" and job["frames"] == 8 and len(job["b_chunks"]) == len(job["chunks"])
+    assert job["clip_start_s"] == pytest.approx(56 / 30)  # the span starts half a transition before the cut
+    run_compose(project, 1, cfg, force=True)
+    assert len(stub.jobs) == 1  # cached by asset hash, params and the span's input stamps
+
+
+@needs_ffmpeg
+def test_reel_with_tier2_whole_reel_filters_keeps_frames_and_order(tmp_path, monkeypatch, stub):
+    flt, warm = tier2("flt", "filter"), stored("warm", "filter")
+    install(monkeypatch, flt, warm)
     cfg = cfg_for(tmp_path)
     cfg.paths.library_dir = tmp_path / "assets"
     clips = [{"id": "a", "source": SID, "frames": [0, 20]}, {"id": "b", "source": SID, "frames": [40, 60]}]
-    if where == "transition":
-        clips[1]["transition"] = {"type": "asset", "frames": 8, "asset": {"ref": "cross@1"}}
-        project, _ = reel(tmp_path, clips, cfg)
-    else:
-        project, _ = reel(tmp_path, clips, cfg, filters=[{"ref": "flt@1"}])
-    with pytest.raises(ComposeError, match=f"Tier 2 {where}s render in previews"):
-        run_compose(project, 1, cfg)
-    assert stub.calls == []
+    project, _ = reel(tmp_path, clips, cfg, filters=[{"ref": "warm@1"}, {"ref": "flt@1"}, {"ref": "warm@1"}])
+    result = run_compose(project, 1, cfg)
+    assert result["frames"] == 120
+    [job] = stub.jobs
+    assert job["kind"] == "filter" and job["frames"] == 120
+
+
+def test_split_filters():
+    from editz.tier2.reel import split_filters
+    warm, flt = stored("warm", "filter"), tier2("flt", "filter")
+    assets = {warm.ref: warm, flt.ref: flt}
+    from editz.assetlib.plan import AssetUse
+    w, f = AssetUse(ref=warm.ref), AssetUse(ref=flt.ref)
+    assert split_filters([w, w], assets) == ([w, w], [])
+    graph, steps = split_filters([w, f, w, w, f], assets)
+    assert graph == [w] and steps == [("tier2", f), ("tier1", [w, w]), ("tier2", f)]
+
+
+@needs_ffmpeg
+@pytest.mark.sandbox
+@pytest.mark.skipif(__import__("os").environ.get("EDITZ_SANDBOX_TESTS") != "1", reason="set EDITZ_SANDBOX_TESTS=1")
+def test_real_sandbox_reel_with_tier2_clip_effect_transition_and_filter(tmp_path, monkeypatch):
+    """The three reel placements together, in the real editz-fx sandbox: exact frames, pixels actually changed."""
+    import os
+    import numpy as np
+    from editz.tier2.runner import decode_frames
+    inv, cross, flt = tier2(), tier2("cross", "transition"), tier2("flt", "filter")
+    install(monkeypatch, inv, cross, flt)
+    cfg = cfg_for(tmp_path)
+    cfg.paths.library_dir = tmp_path / "assets"
+    cfg.fx.enabled, cfg.fx.runtime = True, os.environ.get("EDITZ_CONTAINER", "auto")
+    clips = [{"id": "a", "source": SID, "frames": [0, 20], "effects": {"stack": [{"ref": "invert@1"}]}},
+             {"id": "b", "source": SID, "frames": [40, 60],
+              "transition": {"type": "asset", "frames": 8, "asset": {"ref": "cross@1"}}}]
+    project, _ = reel(tmp_path, clips, cfg, filters=[{"ref": "flt@1"}])
+    result = run_compose(project, 1, cfg)
+    assert result["frames"] == 120
+    video = next((project.root / "reels/1").rglob("video.mp4"))
+    frames = decode_frames(video, 64, 96, 120, 30)
+    # clip a is inverted twice (clip effect, then the whole-reel filter), clip b once: they must differ in tone
+    assert abs(float(frames[:40].mean()) - float(frames[80:].mean())) > 5

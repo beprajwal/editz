@@ -76,24 +76,62 @@ def _tier2_clips(project: Project, p, cfg: Config, clip_files: list[Path], work:
     """Pre-render the clips whose effect stacks hold Tier 2 entries (editz.tier2.reel); the others are untouched."""
     from editz.config import library_root
     from editz.fx.cost import coefficients_for
-    from editz.tier2 import sandbox
     from editz.tier2.reel import identity_timing, prerender_clip
-    status = sandbox.tier2_status(cfg.fx)
-    if not status.available:
-        raise ComposeError(f"asset rendering: {status.line()}")
+    cli = _tier2_runtime(cfg)
     files, timings = list(clip_files), list(p.timings)
     coefficients = coefficients_for(library_root(cfg), project.root / "library")
     for i, job in sorted(p.tier2["clips"].items()):
         try:
             files[i] = prerender_clip(i, clip_files[i], p.timings[i], job["split"], p.assets, job["context"],
                                       work=work, cache_dir=project.root / "cache" / "tier2", fx_cfg=cfg.fx,
-                                      cli=status.cli, start_s=job["start_s"], beats_reel=p.tier2["beats"],
+                                      cli=cli, start_s=job["start_s"], beats_reel=p.tier2["beats"],
                                       bpm=p.tier2["bpm"], salt=job["salt"], caps=cfg.library.cost,
                                       coefficients=coefficients, run=run)
         except (ValueError, OSError) as e:
             raise ComposeError(f"asset rendering: clip {p.plan.clips[i].id}: {e}") from e
         timings[i] = identity_timing(p.timings[i])
     return files, timings
+
+
+def _tier2_runtime(cfg: Config) -> str:
+    from editz.tier2 import sandbox
+    status = sandbox.tier2_status(cfg.fx)
+    if not status.available:
+        raise ComposeError(f"asset rendering: {status.line()}")
+    return status.cli
+
+
+def _tier2_transitions(project: Project, p, cfg: Config, clip_files: list[Path], graph_timings, look: str,
+                       work: Path, run) -> tuple[list, list]:
+    """Render the Tier 2 transition spans (editz.tier2.reel.render_transitions) for the final pass."""
+    from editz.tier2.reel import render_transitions
+    cli = _tier2_runtime(cfg)
+    try:
+        return render_transitions(
+            p.transitions, p.tier2["transitions"],
+            lambda trs: video_graph(graph_timings, look, trs, p.size[0], p.effects, p.filters), clip_files,
+            fps=Fraction(p.fps), width=p.size[0], height=p.size[1], assets=p.assets, work=work,
+            cache_dir=project.root / "cache" / "tier2", fx_cfg=cfg.fx, cli=cli, beats_reel=p.tier2["beats"],
+            starts=[t.start_frame for t in p.timings], run=run)
+    except (ValueError, OSError) as e:
+        raise ComposeError(f"asset rendering: Tier 2 transition: {e}") from e
+
+
+def _tier2_filters(project: Project, p, cfg: Config, video: Path, work: Path, run) -> None:
+    """Whole-reel filters from the first Tier 2 one on (editz.tier2.reel.post_filters), in place on video."""
+    from editz.config import library_root
+    from editz.fx.cost import coefficients_for
+    from editz.tier2.reel import post_filters
+    cli = _tier2_runtime(cfg)
+    encode = ["-c:v", "libx264", "-preset", cfg.compose.preset, "-crf", str(cfg.compose.crf), "-pix_fmt", "yuv420p",
+              "-color_range", "tv", "-f", "mp4"]
+    try:
+        post_filters(video, p.tier2["filters"], p.tier2["filter_context"], frames=p.frames, fps=Fraction(p.fps),
+                     assets=p.assets, work=work, cache_dir=project.root / "cache" / "tier2", fx_cfg=cfg.fx, cli=cli,
+                     beats_reel=p.tier2["beats"], encode=encode, caps=cfg.library.cost,
+                     coefficients=coefficients_for(library_root(cfg), project.root / "library"), run=run)
+    except (ValueError, OSError) as e:
+        raise ComposeError(f"asset rendering: Tier 2 reel filter: {e}") from e
 
 
 def reel_fps(plan: ReelPlan, inputs) -> Fraction:
@@ -432,12 +470,8 @@ def prepare(project: Project, reel: int, cfg: Config, mode: str | Point | None =
                     for c, t in zip(plan.clips, timings)]
         try:
             coefficients = coefficients_for(library_root(cfg), project.root / "library")
-            from editz.assetlib.plan import asset_uses
-            from editz.tier2.reel import is_tier2, split_stack
-            for kind, use, where in asset_uses(plan):
-                if is_tier2(assets[use.ref]) and kind != "effect":
-                    raise ValueError(f"{where}: Tier 2 {assets[use.ref].manifest.kind}s render in previews and the "
-                                     "library only; a reel takes Tier 2 effects and filters on clips")
+            from dataclasses import replace as _replace
+            from editz.tier2.reel import is_tier2, pending_transition, split_filters, split_stack
             for asset in assets.values():
                 if asset.manifest.constraints.needs_beats and not info.beats:
                     raise ValueError(f"{asset.ref} requires a beat grid")
@@ -446,26 +480,41 @@ def prepare(project: Project, reel: int, cfg: Config, mode: str | Point | None =
                 if tr.asset and assets[tr.asset.ref].manifest.constraints.same_source:
                     if plan.clips[r.clip - 1].source != plan.clips[r.clip].source:
                         raise ValueError(f"{tr.asset.ref} requires clips from the same source")
-            trs = [transition_program(r, assets[plan.clips[r.clip].transition.asset.ref],
-                                      plan.clips[r.clip].transition.asset,
-                                      contexts[r.clip].model_copy(update={"kind": "transition"}), caps=cfg.library.cost,
-                                      coefficients=coefficients)
-                   if r.type == "asset" else r for r in trs]
+            tier2_trs, compiled = {}, []
+            for r in trs:
+                use = plan.clips[r.clip].transition.asset if r.type == "asset" else None
+                if use is not None and is_tier2(assets[use.ref]):
+                    if use.keyframes:
+                        raise ValueError(f"{use.ref}: Tier 2 parameters cannot be keyframed")
+                    tier2_trs[r.clip] = {"use": use, "context": contexts[r.clip].model_copy(update={"kind": "transition"})}
+                    compiled.append(_replace(r, asset=use.ref, graph=pending_transition(r.clip)))
+                elif use is not None:
+                    compiled.append(transition_program(r, assets[use.ref], use,
+                                                       contexts[r.clip].model_copy(update={"kind": "transition"}),
+                                                       caps=cfg.library.cost, coefficients=coefficients))
+                else:
+                    compiled.append(r)
+            trs = compiled
             splits = {i: split for i, c in enumerate(plan.clips) if (split := split_stack(c.effects, assets))}
-            if splits:
+            graph_filters, filter_steps = split_filters(plan.filters, assets)
+            if splits or tier2_trs or filter_steps:
                 tier2 = {"clips": {i: {"split": split, "context": contexts[i], "start_s": timings[i].start_s,
                                        "salt": f"{project.name}/reel-{reel}/{plan.clips[i].id}"}
                                    for i, split in splits.items()},
+                         "transitions": tier2_trs, "filters": filter_steps,
+                         "filter_context": contexts[0].model_copy(update={
+                             "kind": "filter", "frames": frames, "duration": duration,
+                             "beat_phase": effects.beat_phase(0., beats_reel, period)}),
                          "beats": beats_reel, "bpm": info.bpm}
             fx = [effect_stack(splits[i].suffix if i in splits else c.effects, assets, i, context, t.start_s,
                                beats_reel, info.bpm, f"{project.name}/reel-{reel}/{c.id}", caps=cfg.library.cost,
                                coefficients=coefficients)
                   for i, (c, t, context) in enumerate(zip(plan.clips, timings, contexts))]
-            for i, use in enumerate(plan.filters):
+            for i, use in enumerate(graph_filters):
                 context = contexts[0].model_copy(update={"kind": "filter", "frames": frames, "duration": duration,
                                                          "beat_phase": effects.beat_phase(0., beats_reel, period)})
                 filters += compile_program(assets[use.ref], use, context, [f"af{i}"],
-                                           f"af{i + 1}" if i + 1 < len(plan.filters) else "v", f"arf{i}",
+                                           f"af{i + 1}" if i + 1 < len(graph_filters) else "v", f"arf{i}",
                                            caps=cfg.library.cost, whole_reel=True, coefficients=coefficients)
             asset_cost = check_plan_cost(expansion, timings, trs, contexts, cfg.library.cost, coefficients=coefficients)
         except (ValueError, KeyError) as e:
@@ -560,12 +609,17 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
     try:
         video = gen / "video.mp4"
         clip_files = [rgen / rmeta["clips"][i.clip.id]["file"] for i in inputs]
-        graph_timings = timings
+        graph_timings, transitions = timings, p.transitions
         if p.tier2:
             clip_files, graph_timings = _tier2_clips(project, p, cfg, clip_files, gen / "tier2", run)
-        graph = video_graph(graph_timings, look, p.transitions, size[0], p.effects, p.filters)
+            if p.tier2["transitions"]:
+                clip_files, transitions = _tier2_transitions(project, p, cfg, clip_files, graph_timings, look,
+                                                             gen / "tier2", run)
+        graph = video_graph(graph_timings, look, transitions, size[0], p.effects, p.filters)
         try:
             render_to(video, lambda t: video_cmd(clip_files, graph, t, fps, cfg), run, timeout=TIMEOUT)
+            if p.tier2 and p.tier2["filters"]:
+                _tier2_filters(project, p, cfg, video, gen / "tier2", run)
             got = count_frames(video, run)
         except (RasterError, MediaError) as e:
             raise ComposeError(f"compose video failed: {e}") from e
