@@ -41,6 +41,7 @@ SAME_YAW_DEG = 25.0
 SAME_PITCH_DEG = 12.0
 SAME_FOV_DEG = 12.0
 MAX_FORWARD_SHARE = 0.5
+MAX_FORWARD_SHARE_RIDER = 0.7  # with the rider kept out of frame, the road ahead is most of what is left (#65)
 MAX_STATIC_FOV = 80.0
 HOOK_MOVE_S = 1.0
 HOOK_MOVE_DEG = 12.0
@@ -130,8 +131,9 @@ def variety_problems(clips: list[tuple[str, CameraPath, float, float, Forward | 
         problems.append(f"shot variety: {n} clips use only {sorted(set(kinds))}; use at least {need} kinds of angle "
                         f"across the reel ({kinds_hint})")
     forward = sum(k == "forward" for k in kinds)
-    if forward > MAX_FORWARD_SHARE * n:
-        problems.append(f"{forward} of {n} clips are a static forward view (at most {int(MAX_FORWARD_SHARE * n)}): "
+    share = MAX_FORWARD_SHARE if rider_ok else MAX_FORWARD_SHARE_RIDER
+    if forward > share * n:
+        problems.append(f"{forward} of {n} clips are a static forward view (at most {int(share * n)}): "
                         + ("turn some to the rider, the side scenery or a moving reveal" if rider_ok else
                            "tilt some up to the sky/trees or down to the road, or give them a push-in or a move"))
     if "move" not in kinds:
