@@ -1,0 +1,27 @@
+.claude/agents/editz-director.md
+  s_e84bd860941f2b::t_d002bd06e5a26f 4,11,145-170
+.codex/agents/editz-director.toml
+  s_e84bd860941f2b::t_f3cce15d1e93a8 9,143-168
+editz/assetlib/builtins.py
+  s_e84bd860941f2b::t_b67735c6e745e3 27-29
+tests/library/test_builtins.py
+  s_e84bd860941f2b::t_a2510937e17ef1 11
+tests/snapshots/agents/director.txt
+  s_e84bd860941f2b::t_757e31834d058a 125-150
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "1b6f229acb5a8ec19069be7970186e1b7d1f675b",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
