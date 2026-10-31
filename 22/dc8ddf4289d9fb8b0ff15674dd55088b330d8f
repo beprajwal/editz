@@ -1,0 +1,57 @@
+tests/security/test_tier2_ast.py
+  s_e84bd860941f2b::t_a4581040d14336 1-182
+container/fx/Containerfile
+  s_e84bd860941f2b::t_751e8b82c814b5 1-26
+container/fx/requirements.txt
+  s_e84bd860941f2b::t_3a3b4007f2fd39 1-80
+tests/conftest.py
+  s_e84bd860941f2b::t_97c92e0338db67 24-35
+editz/tier2/__init__.py
+  s_e84bd860941f2b::t_1613f8f351e880 1-7
+editz/tier2/astcheck.py
+  s_e84bd860941f2b::t_bf90de3c71f1bc 198-204
+  s_e84bd860941f2b::t_76d0f2b74b5c04 1-197
+editz/doctor.py
+  s_e84bd860941f2b::t_9ede8b4c1b4fa4 10,271-292
+tests/test_packaging.py
+  s_e84bd860941f2b::t_40c9a885d63c2d 22-24
+docs/superpowers/specs/2026-10-20-generative-library-design.md
+  s_e84bd860941f2b::t_088c9591626117 550,565,595,760-766
+editz/config.py
+  s_e84bd860941f2b::t_625617f5f3e640 447-463,491
+editz/tier2/sandbox.py
+  s_e84bd860941f2b::t_f4f8489f910071 1-311
+tests/tier2/test_tier2_sandbox.py
+  s_e84bd860941f2b::t_ce18aa2a1771ce 279-280
+  s_e84bd860941f2b::t_c9d5e9b5616f13 1-278
+  s_e84bd860941f2b::t_ffd3bbf6fa2176 281-282
+pyproject.toml
+  s_e84bd860941f2b::t_b54e471247d2da 60-62,73
+config.toml
+  s_e84bd860941f2b::t_3241d98de9c938 208-221
+container/fx/fxhost.py
+  s_e84bd860941f2b::t_b04a33ed182420 1-535
+  s_e84bd860941f2b::t_87a4818986a8a1 536-543
+docs/tier2-sandbox.md
+  s_e84bd860941f2b::t_b455fe65c9a750 1-89
+editz/cli.py
+  s_e84bd860941f2b::t_d066419dc9a96c 25,144-146,148,150-151,179-208,269-270,273-274
+README.md
+  s_e84bd860941f2b::t_3e36f7e28820cc 71
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "22dc8ddf4289d9fb8b0ff15674dd55088b330d8f",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
