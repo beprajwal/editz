@@ -1,0 +1,24 @@
+editz/assetlib/packs.py
+  s_e84bd860941f2b::t_ca205d6e628dfa 1-306
+  s_e84bd860941f2b::t_f6e5fdbe14ad4d 307
+editz/cli_library.py
+  s_e84bd860941f2b::t_ac5a1f5472ba8f 266-315
+tests/security/test_packs.py
+  s_e84bd860941f2b::t_a761cfb0234f64 1-245
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "5c93fd14a05aa37241151bdfd9d7d99f9712638a",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
