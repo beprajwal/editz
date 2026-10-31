@@ -475,6 +475,7 @@ class FxConfig(BaseModel):
     timeout_s: int = Field(120, ge=5, le=3600)  # wall clock per sandbox run for previews and validation
     reel_timeout_s: int = Field(900, ge=5, le=7200)  # wall clock per sandbox run for a reel render
     chunk_frames: int = Field(48, ge=1, le=48)  # frames per .npy chunk
+    cache_mb: int = Field(4096, ge=0, le=1024 * 1024)  # per project's cache/tier2 renders; least recently used go first
 
 
 class SourceOverride(BaseModel):

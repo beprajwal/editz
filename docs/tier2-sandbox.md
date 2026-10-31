@@ -141,6 +141,8 @@ params, the input clip's stamp and the geometry. The code is in `editz/tier2/ree
 
 Tier 2 parameters cannot be keyframed in a plan.
 
+**Disk.** Job folders under `~/.cache/editz/fx/jobs` are removed when their run ends, including on failure. Any left by a killed process are swept once they are 6 hours old. The lossless intermediates of a compose are removed as soon as its `video.mp4` is written, or when the compose fails. The render cache (`cache/tier2/` in each project) is held to `[fx] cache_mb` (default 4096); the least recently used renders are removed first.
+
 **Cost at full size (#115).** G9 measures cost at 540×960 and scales the result to 1080×1920. That scaling underestimates processors whose kernels grow with the frame, such as a blur radius in `px@1080`, so validation also runs the costliest sample on 12 frames at 1080×1920. Every G9 sample is then held to whichever measurement is larger. The v0.10 demo effect measured 20–25 ms scaled but 49.7 ms at full size, so it now fails against the 40 ms effect cap.
 
 ## CI

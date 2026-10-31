@@ -446,6 +446,7 @@ def render_video(spec: FxJob, inputs: list[Path], out: Path, *, width: int, heig
     cached = cache_dir / f"{key}.mp4" if cache_dir is not None else None
     if cached is not None and cached.is_file():
         out.write_bytes(cached.read_bytes())
+        os.utime(cached)  # most recently used: the size cap removes the oldest renders first
         return {"cached": True, "key": key}
     _static(spec, True)
     chunk = min(fx.chunk_frames, MAX_CHUNK)
@@ -467,8 +468,41 @@ def render_video(spec: FxJob, inputs: list[Path], out: Path, *, width: int, heig
         tmp = cached.with_name(f".{key}.tmp")
         tmp.write_bytes(out.read_bytes())
         tmp.replace(cached)
+        prune_cache(cache_dir, fx.cache_mb * 1024 * 1024, keep=cached)
     return {"cached": False, "key": key, "sha256": result.sha256, "ms_per_frame": result.ms_per_frame,
             "elapsed_s": result.elapsed_s, "runs": result.runs, "log": result.log}
+
+
+def prune_cache(cache_dir: Path, max_bytes: int, keep: Path | None = None) -> list[Path]:
+    """Hold the render cache to max_bytes: least recently used renders (and stale temp files) go first; `keep`
+    (the render just written) stays even if it alone is over the cap."""
+    entries = []
+    for path in cache_dir.glob("*.mp4"):
+        try:
+            entries.append((path.stat().st_mtime, path.stat().st_size, path))
+        except OSError:
+            continue
+    removed = []
+    for tmp in cache_dir.glob(".*.tmp"):
+        try:
+            if time.time() - tmp.stat().st_mtime > 3600:
+                tmp.unlink()
+                removed.append(tmp)
+        except OSError:
+            pass
+    total = sum(size for _, size, _ in entries)
+    for _, size, path in sorted(entries):
+        if total <= max_bytes:
+            break
+        if keep is not None and path == keep:
+            continue
+        try:
+            path.unlink()
+            total -= size
+            removed.append(path)
+        except OSError:
+            pass
+    return removed
 
 
 def record_attempt(path: Path, entry: dict, max_bytes: int = 16 * 1024 * 1024) -> None:

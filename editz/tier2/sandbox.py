@@ -162,6 +162,7 @@ def new_job_dir(root: Path | None = None) -> Path:
     nobody), which is safe because the job folder itself is 0700."""
     parent = Path(root) if root is not None else work_root() / "jobs"
     parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    sweep_stale_jobs(parent)
     job = Path(tempfile.mkdtemp(prefix="job-", dir=parent))
     for sub, mode in (("in", 0o755), ("code", 0o755), ("out", 0o777)):
         (job / sub).mkdir()
@@ -180,6 +181,24 @@ def job_mounts(job: Path, out: str = "out") -> list[Mount]:
 
 def remove_job(job: Path) -> None:
     shutil.rmtree(job, ignore_errors=True)
+
+
+STALE_JOB_S = 6 * 3600  # longer than any run's timeouts: a job this old was left by a killed process
+
+
+def sweep_stale_jobs(parent: Path, max_age_s: float = STALE_JOB_S) -> list[Path]:
+    """Job folders are removed when their run ends, also on failure; this catches the ones a killed process left
+    (whole-reel chunks are about 6 MB per 1080x1920 frame)."""
+    removed = []
+    now = time.time()
+    for job in parent.glob("job-*"):
+        try:
+            if job.is_dir() and not job.is_symlink() and now - job.stat().st_mtime > max_age_s:
+                remove_job(job)
+                removed.append(job)
+        except OSError:
+            continue
+    return removed
 
 
 @dataclass

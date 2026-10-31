@@ -206,3 +206,41 @@ def test_record_attempt_appends_bounded(tmp_path):
     link.symlink_to(path)
     with pytest.raises(OSError):
         record_attempt(link, {"gate": "G0"})
+
+
+def test_render_cache_is_capped_least_recently_used_first(tmp_path):
+    import os
+    import time
+    from editz.tier2.runner import prune_cache
+    cache = tmp_path / "cache"
+    cache.mkdir()
+    for i, age in enumerate((300, 200, 100)):
+        path = cache / f"{i}.mp4"
+        path.write_bytes(b"x" * 1000)
+        os.utime(path, (time.time() - age, time.time() - age))
+    stale = cache / ".k.tmp"
+    stale.write_bytes(b"x")
+    os.utime(stale, (time.time() - 7200, time.time() - 7200))
+    removed = prune_cache(cache, 2000, keep=cache / "2.mp4")
+    assert sorted(p.name for p in cache.iterdir()) == ["1.mp4", "2.mp4"] and stale in removed
+    prune_cache(cache, 0, keep=cache / "2.mp4")
+    assert [p.name for p in cache.iterdir()] == ["2.mp4"]  # the render just written always stays
+
+
+def test_failed_render_leaves_no_job_folder(tmp_path):
+    with pytest.raises(Tier2Failure):
+        run_once(_spec(), _frames(), fx=FX, cli="docker", run=Fake("raise"), root=tmp_path)
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_stale_job_folders_are_swept(tmp_path):
+    import os
+    import time
+    from editz.tier2.sandbox import new_job_dir
+    old = tmp_path / "job-old"
+    (old / "in").mkdir(parents=True)
+    (old / "in" / "f0000.npy").write_bytes(b"x" * 100)
+    os.utime(old, (time.time() - 7 * 3600, time.time() - 7 * 3600))
+    recent = new_job_dir(tmp_path)
+    assert not old.exists() and recent.exists()
+    assert new_job_dir(tmp_path).exists() and recent.exists()  # live jobs are never swept
