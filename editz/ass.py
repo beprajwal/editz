@@ -254,6 +254,8 @@ class Event:
     end: float
     animation: Animation = "none"
     beats: tuple[float, ...] = ()  # reel seconds of the beats (the `words` preset reveals a word on each)
+    program: object = None  # a text-style asset's Program (editz.assetlib.textstyle), instead of `animation`
+    scale: float = 1.0  # px@1080 -> this frame (the program's moves and borders)
 
 
 def _entry_tags(ev: Event) -> tuple[str, list[str]]:
@@ -332,7 +334,11 @@ def document(frame: tuple[int, int], styles: dict[str, tuple[str, float, bool, T
                    f"{st.outline:g},{st.shadow:g},5,0,0,0,1")
     out += ["", "[Events]", "Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text"]
     for ev in events:
-        tags, (text,) = _entry_tags(ev)
+        if ev.program is not None:
+            from editz.assetlib.textstyle import compile_event
+            tags, text = compile_event(ev.program, ev.laid, ev.scale)
+        else:
+            tags, (text,) = _entry_tags(ev)
         out.append(f"Dialogue: 0,{ass_time(ev.start)},{ass_time(ev.end)},{ev.style},,0,0,0,,"
                    f"{{\\an{ev.laid.an}{tags}}}{text}")
     return "\n".join(out) + "\n"

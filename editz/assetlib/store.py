@@ -532,6 +532,9 @@ class Library:
             if validation is None and manifest.kind in ("recipe", "format"):
                 from editz.assetlib.macro_validation import validate_macro_asset
                 validation = validate_macro_asset(manifest, payload)
+            elif validation is None and manifest.kind == "text-style":
+                from editz.assetlib.textstyle import validate_text_style
+                validation = validate_text_style(manifest, payload)
             elif validation is None:
                 from editz.fx.validation import validate_asset
                 validation = validate_asset(manifest, payload, workdir)

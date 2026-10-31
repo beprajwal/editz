@@ -25,7 +25,8 @@ def _sound_specs() -> dict[str, dict]:
 SOUNDS = tuple(_sound_specs())
 NATIVE_NAMES = frozenset((*TRANSITIONS, *EFFECTS, *SOUNDS))  # package seeds without dependencies
 MACRO_NAMES = frozenset((*RECIPES, *FORMATS))
-BUILTIN_NAMES = NATIVE_NAMES | MACRO_NAMES
+TEXT_STYLES = tuple(f"text-{name}" for name in ("pop", "slide", "fade", "typewriter", "words", "bounce", "mask"))
+BUILTIN_NAMES = NATIVE_NAMES | MACRO_NAMES | frozenset(TEXT_STYLES)
 
 
 def _sound_asset(name: str) -> tuple[Manifest, dict[str, bytes]]:
@@ -61,6 +62,19 @@ def _macro_asset(name: str) -> tuple[Manifest, dict[str, bytes]]:
     return manifest.model_copy(update={"content_sha256": content_sha256(manifest, payload)}), payload
 
 
+def _text_style_asset(name: str) -> tuple[Manifest, dict[str, bytes]]:
+    """A native kinetic text preset (#38) as a text-style asset; it lowers to CueStyle.animation unchanged."""
+    primitive = name.removeprefix("text-")
+    payload = {"builtin.json": canonical_json({"primitive": primitive})}
+    manifest = Manifest(
+        schema_version=1, kind="text-style", name=name, version=1, tier=1, engine="builtin",
+        title=f"Text {primitive}", description=f"The existing editz '{primitive}' text animation, rendered natively.",
+        tags=["text", primitive], cost=CostEstimate(cost_class=1, est_ms_per_frame_1080=0.),
+        content_sha256="0" * 64, created=datetime(2026, 10, 31, tzinfo=UTC), provenance=Provenance(origin="builtin"),
+    )
+    return manifest.model_copy(update={"content_sha256": content_sha256(manifest, payload)}), payload
+
+
 def builtin_asset(name: str) -> tuple[Manifest, dict[str, bytes]]:
     if name not in BUILTIN_NAMES:
         raise ValueError(f"unknown built-in asset {name!r}")
@@ -68,6 +82,8 @@ def builtin_asset(name: str) -> tuple[Manifest, dict[str, bytes]]:
         return _sound_asset(name)
     if name in MACRO_NAMES:
         return _macro_asset(name)
+    if name in TEXT_STYLES:
+        return _text_style_asset(name)
     kind = "transition" if name in TRANSITIONS else "effect"
     params = {}
     if name in ("slide", "whip"):

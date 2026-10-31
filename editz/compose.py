@@ -33,6 +33,7 @@ from editz.beats import BeatsError, beats_for
 from editz.blackcheck import BlackFrames, check_video, describe
 from editz.aspects import DEFAULT_ASPECT, slug
 from editz.camera import path_for
+from editz.assetlib.textstyle import text_programs
 from editz.captions import CaptionError, build_captions, load_tracks, subject_lookup
 from editz import graphics as gfx
 from editz.config import Config, fonts_root, graphics_root, luts_root, music_root
@@ -656,7 +657,8 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
             try:
                 captions = build_captions(plan, cfg, fonts_root(cfg), video, video_fp, duration, rect, size,
                                           subjects, mode, replace_text, run, track_shas=track_shas, aspect=aspect,
-                                          beats=[b - plan.music.start_s for b in info.beats])
+                                          beats=[b - plan.music.start_s for b in info.beats],
+                                          text_styles=text_programs(p.assets))
             except CaptionError as e:
                 raise PlanProblem(str(e)) from e
             (gen / "text.ass").write_text(captions.ass)

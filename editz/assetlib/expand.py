@@ -41,7 +41,8 @@ class Expansion:
 
 def has_assets(plan: ReelPlan) -> bool:
     return bool(list(asset_uses(plan)) or list(macro_uses(plan)) or plan.asset_requests or
-                (plan.look and "@" in plan.look) or any("@" in g.template for g in plan.graphics))
+                (plan.look and "@" in plan.look) or any("@" in g.template for g in plan.graphics) or
+                any("@" in style.animation for style in plan.styles.values()))
 
 
 def with_auto_sfx(plan: ReelPlan, auto_sfx: str = "off", drops=()) -> ReelPlan:
@@ -170,6 +171,23 @@ def expand_plan(plan: ReelPlan, library, lock: AssetLock | None = None,
             use = AssetUse(ref=graphic.template)
             resolve("graphic", use, f"graphic:{i}")
             graphic.template = use.ref
+    for name, style in result.plan.styles.items():
+        if "@" in style.animation:
+            use = AssetUse(ref=style.animation)
+            asset = resolve("text-style", use, f"style:{name}")
+            if asset.manifest.engine == "builtin":  # a native preset: lower to its literal (#38 rendering)
+                import json as _json
+                result.plan.styles[name] = style.model_copy(update={
+                    "animation": _json.loads(asset.payload()["builtin.json"])["primitive"]})
+                continue
+            from editz.assetlib.textstyle import load_spec
+            spec = load_spec(asset.payload())
+            # the style's own CueStyle fields fill what the plan leaves at its defaults
+            fill = {k: getattr(spec, k) for k in ("size", "weight") if getattr(spec, k) is not None
+                    and getattr(style, k) is None}
+            if spec.preset is not None and style.preset == "auto":
+                fill["preset"] = spec.preset
+            result.plan.styles[name] = style.model_copy(update={"animation": use.ref, **fill})
 
     for clip in result.plan.clips:
         tr = clip.transition

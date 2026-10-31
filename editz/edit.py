@@ -292,7 +292,8 @@ class CueStyle(BaseModel):
     weight: Annotated[int, Field(ge=100, le=900)] | None = None
     # entry animation; kinetic presets (#38): words (each word on its own beat), bounce (scale bounce), mask (a
     # masked slide-up reveal)
-    animation: Literal["none", "pop", "slide", "fade", "typewriter", "words", "bounce", "mask"] = "none"
+    # or a text-style asset (v0.8, #88): "text-pop@1" (a built-in) or an authored "name@version" program
+    animation: Literal["none", "pop", "slide", "fade", "typewriter", "words", "bounce", "mask"] | AssetRef = "none"
 
 
 DEFAULT_STYLES: dict[str, CueStyle] = {
