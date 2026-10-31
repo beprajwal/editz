@@ -1,0 +1,85 @@
+{
+ "bind": {
+  "a": "c02"
+ },
+ "diff": [
+  {
+   "after": {
+    "flash": false,
+    "glow": 0.0,
+    "grain": 0,
+    "push_in": 0.06,
+    "stack": [],
+    "vignette_pulse": false
+   },
+   "before": null,
+   "path": "clips.c02.effects"
+  },
+  {
+   "after": 14.333333333333334,
+   "before": 14.0,
+   "path": "clips.c02.out_s"
+  },
+  {
+   "after": [
+    {
+     "blend": "auto",
+     "from_s": 12.0,
+     "speed": 0.5,
+     "to_s": 12.4
+    },
+    {
+     "blend": "auto",
+     "from_s": 12.4,
+     "speed": 1.6,
+     "to_s": 14.333333333333334
+    }
+   ],
+   "before": [],
+   "path": "clips.c02.speed"
+  }
+ ],
+ "ops": [
+  {
+   "index": 0,
+   "op": "set_speed",
+   "source": "recipe",
+   "targets": [
+    "clip:c02:speed",
+    "clip:c02:range"
+   ],
+   "values": {
+    "out_s": 14.333333333333334,
+    "speed": [
+     {
+      "blend": "auto",
+      "from_s": 12.0,
+      "speed": 0.5,
+      "to_s": 12.4
+     },
+     {
+      "blend": "auto",
+      "from_s": 12.4,
+      "speed": 1.6,
+      "to_s": 14.333333333333334
+     }
+    ]
+   }
+  },
+  {
+   "index": 1,
+   "op": "set_camera_hint",
+   "source": "recipe",
+   "targets": [
+    "clip:c02:camera"
+   ],
+   "values": {
+    "push_in": 0.06
+   }
+  }
+ ],
+ "span": {
+  "end_s": 4.0,
+  "start_s": 2.0
+ }
+}

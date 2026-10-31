@@ -1,0 +1,76 @@
+{
+ "bind": {
+  "a": "c02",
+  "b": "c03"
+ },
+ "diff": [
+  {
+   "after": "Lean the horizon +10 deg (roll).",
+   "before": "",
+   "path": "clips.c02.intent"
+  },
+  {
+   "after": "Lean the horizon -5 deg (roll).",
+   "before": "",
+   "path": "clips.c03.intent"
+  },
+  {
+   "after": {
+    "asset": {
+     "keyframes": [],
+     "params": {
+      "direction": "right"
+     },
+     "ref": "whip@1#4d254dc90d363559830a80208075081f7d781824c46ab0c0bbfdcf211867f912"
+    },
+    "base": null,
+    "beats": 0.25,
+    "direction": "left",
+    "frames": null,
+    "type": "asset"
+   },
+   "before": null,
+   "path": "clips.c03.transition"
+  }
+ ],
+ "ops": [
+  {
+   "index": 0,
+   "op": "set_camera_hint",
+   "source": "recipe",
+   "targets": [
+    "clip:c02:camera"
+   ],
+   "values": {
+    "roll": 10.0
+   }
+  },
+  {
+   "index": 1,
+   "op": "set_camera_hint",
+   "source": "recipe",
+   "targets": [
+    "clip:c03:camera"
+   ],
+   "values": {
+    "roll": -5.0
+   }
+  },
+  {
+   "index": 2,
+   "op": "set_transition",
+   "source": "recipe",
+   "targets": [
+    "clip:c03:transition"
+   ],
+   "values": {
+    "beats": 0.25,
+    "ref": "whip@1#4d254dc90d363559830a80208075081f7d781824c46ab0c0bbfdcf211867f912"
+   }
+  }
+ ],
+ "span": {
+  "end_s": 6.0,
+  "start_s": 2.0
+ }
+}

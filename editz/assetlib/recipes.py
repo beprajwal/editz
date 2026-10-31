@@ -215,18 +215,25 @@ class DuckOp(BaseModel):
 
 
 class SetCameraHint(BaseModel):
-    """`push_in` (0..0.3, a slow optical push) or `hold` (keep the view steady: a hint to the Cameraman)."""
+    """Camera primitives and hints for one clip: `push_in` (0..0.3, a slow optical push), `planet` (open as a
+    little planet: hold `hold_s`, unroll over `unroll_s` source seconds; ClipPlan.planet), and two hints to the
+    Cameraman written into the clip's intent: `hold` (keep the view steady) and `roll` (lean the horizon by that
+    many degrees, + anticlockwise, e.g. into a match cut)."""
 
     model_config = STRICT
     op: Literal["set_camera_hint"]
     slot: SlotName
     push_in: Expr | None = None
     hold: bool = False
+    roll: Expr | None = None
+    planet: bool = False
+    hold_s: Expr = 0.5
+    unroll_s: Expr = 1.5
 
     @model_validator(mode="after")
     def _one(self):
-        if self.push_in is None and not self.hold:
-            raise ValueError("set_camera_hint needs push_in or hold")
+        if self.push_in is None and not self.hold and self.roll is None and not self.planet:
+            raise ValueError("set_camera_hint needs push_in, hold, roll or planet")
         return self
 
 
@@ -255,7 +262,7 @@ class Macro(BaseModel):
 def _exprs(op) -> list[tuple[str, Expr]]:
     out = []
     for name in ("frames", "beats", "in_delta_beats", "out_delta_beats", "at", "dur", "gain_db", "from_", "to",
-                 "push_in"):
+                 "push_in", "roll") + (("hold_s", "unroll_s") if getattr(op, "planet", False) else ()):
         value = getattr(op, name, None)
         if value is not None:
             out.append((name, value))
@@ -588,11 +595,24 @@ def apply_op(plan, op, bind: Mapping[str, str], values: dict, env: TimingEnv | N
             fx = clip.effects or Effects()
             clip.effects = fx.model_copy(update={"push_in": amount})
             record["values"] = {"push_in": amount}
+        notes = []
         if op.hold:
-            note = "Hold the view steady (recipe)."
+            notes.append("Hold the view steady.")
+            record.setdefault("values", {})["hold"] = True
+        if op.roll is not None:
+            roll = evaluate(op.roll, scoped)
+            if not -45 <= roll <= 45:
+                raise ValueError(f"clip {cid}: roll {roll:g} is outside -45..45 degrees")
+            notes.append(f"Lean the horizon {roll:+.0f} deg (roll).")
+            record.setdefault("values", {})["roll"] = roll
+        for note in notes:
             if note not in clip.intent:
                 clip.intent = (clip.intent + " " + note).strip()[:300]
-            record.setdefault("values", {})["hold"] = True
+        if op.planet:
+            from editz.edit import PlanetIntro
+            intro = PlanetIntro(hold_s=evaluate(op.hold_s, scoped), unroll_s=evaluate(op.unroll_s, scoped))
+            clip.planet = intro
+            record.setdefault("values", {})["planet"] = intro.model_dump(mode="json")
     elif op.op == "add_cue":
         at, dur = evaluate(op.at, scoped), evaluate(op.dur, scoped)
         text = params[op.text_param]

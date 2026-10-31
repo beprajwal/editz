@@ -1,0 +1,156 @@
+{
+ "bind": {
+  "a": "c02",
+  "b": "c03",
+  "c": "c04",
+  "d": "c05"
+ },
+ "diff": [
+  {
+   "after": {
+    "flash": false,
+    "glow": 0.0,
+    "grain": 0,
+    "push_in": 0.0,
+    "stack": [
+     {
+      "keyframes": [],
+      "params": {},
+      "ref": "flash@1#a336d919e2e5fd7857697c6329ceb23015af5472cec2dc688eebbea4b4453f8a"
+     }
+    ],
+    "vignette_pulse": false
+   },
+   "before": null,
+   "path": "clips.c03.effects"
+  },
+  {
+   "after": {
+    "asset": {
+     "keyframes": [],
+     "params": {
+      "direction": "right"
+     },
+     "ref": "whip@1#4d254dc90d363559830a80208075081f7d781824c46ab0c0bbfdcf211867f912"
+    },
+    "base": null,
+    "beats": 0.25,
+    "direction": "left",
+    "frames": null,
+    "type": "asset"
+   },
+   "before": null,
+   "path": "clips.c03.transition"
+  },
+  {
+   "after": {
+    "asset": {
+     "keyframes": [],
+     "params": {
+      "direction": "left"
+     },
+     "ref": "whip@1#4d254dc90d363559830a80208075081f7d781824c46ab0c0bbfdcf211867f912"
+    },
+    "base": null,
+    "beats": 0.25,
+    "direction": "left",
+    "frames": null,
+    "type": "asset"
+   },
+   "before": null,
+   "path": "clips.c04.transition"
+  },
+  {
+   "after": {
+    "asset": {
+     "keyframes": [],
+     "params": {
+      "direction": "right"
+     },
+     "ref": "whip@1#4d254dc90d363559830a80208075081f7d781824c46ab0c0bbfdcf211867f912"
+    },
+    "base": null,
+    "beats": 0.25,
+    "direction": "left",
+    "frames": null,
+    "type": "asset"
+   },
+   "before": null,
+   "path": "clips.c05.transition"
+  },
+  {
+   "added": [
+    {
+     "end_s": 10.0,
+     "gain_db": -3.0,
+     "start_s": 4.0
+    }
+   ],
+   "path": "music.duck"
+  }
+ ],
+ "ops": [
+  {
+   "index": 0,
+   "op": "add_effect",
+   "source": "recipe",
+   "targets": [
+    "clip:c03:effects"
+   ],
+   "values": {
+    "ref": "flash@1#a336d919e2e5fd7857697c6329ceb23015af5472cec2dc688eebbea4b4453f8a"
+   }
+  },
+  {
+   "index": 1,
+   "op": "set_transition",
+   "source": "recipe",
+   "targets": [
+    "clip:c03:transition"
+   ],
+   "values": {
+    "beats": 0.25,
+    "ref": "whip@1#4d254dc90d363559830a80208075081f7d781824c46ab0c0bbfdcf211867f912"
+   }
+  },
+  {
+   "index": 2,
+   "op": "set_transition",
+   "source": "recipe",
+   "targets": [
+    "clip:c04:transition"
+   ],
+   "values": {
+    "beats": 0.25,
+    "ref": "whip@1#4d254dc90d363559830a80208075081f7d781824c46ab0c0bbfdcf211867f912"
+   }
+  },
+  {
+   "index": 3,
+   "op": "set_transition",
+   "source": "recipe",
+   "targets": [
+    "clip:c05:transition"
+   ],
+   "values": {
+    "beats": 0.25,
+    "ref": "whip@1#4d254dc90d363559830a80208075081f7d781824c46ab0c0bbfdcf211867f912"
+   }
+  },
+  {
+   "index": 4,
+   "op": "duck",
+   "source": "recipe",
+   "targets": [],
+   "values": {
+    "end_s": 10.0,
+    "gain_db": -3.0,
+    "start_s": 4.0
+   }
+  }
+ ],
+ "span": {
+  "end_s": 10.0,
+  "start_s": 2.0
+ }
+}
