@@ -1,0 +1,35 @@
+{
+ "bind": {
+  "a": "c02"
+ },
+ "diff": [
+  {
+   "after": {
+    "hold_s": 0.4,
+    "unroll_s": 1.2
+   },
+   "before": null,
+   "path": "clips.c02.planet"
+  }
+ ],
+ "ops": [
+  {
+   "index": 0,
+   "op": "set_camera_hint",
+   "source": "recipe",
+   "targets": [
+    "clip:c02:camera"
+   ],
+   "values": {
+    "planet": {
+     "hold_s": 0.4,
+     "unroll_s": 1.2
+    }
+   }
+  }
+ ],
+ "span": {
+  "end_s": 4.0,
+  "start_s": 2.0
+ }
+}

@@ -14,6 +14,7 @@ def test_legacy_clip_digest_keeps_pre_library_shape():
     }))
     legacy = plan.model_dump(mode="json")
     for clip in legacy["clips"]:
+        clip.pop("planet")  # v0.8 little-planet intro: absent keeps the identity
         if clip["effects"]:
             clip["effects"].pop("stack")
         if clip["transition"]:

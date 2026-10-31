@@ -70,4 +70,72 @@ FORMATS: dict[str, dict] = {
     },
 }
 
-RECIPES: dict[str, dict] = {}
+RECIPES: dict[str, dict] = {
+    "speed-ramp-reveal": {
+        "title": "Speed-ramp reveal",
+        "description": "The first part of a clip plays slowly, then it rushes to the cut with a slow optical push: "
+                       "a reveal that lands on the beat. The cut does not move.",
+        "tags": ["ramp", "speed", "reveal", "slow-motion"], "moods": ["energetic", "cinematic"],
+        "params": {
+            "share": {"type": "number", "default": 0.4, "min": 0.2, "max": 0.6, "unit": "share",
+                      "doc": "share of the clip's reel time played slowly"},
+            "slow": {"type": "number", "default": 0.5, "min": 0.3, "max": 0.7, "doc": "the slow speed"},
+            "fast": {"type": "number", "default": 1.6, "min": 1.2, "max": 2.0, "doc": "the speed into the cut"},
+            "push": {"type": "number", "default": 0.06, "min": 0.0, "max": 0.15, "unit": "share"}},
+        "macro": {"slots": ["a"], "ops": [
+            {"op": "set_speed", "slot": "a", "segments": [
+                {"from": "in", "to": "in + share*dur*slow", "speed": "slow"},
+                {"from": "in + share*dur*slow", "to": "out", "speed": "fast"}]},
+            {"op": "set_camera_hint", "slot": "a", "push_in": "push"}]},
+    },
+    "match-cut-on-lean": {
+        "title": "Match cut on a lean",
+        "description": "Two moments of one ride joined by a quick whip while the horizon leans into the turn and "
+                       "levels out after it: the lean carries the eye across the cut.",
+        "tags": ["match-cut", "lean", "whip", "turn", "ride"], "moods": ["energetic", "adventurous"],
+        "params": {
+            "direction": {"type": "enum", "default": "right", "choices": ["left", "right"],
+                          "doc": "the whip's direction (the way the rider turns)"},
+            "lean": {"type": "number", "default": 10, "min": 4, "max": 20, "unit": "deg",
+                     "doc": "horizon roll into the cut"},
+            "beats": {"type": "number", "default": 0.25, "min": 0.125, "max": 0.5, "unit": "beats"}},
+        "requires": ["whip@1"],
+        "macro": {"slots": ["a", "b"], "ops": [
+            {"op": "set_camera_hint", "slot": "a", "roll": "lean"},
+            {"op": "set_camera_hint", "slot": "b", "roll": "-lean/2"},
+            {"op": "set_transition", "into_slot": "b", "use": {"ref": "whip@1", "params": {"direction": "$direction"}},
+             "beats": "beats"}]},
+    },
+    "tiny-planet-intro": {
+        "title": "Tiny-planet intro",
+        "description": "Open the reel on a little planet of the scene that unrolls into the clip's own view. "
+                       "Bind the first clip; best on a wide, open moment.",
+        "tags": ["tiny-planet", "intro", "hook", "360", "reveal"], "moods": ["playful", "cinematic", "adventurous"],
+        "params": {
+            "hold": {"type": "number", "default": 0.4, "min": 0.0, "max": 1.5, "unit": "s",
+                     "doc": "seconds the planet holds before it unrolls"},
+            "unroll": {"type": "number", "default": 1.4, "min": 0.6, "max": 3.0, "unit": "s",
+                       "doc": "seconds the unroll takes"}},
+        "macro": {"slots": ["a"], "ops": [
+            {"op": "set_camera_hint", "slot": "a", "planet": True, "hold_s": "min(hold, dur*0.3)",
+             "unroll_s": "max(0.2, min(unroll, dur*0.6))"}]},
+    },
+    "beat-drop-whip-montage": {
+        "title": "Beat-drop whip montage",
+        "description": "Four views of one ride whipped together on consecutive beats from the drop, alternating "
+                       "direction, with a flash on the drop clip. Bind four clips of the same source.",
+        "tags": ["drop", "whip", "montage", "beat", "fast"], "moods": ["energetic"],
+        "params": {"beats": {"type": "number", "default": 0.25, "min": 0.125, "max": 0.5, "unit": "beats"},
+                   "duck": {"type": "number", "default": -3, "min": -9, "max": 0, "unit": "db"}},
+        "requires": ["whip@1", "flash@1"],
+        "macro": {"slots": ["a", "b", "c", "d"], "ops": [
+            {"op": "add_effect", "slot": "b", "use": {"ref": "flash@1"}},
+            {"op": "set_transition", "into_slot": "b", "use": {"ref": "whip@1", "params": {"direction": "right"}},
+             "beats": "beats"},
+            {"op": "set_transition", "into_slot": "c", "use": {"ref": "whip@1", "params": {"direction": "left"}},
+             "beats": "beats"},
+            {"op": "set_transition", "into_slot": "d", "use": {"ref": "whip@1", "params": {"direction": "right"}},
+             "beats": "beats"},
+            {"op": "duck", "from": "start_b", "to": "end_d", "gain_db": "duck"}]},
+    },
+}
