@@ -168,6 +168,10 @@ class CodexRunner:
         self.prices = prices or {}
         self.auth = auth  # subscription | api_key | unknown (only subscription is $0)
 
+    def model_for(self, agent: str) -> str | None:
+        """[agents.<name>] codex_model; a dynamic role (x-<slug>) uses [roles] codex_model."""
+        return self.models.get(agent, self.models.get("roles") if agent.startswith("x-") else None)
+
     def run(self, call: AgentCall, workdir: Path) -> RunOutcome:
         import os
 
@@ -175,7 +179,7 @@ class CodexRunner:
         (workdir / "sandbox").mkdir(exist_ok=True)
         events = Events()
         env = dict(os.environ if self.environ is None else self.environ)
-        proc = run_process(argv(call, workdir, self.models.get(call.agent), self.exe), prompt(call), env,
+        proc = run_process(argv(call, workdir, self.model_for(call.agent), self.exe), prompt(call), env,
                            workdir / "sandbox", call.timeout_s, events.feed,
                            lambda why: close_session(workdir, call.session, why),
                            lambda: mark_grace(workdir, call.session))
@@ -184,7 +188,7 @@ class CodexRunner:
         tools = finish_session(call, workdir)
         events.usage.turns += 1
         text = "\n".join(events.texts)
-        model = self.models.get(call.agent) or "codex-default"
+        model = self.model_for(call.agent) or "codex-default"
         u = events.usage
         charge(u, self.auth, model, self.prices, call.max_usd, lost=proc.timed_out or not events.completed)
         how = {"cap": "usage unknown: charged the call's cap", "estimated": "cost estimated from [agents.prices]",

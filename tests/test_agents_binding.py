@@ -43,7 +43,7 @@ def test_kinds_are_registered_with_their_tools():
                          "role_plan_patch", "role_sfx_cues", "scout"]
     assert k["director"].tools == ("beats", "text_preview", "check_plan", "library_search", "library_show",
                                    "recipe_expand_preview", "asset_schema", "asset_draft", "asset_validate",
-                                   "asset_save", "asset_fork")
+                                   "asset_save", "asset_fork", "role_draft")
     assert k["scout"].tools == k["asset_review"].tools == ()
     assert [x.name for x in kinds_of("colorist")] == ["colorist_base", "colorist_look", "colorist_look_baseline"]
 

@@ -124,7 +124,7 @@ def reopen(cf: CallFile) -> RunContext:
     project = load_project(root.parent, str(root))
     cfg = Config.model_validate(sc["config"])
     return RunContext.reopen(project, cfg, RunOptions.from_json(sc["options"]), Path(sc["run_dir"]), sc["sources"],
-                             sc["platforms"], sc.get("aspects"), sc.get("outputs"))
+                             sc["platforms"], sc.get("aspects"), sc.get("outputs"), sc.get("role_agents"))
 
 
 class ServedCall:

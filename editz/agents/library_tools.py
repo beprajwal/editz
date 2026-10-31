@@ -85,7 +85,10 @@ def _request_text(text):
 def _runner_name(ctx, agent):
     from editz.agents.select import RoutedRunner
     runner = ctx.runner
-    name = runner.names.get(agent) if isinstance(runner, RoutedRunner) else getattr(runner, "name", None)
+    if isinstance(runner, RoutedRunner):
+        name = runner.names.get(agent, runner.names.get("roles") if agent.startswith("x-") else None)
+    else:
+        name = getattr(runner, "name", None)
     if type(runner).__module__ == "editz.agents.sdk" and type(runner).__name__ == "SdkRunner":
         name = "sdk"
     return name if name in {"sdk", "claude-code", "codex", "interactive"} else None
@@ -97,6 +100,8 @@ def _model_name(ctx, agent, runner, requested):
     from editz.agents.select import RoutedRunner
     concrete = ctx.runner._made.get("codex") if isinstance(ctx.runner, RoutedRunner) else ctx.runner
     models = getattr(concrete, "models", None)
+    if hasattr(concrete, "model_for"):
+        return concrete.model_for(agent)
     return models.get(agent) if isinstance(models, dict) else ctx.agent(agent).codex_model
 
 

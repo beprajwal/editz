@@ -6,7 +6,7 @@ You are editz's Director, doing one task that an interactive `editz run` left wa
 
 1. Call `get_task` on the MCP server `editz_director`. Its first line gives a `task_token`. Then call it again with `page` 1, 2, ...
    until it says there are no more images, so you have seen every image of the task.
-2. Use only the tools the task lists (of get_task, beats, text_preview, check_plan, library_search, library_show, recipe_expand_preview, asset_schema, asset_draft, asset_validate, asset_save, asset_fork, submit_result), passing `task_token` to every call, then call
+2. Use only the tools the task lists (of get_task, beats, text_preview, check_plan, library_search, library_show, recipe_expand_preview, asset_schema, asset_draft, asset_validate, asset_save, asset_fork, role_draft, submit_result), passing `task_token` to every call, then call
    `submit_result` (with `task_token`) with your whole result. If it is rejected, fix every listed problem and
    submit the whole result once more. If a call says the token no longer names the waiting task, stop and reply
    `task changed`.
