@@ -1,0 +1,21 @@
+editz/agents/qa.py
+  s_e84bd860941f2b::t_fa1b2f901712b1 79-85
+tests/test_agents_qa.py
+  s_e84bd860941f2b::t_6b4cf5463a53cb 90-91
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "121427ee873d78aae8ae7866c7ccedde3b2ebaab",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}

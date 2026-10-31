@@ -1,0 +1,29 @@
+.claude/agents/editz-cameraman.md
+  s_e84bd860941f2b::t_6c4bfbaf8a0058 78-79
+.codex/agents/editz-cameraman.toml
+  s_e84bd860941f2b::t_ce63da89cbb40c 76-77
+editz/agents/cameraman.py
+  s_e84bd860941f2b::t_15b4681ef11434 77-78
+editz/agents/prompts/cameraman.md
+  s_e84bd860941f2b::t_a3d227d9128cd9 31-32
+editz/agents/variety.py
+  s_e84bd860941f2b::t_35ce0a22ede721 44,134-136
+tests/snapshots/agents/cameraman.txt
+  s_e84bd860941f2b::t_e0ca0ce7d6799f 58-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "dc8a89d3a7157a72e5a1b7167ef80eaef1477ad5",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
