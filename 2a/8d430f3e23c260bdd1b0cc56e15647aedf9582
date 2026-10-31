@@ -1,0 +1,33 @@
+editz/reframe.py
+  s_e84bd860941f2b::t_8a38596bef8773 28-29,70-73,75-77,86,95,97,136-146,151-152,170-171
+editz/effects.py
+  s_e84bd860941f2b::t_b483244f9c24fd 10,31
+editz/edit.py
+  s_e84bd860941f2b::t_50ea526ff74bce 86-88,223-232,246
+editz/transitions.py
+  s_e84bd860941f2b::t_fd8519d78c7e7a 16,200,203
+editz/assetlib/plan.py
+  s_e84bd860941f2b::t_97078dd423173b 153-154
+CHANGELOG.md
+  s_e84bd860941f2b::t_21c49eb0943a8a 27-31
+editz/camera.py
+  s_e84bd860941f2b::t_e8ca548001c30c 23-28,38,46-49,100,196-198,202-239,253-261,263-264,266,273-281
+tests/test_planet.py
+  s_e84bd860941f2b::t_76b8efcd20aaf8 1-86
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "2a8d430f3e23c260bdd1b0cc56e15647aedf9582",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
