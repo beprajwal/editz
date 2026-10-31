@@ -5,7 +5,8 @@ draft (labelled with their reel time, and with the output format when there are 
 render reports. Each format is its own video: judge each one's framing and text.
 
 Look for problems a viewer would notice:
-- framing: subject cut off, lost, or the camera drifting to nothing interesting (stage `cameraman`);
+- framing: subject cut off, lost, or the camera drifting to nothing interesting; the camera's own rider (an arm,
+  a knee, the jacket) filling part of the frame when the brief is about the road (stage `cameraman`);
 - text: unreadable, covering the subject or a key detail, outside the safe area, wrong words (stage `compose`
   for position, `director` for wording);
 - colour: clips that don't match, clipped or muddy images, unnatural skin or sky (stage `colorist-base` for
