@@ -1,0 +1,69 @@
+.claude/agents/editz-director.md
+  s_e84bd860941f2b::t_31e5710f5d365d 4,11
+.codex/agents/editz-director.toml
+  s_e84bd860941f2b::t_c18654b98b1dc0 9
+config.toml
+  s_e84bd860941f2b::t_28ccac2b3b31f0 190,208-220
+editz/agents/binding.py
+  s_e84bd860941f2b::t_56d5fb30e818a4 25,101-105
+editz/agents/codex.py
+  s_e84bd860941f2b::t_ade03e1eab643d 171-174,182,191
+editz/agents/context.py
+  s_e84bd860941f2b::t_4ed6bcf29a4488 136,190,195-196,203-205,214-217,226-227,233-234,239,245
+editz/agents/director.py
+  s_e84bd860941f2b::t_64d0b6f45cc751 218-219,307-312,334,341,353-355
+editz/agents/library_tools.py
+  s_e84bd860941f2b::t_a3917c091a335f 44-47,59-60
+editz/agents/orchestrator.py
+  s_f4a438c914c462::t_361a414e0f5e08 3-10,27,30,80,98-100,153-155,165-175,177-255,308-311,339,460,462,588-590,596-599,612,617,622-623,850-851
+editz/agents/review.py
+  s_e84bd860941f2b::t_b4728fd861f96f 76-96,99,123,144
+editz/agents/roles.py
+  s_e84bd860941f2b::t_65d2f2bbce3c66 8,11,15,21,35-38,189-197,278-734
+editz/agents/select.py
+  s_e84bd860941f2b::t_ada600f660dc1d 24,134-136,159,185
+editz/agents/served.py
+  s_e84bd860941f2b::t_0ef19ace78245c 127
+editz/agents/tools.py
+  s_f4a438c914c462::t_dd337106ff413e 323-324,332,335-336
+editz/assetlib/plan.py
+  s_e84bd860941f2b::t_fcc6cc7ec82d2c 84
+editz/cli_agents.py
+  s_e84bd860941f2b::t_8360f8eb6f14bc 4,14,45-46,185-186
+editz/config.py
+  s_e84bd860941f2b::t_ad0931994662fa 332,448-475,503
+editz/edit.py
+  s_e84bd860941f2b::t_1823ea74d90076 449,454-456
+tests/test_agents_binding.py
+  s_f4a438c914c462::t_ef2a7f63eacf1b 44-45
+tests/test_agents_interactive.py
+  s_e84bd860941f2b::t_f6ec61173431fc 116-117
+tests/test_agents_roles_director.py
+  s_e84bd860941f2b::t_65de4cc6dff5a0 1-157
+tests/test_agents_roles_hooks.py
+  s_e84bd860941f2b::t_49fa393403e703 1-169
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "98c34b023d6d8c22e58a8f94d6c0e27e4f4c2cbb",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    },
+    "s_f4a438c914c462": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "a1d620ca-4ac7-4222-b50b-b9edd15a9c04",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
