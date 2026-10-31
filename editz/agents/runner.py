@@ -195,9 +195,11 @@ def tool_schema(model: type[BaseModel]) -> dict:
 class Submission(Generic[T]):
     """The submit_result tool for one stage call: strict validation, then the stage's checks."""
 
-    def __init__(self, model: type[T], check: Callable[[T], list[str]] | None = None):
+    def __init__(self, model: type[T], check: Callable[[T], list[str]] | None = None,
+                 max_attempts: int = MAX_SUBMISSIONS):
         self.model = model
         self.check = check or (lambda _: [])
+        self.max_attempts = max_attempts
         self.accepted: T | None = None
         self.attempts = 0
         self.errors: list[str] = []
@@ -206,7 +208,7 @@ class Submission(Generic[T]):
     def handle(self, args: dict) -> ToolResult:
         if self.accepted is not None:
             return ToolResult("already accepted; end your turn now")
-        if self.attempts >= MAX_SUBMISSIONS:
+        if self.attempts >= self.max_attempts:
             return ToolResult("no submissions left; end your turn now", is_error=True)
         self.attempts += 1
         self.raw = args
@@ -221,11 +223,13 @@ class Submission(Generic[T]):
             return ToolResult("accepted. End your turn now; do not call any more tools.")
         errors = [scrub(e) for e in errors]
         self.errors = errors
-        if self.attempts >= MAX_SUBMISSIONS:
+        if self.attempts >= self.max_attempts:
             return ToolResult("rejected again; no submissions left. End your turn now.\n- " + "\n- ".join(errors),
                               is_error=True)
+        left = self.max_attempts - self.attempts
+        note = "this is your last attempt" if left == 1 else f"{left} attempts left"
         return ToolResult("rejected. Fix every problem below and call submit_result again with the whole "
-                          "corrected result (this is your last attempt):\n- " + "\n- ".join(errors), is_error=True)
+                          f"corrected result ({note}):\n- " + "\n- ".join(errors), is_error=True)
 
     def tool(self, description: str) -> ToolSpec:
         return ToolSpec(SUBMIT, description, tool_schema(self.model), self.handle)
@@ -255,6 +259,7 @@ class AgentRequest(Generic[T]):
     max_tokens: int = 0  # per session (0: no cap); enforced by the claude-code and codex runners
     scope: dict | None = None  # the run the call belongs to (RunContext.scope())
     max_sessions: int = MAX_SESSIONS
+    max_submissions: int = MAX_SUBMISSIONS
 
     def prompt_images(self) -> int:
         return sum(isinstance(b, ImageBlock) for b in self.content)
@@ -294,7 +299,7 @@ def run_agent(req: AgentRequest[T], runner: AgentRunner, ledger: Ledger, workdir
     """Run the request (at most two sessions) and return the accepted output, or raise AgentFailed."""
     if req.prompt_images() > req.max_images:
         raise AgentFailed(f"{req.agent}: {req.prompt_images()} prompt images exceed max_images={req.max_images}")
-    sub: Submission[T] = Submission(req.output, req.check)
+    sub: Submission[T] = Submission(req.output, req.check, req.max_submissions)
     submit = sub.tool(req.submit_help)
     key = req.key()
     last = None
@@ -324,7 +329,7 @@ def run_agent(req: AgentRequest[T], runner: AgentRunner, ledger: Ledger, workdir
             cap = (f"token cap ({call.max_tokens} tokens)" if last.subtype == "error_max_tokens"
                    else f"budget (${call.max_usd:.2f})")
             raise AgentFailed(f"{req.agent}: the call hit its {cap} before submitting")
-        if sub.attempts >= MAX_SUBMISSIONS:
+        if sub.attempts >= sub.max_attempts:
             break
     detail = "; ".join(sub.errors) if sub.errors else (last.error or f"ended with {last.subtype}") if last else ""
     raise AgentFailed(f"{req.agent}: no valid result after {sessions} sessions: {detail}")

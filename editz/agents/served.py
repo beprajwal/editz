@@ -137,7 +137,7 @@ class ServedCall:
         self.bound = bind(self.ctx, tctx, Binding.from_json(self.cf.binding))
         from editz.agents.library_tools import bind_provenance
         bind_provenance(self.ctx, self.bound, self.cf)
-        self.sub = Submission(self.bound.output, self.bound.check)
+        self.sub = Submission(self.bound.output, self.bound.check, self.bound.submissions)
         self.replayed = 0
         specs = [*self.bound.tools, self.sub.tool(self.cf.submit_help)]
         self.tools: dict[str, ToolSpec] = {t.name: t for t in specs if t.name in self.cf.tools}

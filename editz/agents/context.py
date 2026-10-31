@@ -237,6 +237,7 @@ class RunContext:
         req = self.request(agent, prompt, stage, reel, content, b.output, submit_help, tools=b.tools, check=b.check,
                            budget=budget)
         req.binding, req.scope = binding, self.scope()
+        req.max_submissions = b.submissions
         from editz.agents.library_tools import bind_provenance
         bind_provenance(self, b, req)
         return req, b
