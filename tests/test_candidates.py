@@ -39,6 +39,15 @@ def test_golden_hour_falls_back_to_frames():
     assert golden_hour(Telemetry(fix=(1, 1)), _fs(0.05, 0.9), w, CandidatesConfig())[0] is False  # too bright
 
 
+def test_midday_by_the_camera_clock_is_never_golden_hour():
+    """#46: midday footage with a yellow jacket and a beige tank read as warm golden light (38 of 40 candidates)."""
+    w = Window(0, 4, 2, 1)
+    assert golden_hour(Telemetry(), _fs(0.05, 0.4), w, CandidatesConfig(), local_hour=13.8) == (False, "clock", None)
+    assert golden_hour(Telemetry(), _fs(0.05, 0.4), w, CandidatesConfig(), local_hour=18.2) == (True, "frames", None)
+    tel = Telemetry(fix=(27.7172, 85.3240), utc_mid=SUNSET_KTM_MS / 1000)  # GPS sun wins over the clock
+    assert golden_hour(tel, _fs(0, 0.5), w, CandidatesConfig(), local_hour=12.0)[1] == "sun"
+
+
 def test_moment_times():
     assert moment_times(Window(4, 8, 5.5, 1)) == [4.6, 7.4]
     assert moment_times(Window(0, 2, 1, 1)) == [1.7]

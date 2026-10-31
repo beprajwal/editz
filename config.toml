@@ -32,6 +32,7 @@ gl = "xvfb"                # "xvfb" (GLX on a virtual X server) or "egl" (surfac
 # content_type = "auto"      # auto | travel | action (auto: GPS speed / gyro variance thresholds below)
 # action_speed_mps = 3.0
 # action_gyro_var = 0.5
+# action_gyro_sustained = 0.2 # calmest 10% of seconds still turning this fast (rad/s): a vehicle mount -> action
 # min_len_s = 2.0
 # max_len_s = 8.0
 # smooth_s = 3

@@ -23,9 +23,22 @@ def classify(tel: Telemetry, cfg: CandidatesConfig) -> tuple[str, str]:
         return "action", f"median speed {tel.median_speed:.1f} m/s >= {cfg.action_speed_mps:g}"
     if tel.gyro_var is not None and tel.gyro_var >= cfg.action_gyro_var:
         return "action", f"gyro variance {tel.gyro_var:.2f} >= {cfg.action_gyro_var:g}"
+    sustained = sustained_motion(tel)
+    if sustained is not None and sustained >= cfg.action_gyro_sustained:
+        return "action", (f"sustained motion: the calmest 10% of seconds still turn at {sustained:.2f} rad/s "
+                          f">= {cfg.action_gyro_sustained:g} (a vehicle mount)")
     speed = "n/a" if tel.median_speed is None else f"{tel.median_speed:.1f} m/s"
     var = "n/a" if tel.gyro_var is None else f"{tel.gyro_var:.2f}"
-    return "travel", f"median speed {speed}, gyro variance {var}: below action thresholds"
+    calm = "n/a" if sustained is None else f"{sustained:.2f}"
+    return "travel", (f"median speed {speed}, gyro variance {var}, sustained motion {calm}: below action "
+                      "thresholds")
+
+
+def sustained_motion(tel: Telemetry) -> float | None:
+    """10th percentile of the per-second gyro RMS (rad/s): how much the calmest seconds still move."""
+    if tel.gyro_rms is None or len(tel.gyro_rms) < 10:
+        return None
+    return float(np.percentile(tel.gyro_rms, 10))
 
 
 def effective_weights(weights: Weights, available: set[str]) -> dict[str, float]:

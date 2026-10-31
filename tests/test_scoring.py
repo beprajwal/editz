@@ -24,6 +24,19 @@ def test_classify():
     assert classify(Telemetry(median_speed=9.0), CandidatesConfig(content_type="travel"))[0] == "travel"
 
 
+def test_a_vehicle_mount_is_action_by_sustained_motion():
+    """#46: the owner's motorbike rides (no GPS): gyro variance 0.20 / 0.08 but the calmest seconds still turn at
+    0.30 / 0.26 rad/s. A handheld shot with still moments stays travel."""
+    rng = np.random.default_rng(1)
+    ride = Telemetry(gyro_rms=rng.uniform(0.26, 0.55, 88), gyro_var=0.08)
+    kind, reason = classify(ride, CFG)
+    assert kind == "action" and "sustained motion" in reason
+    handheld = Telemetry(gyro_rms=np.r_[np.full(30, 0.03), rng.uniform(0.2, 0.9, 60)], gyro_var=0.15)
+    kind, reason = classify(handheld, CFG)
+    assert kind == "travel" and "sustained motion 0.03" in reason
+    assert classify(Telemetry(gyro_rms=np.full(5, 0.5)), CFG)[0] == "travel"  # too short to tell
+
+
 def test_effective_weights_drop_missing_signals():
     w = effective_weights(CFG.travel, {"scene", "look", "gyro", "speed"})
     assert w == pytest.approx({"gyro": 0.15, "speed": 0.15, "scene": 0.30, "look": 0.40})

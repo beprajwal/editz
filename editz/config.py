@@ -78,6 +78,10 @@ class CandidatesConfig(BaseModel):
     content_type: Literal["auto", "travel", "action"] = "auto"
     action_speed_mps: float = Field(3.0, gt=0)  # median GPS speed at or above this -> action
     action_gyro_var: float = Field(0.5, gt=0)  # variance of |gyro| (rad/s)^2 at or above this -> action
+    # sustained motion: even the calmest tenth of the seconds turns at least this fast (rad/s, per-second RMS) ->
+    # action. A vehicle mount never stops vibrating (the owner's motorbike rides: 0.26 / 0.30, gyro variance only
+    # 0.08 / 0.20, #46); a handheld or tripod shot has still seconds.
+    action_gyro_sustained: float = Field(0.2, gt=0)
     top_n: int = Field(40, ge=1)
     min_len_s: float = Field(2.0, gt=0)
     max_len_s: float = Field(8.0, gt=0)
