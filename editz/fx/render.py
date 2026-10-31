@@ -118,13 +118,13 @@ def _graphic_fonts(template, cfg):
     return None
 
 
-def _graphic_svg(template, values, fonts):
+def _graphic_svg(template, values, fonts, size=None):
     from editz.graphics import Telemetry, canvas, filled_svg, resolve_params as graphic_params
     class ShapeFonts:
         def family(self, role):
             return "editz-preview"
     env = graphic_params(template, values, Telemetry.sample(), fonts or ShapeFonts())
-    size = canvas(template, env)
+    size = size or canvas(template, env)
     return filled_svg(template, env, size), size
 
 
@@ -256,8 +256,6 @@ def prepare_asset(manifest, payload, cfg, params=None):
                          payload["template.json"].decode(), "user")
         fonts = _graphic_fonts(template, cfg)
         _graphic_svg(template, values, fonts)
-        if any(spec.animatable for spec in manifest.params.values()):
-            raise RenderError("keyframed SVG templates require the v0.8 animation renderer")
         parsed = (template, fonts)
         estimate = CostEstimate(cost_class=1, est_ms_per_frame_1080=max(1., manifest.cost.est_ms_per_frame_1080))
     else:
@@ -352,18 +350,28 @@ def _lines(manifest, payload, values, context, parsed, directory, run, cfg):
     elif manifest.engine == "graph":
         lines = compile_graph(parsed, values, context, [f"r{i}" for i in range(inputs)], "out", "preview")
     elif manifest.engine == "svg":
-        from editz.graphics import render_png
+        from editz.edit import Graphic
+        from editz.graphics import _interp_params, render_png
         template, fonts = parsed
-        svg, size = _graphic_svg(template, values, fonts)
+        # v2 (#87): a keyframed template renders one PNG per frame (on one canvas), else a single PNG
+        times = [i / context.fps for i in range(context.frames + 1)] if template.spec.keyframes else [0.0]
+        stub = Graphic(template="preview", start_s=0, end_s=1)
+        envs = [_interp_params(stub, t, values, template.spec.keyframes) for t in times]
+        sized = [_graphic_svg(template, env, fonts) for env in envs]
+        size = tuple(max(c) for c in zip(*(sz for _, sz in sized)))
         zoom = min(context.width / 1080, context.width / size[0], context.height / size[1])
-        if fonts is not None:
-            png = render_png(svg, zoom, fonts)
-        else:
-            import resvg_py
-            png = bytes(resvg_py.svg_to_bytes(svg_string=svg, zoom=zoom, skip_system_fonts=True))
-        if len(png) > cfg.max_video_bytes:
-            raise RenderError("graphic PNG exceeds its cap")
-        (directory / "graphic.png").write_bytes(png)
+        total = 0
+        for i, env in enumerate(envs):
+            svg, _ = _graphic_svg(template, env, fonts, size)
+            if fonts is not None:
+                png = render_png(svg, zoom, fonts)
+            else:
+                import resvg_py
+                png = bytes(resvg_py.svg_to_bytes(svg_string=svg, zoom=zoom, skip_system_fonts=True))
+            total += len(png)
+            if total > cfg.max_video_bytes:
+                raise RenderError("graphic PNG exceeds its cap")
+            (directory / ("graphic.png" if len(envs) == 1 else f"graphic-{i:05d}.png")).write_bytes(png)
         lines = ["[1:v]format=rgba[graphic]",
                  "[r0][graphic]overlay=x=(main_w-overlay_w)/2:y=(main_h-overlay_h)/2:shortest=1,format=yuv420p[out]"]
     elif manifest.engine == "xfade-expr":
@@ -473,7 +481,10 @@ def render_asset(manifest, payload, workdir, *, config=None, params=None, run=ru
     if manifest.kind == "transition" and not baseline and not whip_base:
         args += ["-threads", "1", "-i", str(refs.b)]
     elif manifest.engine == "svg" and not baseline:
-        args += ["-loop", "1", "-framerate", str(context.fps), "-i", str(directory / "graphic.png")]
+        if (directory / "graphic.png").exists():
+            args += ["-loop", "1", "-framerate", str(context.fps), "-i", str(directory / "graphic.png")]
+        else:
+            args += ["-framerate", str(context.fps), "-i", str(directory / "graphic-%05d.png")]
     args += ["-filter_complex", ";".join(lines), "-map", "[out]", "-an", "-frames:v", str(context.frames + 1),
              "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0", "-threads", "1",
              "-pix_fmt", "yuv420p", "-video_track_timescale", "90000", "-fs", str(cfg.max_video_bytes), str(video)]

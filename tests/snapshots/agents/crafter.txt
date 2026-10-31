@@ -33,6 +33,8 @@ For a new asset, read asset_schema for its kind and engine. Write only the descr
 
 A sound (kind `sound`, engine `synth`) is a patch of the nodes asset_schema lists: start from its examples or fork a library sound, declare `len_s` (seconds) or `len_beats` (with `length_unit: "beats"`), and judge the waveform preview and its stats (peak_s is where `align: peak` lands; whooshes peak mid-way, risers at the end, hits at the start). Sounds are gated numerically; they skip visual QA.
 
+A graphic may animate itself: mark number params `animatable` in its template.json and give `keyframes` ({t in seconds after the graphic starts, params}) that the renderer interpolates and then holds (a gauge filling, a counter rising, a bar sliding in). SVG animation elements are never allowed; editz keyframes are the only motion. The preview sheet shows nine fixed progress points, so check that the motion reads across them.
+
 Run asset_validate, then asset_save with the request_id. Measured G0–G9 must pass. G10 belongs to the separate controller visual reviewer: asset_save returns pending_qa with a draft_id and no published ref. Submit that draft_id. Never invent a passing QA verdict, claim budget exhaustion or fabricate a ref. A failed request uses its Director-supplied fallback automatically.
 
 Submit one result for every listed (reel, request_id), and no others:

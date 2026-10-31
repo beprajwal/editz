@@ -75,9 +75,18 @@ class ParamSpec(BaseModel):
     font: Literal["display", "body"] | None = None  # text/number: measure `<name>_w` with this font
     size: Annotated[float, Field(gt=0, le=400)] = 48.0  # ... at this font size (px)
     box: Annotated[float, Field(gt=0, le=2000)] = 160.0  # route: the path fits a box this many px square
+    animatable: bool = False  # number: the template's (or a plan's) keyframes may animate it (v2, #87)
 
 
 Expr = Annotated[str, StringConstraints(max_length=200)]
+
+
+class TemplateKeyframe(BaseModel):
+    model_config = ConfigDict(extra="forbid", strict=True)
+
+    t: Annotated[float, Field(ge=0, le=MAX_SEQUENCE_S)]
+    params: Annotated[dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")],
+                           Annotated[float, Field(ge=-1e6, le=1e6)]], Field(min_length=1, max_length=20)]
 
 
 class TemplateSpec(BaseModel):
@@ -93,6 +102,12 @@ class TemplateSpec(BaseModel):
     anchor: Anchor = "center"
     params: Annotated[dict[Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9_]{0,31}$")], ParamSpec],
                       Field(max_length=20)] = {}
+    # v2 (#87): the template's own animation: animatable number params at t seconds after the graphic starts,
+    # interpolated linearly, then held. A plan graphic's own `keyframes` replace these.
+    keyframes: Annotated[list["TemplateKeyframe"], Field(max_length=20)] = []
+
+
+TemplateSpec.model_rebuild()
 
 
 @dataclass(frozen=True)
@@ -143,6 +158,19 @@ def _load(name: str, svg_text: str, manifest: str, origin: str) -> Template:
         raise GraphicsError(f"{name}.json: {'.'.join(str(x) for x in err['loc'])}: {err['msg']}") from e
     if spec.name != name:
         raise GraphicsError(f"{name}.json names itself {spec.name!r}")
+    times = [k.t for k in spec.keyframes]
+    if any(b <= a for a, b in zip(times, times[1:])):
+        raise GraphicsError(f"{name}.json: keyframe times must strictly increase")
+    for k in spec.keyframes:
+        for pname, value in k.params.items():
+            ps = spec.params.get(pname)
+            if ps is None or ps.type != "number" or not ps.animatable:
+                raise GraphicsError(f"{name}.json: keyframes may only animate animatable number params ({pname})")
+            if (ps.minimum is not None and value < ps.minimum) or (ps.maximum is not None and value > ps.maximum):
+                raise GraphicsError(f"{name}.json: keyframe value {value:g} for {pname} is outside its bounds")
+    for pname, ps in spec.params.items():
+        if ps.animatable and ps.type != "number":
+            raise GraphicsError(f"{name}.json: only number params are animatable ({pname})")
     try:
         svg = sanitize(svg_text)
     except SvgError as e:
@@ -517,9 +545,14 @@ class Overlay:
         return self.x, self.y, self.x + self.w, self.y + self.h
 
 
-def _interp_params(g: Graphic, t: float, base: dict) -> dict:
+def keyframes_of(g: Graphic, tpl: "Template") -> list:
+    """The graphic's own keyframes, else its template's (v2)."""
+    return list(g.keyframes) or list(tpl.spec.keyframes)
+
+
+def _interp_params(g: Graphic, t: float, base: dict, kfs=None) -> dict:
     """Params at t s after the start: keyframe numbers interpolated linearly, other values held."""
-    kfs = g.keyframes
+    kfs = g.keyframes if kfs is None else kfs
     out = dict(base)
     prev = None
     for k in kfs:
@@ -542,14 +575,15 @@ def render_graphic(index: int, g: Graphic, lib: Library, fonts: GraphicFonts, fr
                    choose_anchor=None) -> Overlay:
     """Render one plan graphic for one format into out_dir. choose_anchor(size) -> anchor, for `auto`."""
     tpl = lib.get(g.template)
-    if g.keyframes or g.animation == "pop":
+    kfs = keyframes_of(g, tpl)
+    if kfs or g.animation == "pop":
         dur = min(g.end_s - g.start_s, MAX_SEQUENCE_S)
-        span = max([k.t for k in g.keyframes] + ([POP_S] if g.animation == "pop" else []))
+        span = max([k.t for k in kfs] + ([POP_S] if g.animation == "pop" else []))
         n = max(1, min(math.ceil(min(span, dur) * fps) + 1, math.ceil(dur * fps)))
         times = [i / fps for i in range(n)]
     else:
         times = [0.0]
-    envs = [resolve_params(tpl, _interp_params(g, t, g.params), tel, fonts) for t in times]
+    envs = [resolve_params(tpl, _interp_params(g, t, g.params, kfs), tel, fonts) for t in times]
     size = tuple(max(c) for c in zip(*(canvas(tpl, e) for e in envs)))  # one canvas for the whole sequence
     zoom = frame_scale(frame) * g.scale
     fit = min(1.0, (rect.width - 2 * MARGIN * min(frame)) / (size[0] * zoom),
