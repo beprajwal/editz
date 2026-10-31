@@ -1,0 +1,116 @@
+tests/security/test_tier2_ast.py
+  s_e84bd860941f2b::t_a4581040d14336 1-182
+container/fx/Containerfile
+  s_e84bd860941f2b::t_751e8b82c814b5 1-26
+container/fx/requirements.txt
+  s_e84bd860941f2b::t_3a3b4007f2fd39 1-80
+tests/conftest.py
+  s_e84bd860941f2b::t_97c92e0338db67 24-35
+editz/tier2/__init__.py
+  s_e84bd860941f2b::t_1613f8f351e880 1-7
+editz/tier2/astcheck.py
+  s_e84bd860941f2b::t_bf90de3c71f1bc 198-204
+  s_e84bd860941f2b::t_76d0f2b74b5c04 1-197
+editz/doctor.py
+  s_e84bd860941f2b::t_9ede8b4c1b4fa4 10,271-292
+tests/test_packaging.py
+  s_e84bd860941f2b::t_40c9a885d63c2d 22-24
+docs/superpowers/specs/2026-10-20-generative-library-design.md
+  s_e84bd860941f2b::t_088c9591626117 550,565,595,760-766
+editz/config.py
+  s_e84bd860941f2b::t_625617f5f3e640 447-463,491
+editz/tier2/sandbox.py
+  s_e84bd860941f2b::t_f4f8489f910071 1-171,177,179-315
+  s_e84bd860941f2b::t_25d2270cd7adfa 172-176,178
+tests/tier2/test_tier2_sandbox.py
+  s_e84bd860941f2b::t_ce18aa2a1771ce 279-280,281-282
+  s_e84bd860941f2b::t_c9d5e9b5616f13 1-278,1-280
+  s_e84bd860941f2b::t_ffd3bbf6fa2176 281-282
+pyproject.toml
+  s_e84bd860941f2b::t_b54e471247d2da 60-62,73
+config.toml
+  s_e84bd860941f2b::t_3241d98de9c938 208-221
+container/fx/fxhost.py
+  s_e84bd860941f2b::t_b04a33ed182420 1-535,1-11,13-32,34-44,46-72,84-85,87-109,111-232,234-262,264-266,269,272-273,275,277,279-363,374-535
+  s_e84bd860941f2b::t_87a4818986a8a1 536-543
+  s_e84bd860941f2b::t_745caf20f3387f 12,33,45,73-83,86,110,233,263,267-268,270-271,274,276,278,364-373
+docs/tier2-sandbox.md
+  s_e84bd860941f2b::t_b455fe65c9a750 1-89
+  s_e84bd860941f2b::t_4ba0e778a92828 90-147
+editz/cli.py
+  s_e84bd860941f2b::t_d066419dc9a96c 25,144-146,148,150-151,179-208,269-270,273-274
+README.md
+  s_e84bd860941f2b::t_3e36f7e28820cc 71
+tests/tier2/test_tier2_harness.py
+  s_e84bd860941f2b::t_560faee6833d98 33-34,37-42,49-50,55,57,59-60,65,67,71-178
+  s_e84bd860941f2b::t_d456bfffde5de1 1-32,35-36,43-48,51-54,56,58,61-64,66,68-70
+  s_e84bd860941f2b::t_50e9bcb8ac1ee2 179-235
+tests/tier2/test_tier2_authoring.py
+  s_e84bd860941f2b::t_5986db270e77bc 1-167
+  s_e84bd860941f2b::t_a8a4c28edaf28c 168-175
+editz/tier2/runner.py
+  s_e84bd860941f2b::t_14f820602d3d2f 1-6,8-15,17,19-26,28-38,40-91,93-100,106,109,112-113,120-125,242-269,287,298,300,308-309,313-314,316,323,342,353,386,395,408-412,419-426,429-434,442,446-449,465-466,468-484
+  s_e84bd860941f2b::t_e6aaf7166de768 7,16,18,27,92,101-105,107-108,110-111,114-119,126-241,270-286,288-297,299,301,303-304,306-307,310-312,315,317-322,324-341,343-352,354-385,387-394,396-407,413-418,427-428,435-441,443-445,450-464,467
+  s_e84bd860941f2b::t_af382ae31df887 39,302,305
+tests/tier2/test_tier2_runner.py
+  s_e84bd860941f2b::t_83b12129f2ea24 1-208
+editz/tier2/reel.py
+  s_e84bd860941f2b::t_af7720d5f6d00a 1-121
+tests/tier2/test_tier2_reel.py
+  s_e84bd860941f2b::t_da39314f79ec52 1-95
+  s_e84bd860941f2b::t_9c76c9c9ca18ba 96-120
+.claude/agents/editz-crafter.md
+  s_e84bd860941f2b::t_eba468cbe1be6e 52
+.codex/agents/editz-crafter.toml
+  s_e84bd860941f2b::t_2969f8eef4cc07 50
+editz/agents/asset_review.py
+  s_e84bd860941f2b::t_9c1b3ce17b1f60 96-97
+editz/agents/context.py
+  s_e84bd860941f2b::t_07f483146c1eb6 102,113,146-147
+editz/agents/crafter.py
+  s_e84bd860941f2b::t_50cfd228cfbd1f 351-353,521-525
+editz/agents/library_tools.py
+  s_e84bd860941f2b::t_5e324299d67247 21-22,31-38,40-45,147
+editz/agents/prompts/crafter.md
+  s_e84bd860941f2b::t_16031437f1a4a6 5
+editz/assetlib/authoring.py
+  s_e84bd860941f2b::t_0d295d461d2522 31,35-37,58,67-73,152-179,184-187,247-258,290-293,388-393,411,420-423,447,451-452,475-476,680-683,695-698,753,756-758,770-771
+editz/assetlib/expand.py
+  s_e84bd860941f2b::t_554abc09436b70 191-193
+editz/assetlib/rendering.py
+  s_e84bd860941f2b::t_9480b61859946e 96-97,199-201
+editz/assetlib/store.py
+  s_e84bd860941f2b::t_a3b75d4914398d 273,394-396
+editz/cli_agents.py
+  s_e84bd860941f2b::t_2c33bb879eb9d0 43,66,105,214-215,226,233,249,267-270
+editz/cli_library.py
+  s_e84bd860941f2b::t_1cbcc45cdce8d7 32-36
+editz/compose.py
+  s_e84bd860941f2b::t_c452ba0e8186a1 75-98,365,419,434-439,453-461,506,548-551
+editz/fx/render.py
+  s_e84bd860941f2b::t_6fb710429ed4c7 42-44,65,70,247-249,268-328,444-450,585-594
+editz/fx/validation.py
+  s_e84bd860941f2b::t_50e88eac670b49 153-158,174-175,178-180,198,244-248,281
+scripts/ci-local.sh
+  s_e84bd860941f2b::t_8b7600af3e9c02 3,6-7,16-17,27,30,34,128-132,161-195
+tests/test_binary.py
+  s_e84bd860941f2b::t_f581b862c99ac9 156-163
+tests/test_ci_local.py
+  s_e84bd860941f2b::t_0097901c7414bf 70,74,92,151-168
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "45272772a4ca32b683bac43710fc49c4e7187c87",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
