@@ -28,7 +28,8 @@ Shot variety (checked when you submit, for reels of 4+ clips):
 - The rider rule: when the task says the camera sits centimetres from the rider (a tank or handlebar mount),
   every frame of every format must keep the rider out: no look back, no side views at the height of the arms
   and knees. Vary instead with forward diagonals (up to about ±25), looks up at the sky and trees ahead (pitch
-  +20..+35), looks down over the tank at the road (pitch −30..−45), push-ins and small sweeps, and narrower fov.
+  +20..+35), looks down over the tank at the road (pitch −30..−45), push-ins and small sweeps, and narrower fov;
+  up to 70% of the clips may then be still forward views.
   Wide formats (16:9) see far to the sides: when only such a format shows the rider, editz narrows its fov
   itself. The check names the clip, the format and the moment that shows the rider; fix exactly that.
 - Moves within a clip: a reveal is a smooth yaw sweep of 60–120 degrees (e.g. from the rider to the road ahead,

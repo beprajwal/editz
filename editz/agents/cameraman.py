@@ -74,7 +74,8 @@ def run_cameraman(ctx: RunContext, reel: int, plan: ReelPlan, stitched: dict[str
               "loses the subject.") if len(formats) > 1 else ""
     n = len(plan.clips)
     variety = (f" Shot variety is checked (relative to each clip's forward_yaw): at least {min_classes(n)} kinds of "
-               "angle, no more than half static forward views, at least one moving reveal, no two consecutive "
+               f"angle, no more than {'70%' if avoid else 'half'} static forward views, at least one moving reveal, "
+               "no two consecutive "
                f"near-identical views; the hook clip {plan.clips[0].id} must move in its first second."
                if n >= VARIETY_MIN_CLIPS else "")
     bike = (" Clips with `bike_forward_stitched` have a measured direction of travel (it drifts within the clip): "
