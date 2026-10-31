@@ -302,6 +302,7 @@ def test_only_plan_caused_audio_errors_are_plan_problems(tmp_path: Path, monkeyp
     cfg = cfg_for(tmp_path)
     project, _ = reel(tmp_path, CLIPS, cfg)
     monkeypatch.setattr(compose_mod, "render_bed", broken)
+    monkeypatch.setattr(compose_mod, "render_mix", broken)  # clip b's ramp gets an automatic riser
     with pytest.raises(ComposeError) as e:
         run_compose(project, 1, cfg)
     assert isinstance(e.value, PlanProblem) is plan_problem

@@ -27,6 +27,7 @@ def test_compose_and_export_share_pinned_plan_and_filter_digest(tmp_path, monkey
     warm = stored(kind="filter")
     install(monkeypatch, warm)
     cfg = cfg_for(tmp_path)
+    cfg.sfx.auto = "off"  # Library.get is stubbed with these assets only (the click track has a "drop")
     cfg.paths.library_dir = tmp_path / "assets"
     clips = [{"id": "a", "source": SID, "frames": [0, 20]},
              {"id": "b", "source": SID, "frames": [40, 60]}]
@@ -58,6 +59,7 @@ def test_custom_transition_and_clip_effect_execute_together(tmp_path, monkeypatc
     cross = stored("cross", "transition", graph)
     install(monkeypatch, tone, cross)
     cfg = cfg_for(tmp_path)
+    cfg.sfx.auto = "off"  # Library.get is stubbed with these assets only (the click track has a "drop")
     cfg.paths.library_dir = tmp_path / "assets"
     clips = [{"id": "a", "source": SID, "frames": [0, 20], "effects": {"stack": [{"ref": "warm@1"}]}},
              {"id": "b", "source": SID, "frames": [40, 60],

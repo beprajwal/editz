@@ -111,6 +111,16 @@ gl = "xvfb"                # "xvfb" (GLX on a virtual X server) or "egl" (surfac
 # true_peak_db = -1.0
 # beat_tolerance_frames = 1  # every cut must sit this close to a beat
 
+[sfx]
+# auto = "subtle"            # off | subtle | bold: whooshes on non-cut transitions, risers into ramp ends, impacts on flashes/drops
+# level_db = 0.0             # the sfx bus, before its limiter
+# bus_limit_db = -6.0        # the bus's own peak limiter
+# bed_lufs = -20.0           # the music's level in the mix before the master (-14 LUFS / -1 dBTP is applied after)
+# duck_threshold_db = -32.0  # sidechain: the music ducks under the sfx bus above this level
+# duck_ratio = 3.0
+# duck_attack_ms = 5.0
+# duck_release_ms = 220.0
+
 [placement]
 # mode = "auto"              # auto | top | middle | bottom (per reel: compose --captions; per cue: "position")
 # align = "center"

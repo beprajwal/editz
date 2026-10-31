@@ -352,6 +352,19 @@ reversed cymbal-like wash), `impact-sub`, `sub-drop`, `hit-snap` and `glitch-tic
 `editz library preview riser-soft@1 --param len_beats=4 --bpm 96 -o riser.wav` (or `-o riser.png` for the
 waveform).
 
+**Auto-sfx** (`[sfx] auto = "subtle"`, the default; `"bold"` or `"off"`): expansion adds a whoosh whose peak
+lands on every non-cut transition (`whoosh-low` under a whip), a `riser-soft` ending where each slow-motion
+stretch speeds up again, and an `impact-sub` on every `flash` and on the music's first drop (`bold`: the first
+three, and louder). They are written into `plan.expanded.json` with `"auto": true`, so a re-run repeats them, and a
+rejected sound is simply left out.
+
+**Mixing.** Compose renders every cue sample-accurately into a stereo sfx bus (`sfx.wav` in the draft's folder),
+sets the music to `[sfx] bed_lufs`, ducks it under the bus (`sidechaincompress`), limits the bus at
+`bus_limit_db` and masters the mix exactly like the music alone: -14 LUFS, the 4x-oversampled true-peak limiter
+at -1 dBTP and the AAC retry loop, on every export preset. A `_silent` export keeps the sfx (only the music is
+removed, so the in-app track plays under the whooshes): its audio is the bus at its level in the master, under
+the same ceiling. `audio_cue.txt` lists the cues.
+
 An anchor that isn't on the reel is a plan error. `auto` marks the cues the auto-sfx pass writes into
 `plan.expanded.json`; an authored cue on the same anchor (or within 0.25 s) replaces the automatic one.
 

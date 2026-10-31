@@ -91,5 +91,9 @@ def test_resolution_order_errors_and_authored_cues_replace_auto():
     assert [(c.index, c.t) for c in placed] == [(4, 2.1), (5, 3.0), (0, 5.0), (2, 6.0)]
     same = plan(sfx=[cue("cut:c2", auto=True), cue("cut:c2", sound={"ref": "impact-sub@1"})])
     assert [c.index for c in resolve_cues(same.sfx, a)] == [1]
+    near = plan(sfx=[cue("cut:c2", auto=True), cue("drop:1", auto=True, sound={"ref": "impact-sub@1"}),
+                     cue("cut:c2", auto=True, sound={"ref": "impact-sub@1"})])
+    b = Anchors(duration_s=10.0, cuts={"c1": 0.0, "c2": 2.0}, drops=[2.5])
+    assert [c.index for c in resolve_cues(near.sfx, b)] == [0, 2]  # the drop 0.5 s after the cut's pair is left out
     with pytest.raises(SfxCueError, match="not on this reel"):
         resolve_cues(plan(sfx=[cue("drop:2")]).sfx, a)

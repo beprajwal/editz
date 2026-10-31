@@ -9,6 +9,9 @@ def _isolate_config(monkeypatch, tmp_path):
     """No test may pick up the developer's EDITZ_CONFIG or the repo's config.toml."""
     monkeypatch.delenv("EDITZ_CONFIG", raising=False)
     monkeypatch.setattr(config_mod, "REPO_ROOT", tmp_path / "no-repo")
+    # nor the developer's asset library: auto-sfx and built-ins seed into this test's own one
+    monkeypatch.delenv("EDITZ_LIBRARY", raising=False)
+    monkeypatch.setenv("XDG_DATA_HOME", str(tmp_path / "xdg-data"))
     # Stable CLI output: no ANSI styling and no Rich line wrapping, whatever the CI/terminal environment.
     monkeypatch.setenv("NO_COLOR", "1")
     monkeypatch.setenv("TERM", "dumb")

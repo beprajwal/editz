@@ -68,8 +68,15 @@ def _trim(dur: float | None) -> str:
     return f",atrim=duration={dur:.6f},asetpts=PTS-STARTPTS" if dur else ""
 
 
-def _measure(inputs: list[str], chain: str, run: BytesRunner) -> tuple[float, float | None]:
-    err = _run(_ff(*inputs, "-vn", "-af", f"{chain}ebur128=peak=true", "-f", "null", "-"), run)
+def _filters(pre: str, tail: str, graph: bool = False) -> list[str]:
+    """`pre` then `tail`: a chain (-af), or (graph) a filtergraph whose one open output feeds `tail`."""
+    if graph:
+        return ["-filter_complex", f"{pre}[mix];[mix]{tail}"]
+    return ["-af", f"{pre},{tail}" if pre else tail]
+
+
+def _measure(inputs: list[str], pre: str, tail: str, run: BytesRunner, graph: bool = False) -> tuple[float, float | None]:
+    err = _run(_ff(*inputs, "-vn", *_filters(pre, f"{tail}ebur128=peak=true", graph), "-f", "null", "-"), run)
     i, peak = _I.findall(err), _PEAK.findall(err)
     lufs = float(i[-1]) if i else float("-inf")
     return lufs, (float(peak[-1]) if peak else None)
@@ -97,15 +104,15 @@ def limiter(true_peak_db: float, headroom_db: float, kbps: int = 256) -> str:
 
 
 def _master(inputs: list[str], pre: str, out: Path, target_lufs: float, true_peak_db: float, kbps: int,
-            what: str, run: BytesRunner, dur: float | None = None) -> dict:
+            what: str, run: BytesRunner, dur: float | None = None, graph: bool = False) -> dict:
     """Measure, gain to the target, true-peak limit with headroom, encode AAC-LC 48 kHz stereo, then MEASURE THE
     ENCODED FILE: AAC (more at low bitrates, and more again when the input is itself lossy) overshoots the peaks it
     was given by up to ~1 dB, so a file over the ceiling is encoded again with that overshoot (+0.3 dB) more
     headroom, up to MAX_ATTEMPTS encodes (issue #53). Limiting lowers the loudness of peaky material, so a
     make-up gain is found first on the limited PCM (up to 3 rounds, total gain capped at +24 dB). The report has
-    what the file measures (`lufs_out`, `true_peak_out`); callers check them."""
-    head = f"{pre}," if pre else ""
-    measured, tp = _measure(inputs, head, run)
+    what the file measures (`lufs_out`, `true_peak_out`); callers check them. `graph`: `pre` is a filtergraph
+    with one open output (the bed mixed with the sfx bus) rather than a chain."""
+    measured, tp = _measure(inputs, pre, "", run, graph)
     if not math.isfinite(measured) or measured <= -69.9:
         raise AudioError(f"{what} is silent")
     gain = min(MAX_GAIN_DB, target_lufs - measured)
@@ -118,14 +125,14 @@ def _master(inputs: list[str], pre: str, out: Path, target_lufs: float, true_pea
         # a retry also eases the first 50 ms in: AAC overshoots most on a hard onset out of its priming silence
         lim = ("afade=t=in:d=0.05," if attempts > 1 else "") + limiter(true_peak_db, headroom, kbps)
         for _ in range(3):
-            got, _peak = _measure(inputs, f"{head}volume={gain:.3f}dB,{lim},", run)
+            got, _peak = _measure(inputs, pre, f"volume={gain:.3f}dB,{lim},", run, graph)
             residual = target_lufs - got
             if abs(residual) <= 0.2 or not math.isfinite(got) or gain >= MAX_GAIN_DB and residual > 0:
                 break
             gain = min(MAX_GAIN_DB, gain + residual)
         tmp = temp_sibling(out)
         try:
-            _run(_ff(*inputs, "-vn", "-af", f"{head}volume={gain:.3f}dB,{lim}{_trim(dur)}",
+            _run(_ff(*inputs, "-vn", *_filters(pre, f"volume={gain:.3f}dB,{lim}{_trim(dur)}", graph),
                      "-ac", "2", "-ar", str(SAMPLE_RATE), "-c:a", "aac", "-b:a", f"{kbps}k", "-f", "mp4", str(tmp)),
                  run)
             result = loudness(tmp, run)
@@ -151,6 +158,73 @@ def render_bed(track: Path, music: MusicCue, duration_s: float, out: Path, targe
         raise AudioError(f"music track not found: {track}")
     return _master(["-i", str(track)], bed_filter(music, duration_s), out, target_lufs, true_peak_db, kbps,
                    f"the music from {music.start_s:g}s for {duration_s:g}s ({track.name})", run, dur=duration_s)
+
+
+def bus_chain(cfg, lift_db: float = 0.0) -> str:
+    """The sfx bus (sfx.wav) as it enters the mix: stereo 48 kHz, its level, its own peak limiter."""
+    limit = 10 ** (cfg.bus_limit_db / 20)
+    return (f"aformat=sample_fmts=fltp:sample_rates={SAMPLE_RATE}:channel_layouts=stereo,"
+            f"volume={cfg.level_db + lift_db:.3f}dB,alimiter=limit={limit:.5f}:attack=1:release=60:level=disabled")
+
+
+def mix_graph(music: MusicCue, duration_s: float, bed_gain_db: float, cfg, lift_db: float = 0.0) -> str:
+    """Input 0 the track, input 1 the sfx bus: the bed at its mix level, sidechain-ducked under the limited bus,
+    plus the bus. One open output, for _master. amix halves both inputs; volume=2 undoes it (amix's `normalize`
+    option is missing from older ffmpeg). sidechaincompress stops at its inputs' last whole frame, so both are
+    padded past the end and the mix is cut back to the reel's length."""
+    bed = (f"[0:a]{bed_filter(music, duration_s)},aresample={SAMPLE_RATE},"
+           f"aformat=sample_fmts=fltp:channel_layouts=stereo,volume={bed_gain_db:.3f}dB,apad=pad_dur=0.5[bed]")
+    fx = f"[1:a]{bus_chain(cfg, lift_db)},apad=pad_dur=0.5,asplit=2[sc][fx]"
+    duck = (f"[bed][sc]sidechaincompress=threshold={max(0.000977, 10 ** (cfg.duck_threshold_db / 20)):.6f}:"
+            f"ratio={cfg.duck_ratio:g}:attack={cfg.duck_attack_ms:g}:release={cfg.duck_release_ms:g}[duck]")
+    return (f"{bed};{fx};{duck};[duck][fx]amix=inputs=2:duration=first:dropout_transition=0,volume=2,"
+            f"atrim=duration={duration_s:.6f},asetpts=PTS-STARTPTS")
+
+
+def render_mix(track: Path, music: MusicCue, duration_s: float, bus: Path, out: Path, target_lufs: float,
+               true_peak_db: float, kbps: int, cfg, lift_db: float = 0.0, run: BytesRunner = run_bytes) -> dict:
+    """The music bed mixed with the sfx bus (v0.9 #94), through the same master as render_bed: -14 LUFS, the
+    true-peak limiter and the AAC retry loop. The bed is first set to [sfx] bed_lufs, so the cues sit at the same
+    level against any track. The report adds `bed_lufs_in` and `bed_gain_db` (the stem needs them)."""
+    if not track.is_file():
+        raise AudioError(f"music track not found: {track}")
+    bed_in, _ = _measure(["-i", str(track)], bed_filter(music, duration_s), "", run)
+    if not math.isfinite(bed_in) or bed_in <= -69.9:
+        raise AudioError(f"the music from {music.start_s:g}s for {duration_s:g}s ({track.name}) is silent")
+    bed_gain = max(-MAX_GAIN_DB, min(MAX_GAIN_DB, cfg.bed_lufs - bed_in))
+    report = _master(["-i", str(track), "-i", str(bus)], mix_graph(music, duration_s, bed_gain, cfg, lift_db), out,
+                     target_lufs, true_peak_db, kbps, f"the music and sfx of {track.name}", run, dur=duration_s,
+                     graph=True)
+    return {**report, "bed_lufs_in": round(bed_in, 2), "bed_gain_db": round(bed_gain, 3)}
+
+
+def render_stem(bus: Path, out: Path, gain_db: float, true_peak_db: float, kbps: int, cfg, lift_db: float = 0.0,
+                run: BytesRunner = run_bytes, duration_s: float | None = None) -> dict:
+    """The sfx bus alone, at the level it has in the mix (the master's gain), under the same true-peak limiter:
+    the audio of a `_silent` export (decision 8: in-app music replaces the bed, the whooshes stay). Its loudness is
+    whatever the cues make; only the ceiling is enforced, re-encoding with more headroom while AAC overshoots."""
+    headroom, attempts = HEADROOM_DB, 0
+    while True:
+        attempts += 1
+        lim = ("afade=t=in:d=0.05," if attempts > 1 else "") + limiter(true_peak_db, headroom, kbps)
+        tmp = temp_sibling(out)
+        try:
+            _run(_ff("-i", str(bus), "-vn", "-af", f"{bus_chain(cfg, lift_db)},volume={gain_db:.3f}dB,{lim}"
+                     f"{_trim(duration_s)}", "-ac", "2", "-ar", str(SAMPLE_RATE), "-c:a", "aac", "-b:a", f"{kbps}k",
+                     "-f", "mp4", str(tmp)), run)
+            result = loudness(tmp, run)
+            peak = result["true_peak"]
+            if peak is not None and peak > true_peak_db and attempts < MAX_ATTEMPTS:
+                headroom += peak - true_peak_db + RETRY_MARGIN_DB
+                continue
+            os.chmod(tmp, 0o644)
+            os.replace(tmp, out)
+            break
+        finally:
+            tmp.unlink(missing_ok=True)
+    return {"gain_db": round(gain_db, 3), "headroom_db": round(headroom, 2), "attempts": attempts,
+            "lufs_out": result["lufs"], "true_peak_out": result["true_peak"], "true_peak_db": true_peak_db,
+            "kbps": kbps}
 
 
 def renormalise(src: Path, out: Path, target_lufs: float, true_peak_db: float, kbps: int,
