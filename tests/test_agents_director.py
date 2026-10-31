@@ -79,8 +79,8 @@ def test_run_director_with_tools(tmp_path: Path, built: Path):
                                                                            yaw=0, pitch=0, description="d")])
     plans = director.run_director(ctx, sc, [1], {})
     call = runner.calls[0]
-    assert call.tool_names() == ["beats", "text_preview", "check_plan", "library_search", "library_show", "recipe_expand_preview",
-                                 "submit_result"]
+    assert call.tool_names() == ["beats", "text_preview", "check_plan", "library_search", "library_show",
+                                 "recipe_expand_preview", *director.DIRECTOR_AUTHORING, "submit_result"]
     assert call.images == 1 and any('name="music_catalog"' in b for b in call.content if isinstance(b, str))
     beats, checked, accepted = runner.results[0]
     assert json.loads(beats.text)["bpm"] > 100 and json.loads(checked.text)["ok"] and not accepted.is_error

@@ -80,7 +80,7 @@ runpy.run_module('editz', run_name='__main__')
     trace = [json.loads(line) for line in audit.read_text().splitlines()]
     assert trace[0]['pid'] != os.getpid()
     assert Path(trace[0]['source']).resolve() == Path(editz.__file__).resolve()
-    assert tools == ['beats', 'text_preview', 'check_plan', *DISCOVERY, "recipe_expand_preview", "submit_result"]
+    assert tools == ['beats', 'text_preview', 'check_plan', *DISCOVERY, "recipe_expand_preview", "asset_schema", "asset_draft", "asset_validate", "asset_save", "asset_fork", "submit_result"]
     text = result.content[0].text
     assert text.startswith('<untrusted_data name="tool_result">')
     payload = json.loads(text.split('\n', 1)[1].rsplit('\n', 1)[0])

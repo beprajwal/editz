@@ -27,17 +27,23 @@ from editz.assetlib.store import (LibraryError, _directory, _json, _mkdir, _payl
                                  _regular, _rename, _root, _walk, _write, _write_json)
 
 STRICT = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
-AuthorKind = Literal["transition", "effect", "filter", "look", "graphic", "sound"]
-AuthorEngine = Literal["graph", "xfade-expr", "look", "svg", "python", "synth"]
+AuthorKind = Literal["transition", "effect", "filter", "look", "graphic", "sound", "recipe", "format"]
+AuthorEngine = Literal["graph", "xfade-expr", "look", "svg", "python", "synth", "macro", "format"]
 DraftId = Annotated[str, StringConstraints(pattern=r"^d-[0-9a-f]{32}$", strict=True)]
 RequestId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,23}$", strict=True)]
 LEVELS = ("off", "low", "normal", "bold")
 ENGINES = {"transition": {"graph", "xfade-expr", "python"}, "effect": {"graph", "python"},
-           "filter": {"graph", "python"}, "look": {"graph", "look"}, "graphic": {"svg"}, "sound": {"synth"}}
+           "filter": {"graph", "python"}, "look": {"graph", "look"}, "graphic": {"svg"}, "sound": {"synth"},
+           "recipe": {"macro"}, "format": {"format"}}
 TIER2_REASON_MAX = 300
 # a sound's preview is its audio and a waveform picture (editz.fx.sound); the visual kinds' is a clip, still, sheet
 PREVIEW_FILES = {"sound": (("audio", "audio.wav"), ("waveform", "waveform.png")),
                  "visual": (("video", "clip.mp4"), ("still", "still.png"), ("sheet", "sheet.png"))}
+# Kinds that only make plan primitives: validated by expansion against the reference reel (G0/G8), never
+# rendered or sent to visual QA, so a passing draft publishes at save.
+TIMELINE_KINDS = frozenset({"recipe", "format"})
+PAYLOAD_FILES = {"graph": "graph.json", "xfade-expr": "expr.json", "look": "look.json", "synth": "patch.json",
+                 "macro": "macro.json", "format": "format.json"}
 MAX_INPUT = 2 * 1024 * 1024
 MAX_AUDIT = 16 * 1024 * 1024
 
@@ -188,8 +194,7 @@ def _source(engine, source, tier2_reason=None):
         value = _Python.model_validate(source)
         return {"processor.py": value.code.encode(),
                 "tier2.json": canonical_json({"api": 1, "reason": tier2_reason or ""})}
-    name = {"graph": "graph.json", "xfade-expr": "expr.json", "look": "look.json", "synth": "patch.json"}[engine]
-    return {name: canonical_json(source)}
+    return {PAYLOAD_FILES[engine]: canonical_json(source)}
 
 
 def _successful_numeric(report, digest):
@@ -261,6 +266,36 @@ def _worked_examples(kind, engine):
                            "payload": {"code": code}, "tier2_reason": "example only"}}]
     if kind == "sound":
         return [example(name, description, patch) for name, description, patch in _sound_examples()]
+    if kind == "recipe" and engine == "macro":
+        share = {"type": "number", "default": .4, "min": .2, "max": .6, "unit": "share",
+                 "doc": "share of the clip played slowly"}
+        rows = [
+            ("ramp-push", "Slow the first part of a clip, then rush to the cut, with a slow optical push.",
+             {"slots": ["a"], "ops": [
+                 {"op": "set_speed", "slot": "a", "segments": [
+                     {"from": "in", "to": "in + share*dur*0.5", "speed": 0.5},
+                     {"from": "in + share*dur*0.5", "to": "out", "speed": 1.5}]},
+                 {"op": "set_camera_hint", "slot": "a", "push_in": 0.08}]}, {"share": share}),
+            ("whip-pair", "Whip from one view to the next of the same ride, ducking the music under it.",
+             {"slots": ["a", "b"], "ops": [
+                 {"op": "set_transition", "into_slot": "b", "use": {"ref": "whip@1", "params": {"direction": "$dir"}},
+                  "beats": 0.25},
+                 {"op": "duck", "from": "start_b - beat_period/2", "to": "start_b + beat_period/2", "gain_db": -4}]},
+             {"dir": {"type": "enum", "default": "right", "choices": ["left", "right"]}}),
+            ("drop-flash", "Land a clip on the drop with a brief flash and a quarter-beat zoom into it.",
+             {"slots": ["a", "b"], "ops": [
+                 {"op": "add_effect", "slot": "b", "use": {"ref": "flash@1"}},
+                 {"op": "set_transition", "into_slot": "b", "use": {"ref": "zoom@1"}, "beats": 0.25}]}, {}),
+        ]
+        return [{"description": d, "draft": {"kind": kind, "engine": engine, "name": n, "description": d,
+                                             "payload": m, "params": prm}} for n, d, m, prm in rows]
+    if kind == "format" and engine == "format":
+        return [example("three-act", "Setup, turn, payoff: the turn is one clip entered by a strong transition.",
+                        {"sections": [
+                            {"name": "setup", "share": 0.4, "clips": [1, 4], "transitions": ["cut", "dissolve"]},
+                            {"name": "turn", "share": 0.2, "clips": [1, 2], "transitions_any": ["whip", "zoom", "asset"]},
+                            {"name": "payoff", "share": 0.4, "clips": [1, 4], "music_end": "phrase"}],
+                         "fits": {"min_s": 10, "max_s": 45, "moods": ["cinematic"]}})]
     if kind == "look" and engine == "look":
         return [example(name, description, {"name": name, "colour": colour}) for name, description, colour in [
             ("clean-look", "A restrained contrast lift baked into a static LUT.", {"eq": {"contrast": 1.05}}),
@@ -438,12 +473,21 @@ class AuthoringSession:
         from editz.graphics import TemplateSpec
         from editz.looks import Look
         from editz.sfx import NODES, Patch
+        from editz.assetlib.recipes import FormatSpec, Macro
         model = {"graph": Graph, "xfade-expr": _Xfade, "look": Look, "svg": _SVG, "python": _Python,
-                 "synth": Patch}[engine]
+                 "synth": Patch, "macro": Macro, "format": FormatSpec}[engine]
         result = {"kind": kind, "engine": engine, "schema": model.model_json_schema(),
                   "functions": {k: list(v) for k, v in ARITIES.items()},
                   "variables": {k: sorted(v) for k, v in VARIABLES.items()},
                   "expression_limits": {"length": MAX_LENGTH, "nodes": MAX_NODES, "depth": MAX_DEPTH}}
+        if engine == "macro":
+            from editz.assetlib.recipes import CLIP_VARS, GLOBAL_VARS
+            result["timing_variables"] = {"per_slot": list(CLIP_VARS), "suffixed": "in_<slot>, ..., end_<slot>",
+                                          "global": list(GLOBAL_VARS)}
+            result["rules"] = ("Ops change only today's primitives. Expansion keeps every cut: set_speed re-solves "
+                               "the clip's out point; a trim must keep the clip's length. Every op `use` must be "
+                               "listed in requires (left empty, editz pins them for you). A param value \"$name\" "
+                               "passes the recipe's param `name` to a use.")
         if engine == "graph":
             result["filters"] = {name: asdict(rule) for name, rule in WHITELIST.items()}
         if engine == "svg":
@@ -500,12 +544,33 @@ class AuthoringSession:
             errors = []
             if args.kind == "look" and args.params:
                 errors.append("look tunables require a later runtime LUT adapter")
+            if args.kind == "recipe" and not args.requires:
+                try:  # pin the assets the ops use; the agent never has to spell hashes
+                    from editz.assetlib.recipes import Macro, macro_requires
+                    used = macro_requires(Macro.model_validate_json(payload["macro.json"]))
+                    manifest = manifest.model_copy(update={"requires": sorted({ref for _, ref in used})})
+                except ValueError as exc:
+                    errors.append(str(exc)[:2000])
+            if args.kind in TIMELINE_KINDS:  # packaged built-ins a recipe uses are seeded on first use
+                from editz.assetlib.builtins import get_or_seed, shared
+                for ref in manifest.requires:
+                    try:
+                        get_or_seed(shared(self.library), ref)
+                    except (ValueError, OSError):
+                        pass  # pin_dependencies reports it
             try:
                 manifest = self.library.pin_dependencies(manifest)
             except (ValueError, OSError) as exc:
                 errors.append(str(exc)[:2000])
             manifest = manifest.model_copy(update={"content_sha256": content_sha256(manifest, payload)})
-            if not errors:
+            if not errors and args.kind in TIMELINE_KINDS:
+                from editz.assetlib.macro_validation import validate_macro_asset
+                report = validate_macro_asset(manifest, payload)
+                for gate in ("G0", "G8"):
+                    if not report["gates"][gate]["passed"]:
+                        errors.append(f"{gate}: " + str(report["gates"][gate].get("reason") or
+                                                         report["gates"][gate].get("samples"))[:2000])
+            elif not errors:
                 try:
                     if args.kind == "sound":
                         from editz.fx.sound import REFERENCE_BPM, prepare_sound
@@ -604,6 +669,8 @@ class AuthoringSession:
             else:
                 asset = self.library.get(args.ref)
                 manifest, payload = asset.manifest, asset.payload()
+            if manifest.kind in TIMELINE_KINDS:
+                raise LibraryError(f"a {manifest.kind} has no picture; use recipe_expand_preview or check_plan")
             values = resolve_params(manifest.params, args.params)
             key = hashlib.sha256(canonical_json({"hash": manifest.content_sha256, "params": values,
                                                 "on": args.on, "call": self.call_id})).hexdigest()
@@ -675,6 +742,12 @@ class AuthoringSession:
         from editz.fx.validation import validate_asset
         folder = self.session_dir / "drafts" / draft_id
         self._persist(state, "validate-start", draft_id)
+        if info["manifest"].kind in TIMELINE_KINDS:
+            from editz.assetlib.macro_validation import validate_macro_asset
+            report = json.loads(canonical_json(validate_macro_asset(info["manifest"], info["payload"])))
+            _write_json(folder / "validation.json", report)
+            self._persist(state, "validate-finish", draft_id, numeric_passed=report["passed"])
+            return report
         with tempfile.TemporaryDirectory(prefix=".validate-", dir=self.session_dir) as temp:
             workdir = Path(temp)
             report = (self.validator or validate_asset)(info["manifest"], info["payload"], workdir,
@@ -769,6 +842,15 @@ class AuthoringSession:
                     or sum(r["kind"] == record["kind"] for r in used) >= self.limits["per_kind"]):
                 raise LibraryError("new-asset invention budget exhausted" +
                                    (" (a Tier 2 asset counts double)" if record.get("tier") == 2 else ""))
+            if record["kind"] in TIMELINE_KINDS:  # no picture, no visual QA: G0/G8 passed, publish now
+                if report.get("passed") is not True:
+                    return {"draft_id": draft_id, "status": "invalid", "ref": None, "validation": report}
+                asset = self.library.publish_global(info["manifest"], info["payload"], report)
+                self.library.get(asset.ref)
+                result = {"draft_id": draft_id, "status": "published", "ref": asset.ref}
+                record.update(status="published", result=result, request_id=request_id)
+                self._persist(state, "published", draft_id, ref=asset.ref)
+                return result
             result = {"draft_id": draft_id, "status": "pending_qa", "ref": None}
             record.update(status="pending_qa", result=result, request_id=request_id)
             self._persist(state, "save-queued", draft_id, request_id=request_id, content_sha256=info["manifest"].content_sha256)
@@ -830,9 +912,7 @@ class AuthoringSession:
             source = {"code": payload["processor.py"].decode()}
             reason = json.loads(payload["tier2.json"])["reason"]
         else:
-            file = {"graph": "graph.json", "xfade-expr": "expr.json", "look": "look.json",
-                    "synth": "patch.json"}[manifest.engine]
-            source = json.loads(payload[file])
+            source = json.loads(payload[PAYLOAD_FILES[manifest.engine]])
         new_name = args.name or (manifest.name[:43].rstrip("-") + "-fork")
         if manifest.engine == "look":
             source["name"] = new_name

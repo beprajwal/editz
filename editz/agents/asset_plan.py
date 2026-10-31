@@ -30,6 +30,49 @@ def invention_caps(ctx, plans):
     return errors
 
 
+def _overlap(a, b) -> float:
+    return len(set(a) & set(b)) / len(set(b)) if b else 0.0
+
+
+def justify_inventions(ctx, plan, library) -> list[str]:
+    """A recipe or format the Director authored in this run must say, in invention.why, why no fitting library
+    asset (tag overlap >= 0.6 with the new one) would do, naming it (spec §5.3)."""
+    from editz.assetlib.plan import macro_uses
+    from editz.assetlib.store import LibraryError
+    errors = []
+    for kind, use, where in macro_uses(plan):
+        try:
+            asset = library.get(use.ref, kind=kind)
+        except (LibraryError, ValueError):
+            continue  # expansion reports unknown refs
+        prov = asset.manifest.provenance
+        if prov.origin != "agent" or prov.run != ctx.authoring_scope_id:
+            continue
+        why = (plan.invention.why if plan.invention else "").lower()
+        for row in library.search(kind=kind, limit=30):
+            name = row["ref"].split("@")[0]
+            if name == asset.manifest.name:
+                continue
+            if _overlap(asset.manifest.tags, row["tags"]) >= .6 and name not in why:
+                errors.append(f"{where}: {asset.manifest.name} is new this run, but the library has the fitting "
+                              f"{row['ref']}; reuse it, or name it in invention.why and say what differs")
+                break
+    return errors
+
+
+def reuse_rate(ctx, plans, library) -> float | None:
+    """Evals (#86): the share of recipe and format uses that reuse library assets rather than ones authored in
+    this run; None when no plan uses any."""
+    from editz.assetlib.plan import macro_uses
+    used = reused = 0
+    for plan in plans:
+        for kind, use, _ in macro_uses(plan):
+            used += 1
+            prov = library.get(use.ref, kind=kind).manifest.provenance
+            reused += not (prov.origin == "agent" and prov.run == ctx.authoring_scope_id)
+    return reused / used if used else None
+
+
 def check_assets(ctx, plan, info, *, library=None):
     from editz.assetlib.expand import with_auto_sfx
     if not has_assets(with_auto_sfx(plan, ctx.cfg.sfx.auto, getattr(info, "drops", ()))):
@@ -53,6 +96,7 @@ def check_assets(ctx, plan, info, *, library=None):
                 name = row["ref"].split("@")[0]
                 if name not in request.justification.lower():
                     errors.append(f"{request.id}: justify invention against the fitting asset {row['ref']}")
+    errors += justify_inventions(ctx, plan, library)
     try:
         from editz.assetlib.store import _json
         from editz.reel import reel_dir

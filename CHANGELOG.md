@@ -40,6 +40,12 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
   drop and the closing phrase. check_plan lists each section problem. Four seeded formats:
   `hook-build-peak-outro`, `pov-story`, `before-after`, `countdown`. Recipes and formats are validated against
   a 12-clip, 120 BPM reference reel (G8) and offered in the Director's library digest.
+- **Director authoring of recipes and formats (#86).** The Director drafts recipes (`macro`) and formats
+  (`format`) inline with `asset_schema` (schema, timing variables, worked examples), `asset_draft` (checked at
+  once against the reference reel; a recipe's uses are pinned for it), `asset_validate`, `asset_save` (published
+  at once: no picture, no visual QA) and `asset_fork`. A recipe or format authored in the run while the library
+  has one with mostly the same tags must be justified in `invention.why` by name. `reuse_rate` and an opt-in
+  live eval measure how often the Director reuses fitting library structures.
 
 ## [0.7.0] - 2026-10-20
 
