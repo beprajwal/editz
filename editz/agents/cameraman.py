@@ -28,6 +28,7 @@ from editz.agents.scout import hint_for
 from editz.agents.stills import StitchedClip, stitched_overview
 from editz.agents.tools import stitched_view_tool, summarise_track, track_query_tool
 from editz.agents.variety import VARIETY_MIN_CLIPS, min_classes, variety_problems
+from editz.captions import is_ego
 from editz.edit import CameraFile, CameraPath, ReelPlan
 from editz.framing import LOST_LIMIT, lost_subjects
 from editz.fsutil import read_json
@@ -173,7 +174,11 @@ def bind_cameraman(ctx: RunContext, tctx, params: dict) -> Bound:
                 continue
             if x.clip in tracks and len(formats) > 1:
                 sc, tr = stitched[x.clip], tracks[x.clip].file
-                chosen = [t for t in tr.tracks if path.subjects is None or t.id in path.subjects]
+                # the subjects captions keep clear of: named ones, else every track but the camera's own rider and
+                # vehicle (#58; on a vehicle mount also its bars and tank, #65)
+                vehicle = c["source"] in headings
+                chosen = [t for t in tr.tracks
+                          if (t.id in path.subjects if path.subjects is not None else not is_ego(t, vehicle))]
                 times = [(sc.f0 + k) / sc.fps for k in range(sc.f1 - sc.f0)]
                 for fmt in formats[1:]:
                     errors += [lost.message() for lost in lost_subjects(

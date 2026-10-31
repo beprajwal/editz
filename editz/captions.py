@@ -34,6 +34,7 @@ from editz.contrast import pick
 from editz.edit import CameraFile, CameraPath, Placed, Point, ReelPlan
 from editz.fonts import FontError, find_family, font_path, load_catalog, pick_file
 from editz.fsutil import read_json
+from editz.heading import vehicle_mounted
 from editz.placement import Box, Sample, Spot, choose, crop_region, overlap, score, spots, subject_boxes
 from editz.platforms import SafeRect
 from editz.project import Project
@@ -61,15 +62,20 @@ class Captions:
 
 EGO_W_DEG = 70.0  # a track whose median box is at least this wide AND EGO_H_DEG tall is at the camera itself:
 EGO_H_DEG = 55.0  # the rider or vehicle a 360 camera is mounted on (issue #58), a detection filling its 100-degree view
+CLOSE_EGO_DEG = 60.0  # on a vehicle mount (editz.heading), a box this wide OR tall is the bike or rider itself (#65)
 
 
-def is_ego(track: SubjectTrack) -> bool:
+def is_ego(track: SubjectTrack, vehicle: bool = False) -> bool:
     """The camera's own rider/vehicle: projected through any lens it covers most of the frame, sky included, so as
-    a caption obstacle it only produced false 'covers the subject' issues on the first real reel."""
+    a caption obstacle it only produced false 'covers the subject' issues on the first real reel. On a vehicle
+    mount the bike's own bars, tank or wheel show up as narrower 'motorcycle' boxes (86 x 51 degrees on the
+    owner's ride): anything that big there is within a metre of the camera."""
     if not track.samples:
         return False
     w = float(np.median([s.w_deg for s in track.samples]))
     h = float(np.median([s.h_deg for s in track.samples]))
+    if vehicle:
+        return w >= CLOSE_EGO_DEG or h >= CLOSE_EGO_DEG
     return w >= EGO_W_DEG and h >= EGO_H_DEG
 
 
@@ -90,7 +96,8 @@ def load_tracks(project: Project, path: CameraPath) -> tuple[list[SubjectTrack],
         raise CaptionError(f"{file} tracks {tf.source}, the clip is {path.source}")
     if path.subjects is not None:
         return [t for t in tf.tracks if t.id in path.subjects], tf.fps
-    return [t for t in tf.tracks if not is_ego(t)], tf.fps
+    vehicle = vehicle_mounted(project, path.source)
+    return [t for t in tf.tracks if not is_ego(t, vehicle)], tf.fps
 
 
 def subject_lookup(project: Project, camera: CameraFile, inputs: list[ClipInput], timings: list[ClipTiming],
