@@ -1,0 +1,72 @@
+editz/assetlib/recipes.py
+  s_e84bd860941f2b::t_a2cef1f3002089 1-759
+  s_e84bd860941f2b::t_3d8b78fbcf3d9b 760-766
+  s_e84bd860941f2b::t_0a53f6758adad8 767-773
+editz/assetlib/macro_validation.py
+  s_e84bd860941f2b::t_c5ebe803f63c3a 1-159
+editz/agents/library_tools.py
+  s_e84bd860941f2b::t_39565a0f3004a7 14-21,36-57,215-247
+tests/test_agents_director.py
+  s_e84bd860941f2b::t_347ddda1eca1ec 82,113-125
+editz/assetlib/seeds.py
+  s_e84bd860941f2b::t_ef69e504aaf95a 1-73
+editz/agents/director.py
+  s_e84bd860941f2b::t_731522e49430b8 23,236-244,306-307,309,344,356
+editz/assetlib/authoring.py
+  s_e84bd860941f2b::t_0a8ac9d2286ad4 24,104
+.claude/agents/editz-director.md
+  s_e84bd860941f2b::t_b41de96ffe0f0c 4,11,139-150
+tests/snapshots/agents/director.txt
+  s_e84bd860941f2b::t_5057da7db050ff 119-130
+CHANGELOG.md
+  s_e84bd860941f2b::t_4787841836e3e8 7-21
+editz/assetlib/builtins.py
+  s_e84bd860941f2b::t_2442024f2eb6fb 8-9,12-35,41-42,113-114,117-129
+editz/agents/prompts/director.md
+  s_e84bd860941f2b::t_71c4334c958c5f 92-103
+tests/library/test_builtins.py
+  s_e84bd860941f2b::t_470bdcf877d35a 4,11
+editz/cli_library.py
+  s_e84bd860941f2b::t_a2b0606c59b7d6 223,232
+editz/assetlib/expand.py
+  s_e84bd860941f2b::t_d746f419b660dc 8,27-39,43,48-55,57-58,130-140,181-192,198-215,233,253-254,258
+.codex/agents/editz-director.toml
+  s_e84bd860941f2b::t_6b9342e932ae08 9,137-148
+editz/edit.py
+  s_e84bd860941f2b::t_60147d6b0c1aad 27,449-453
+editz/agents/asset_plan.py
+  s_e84bd860941f2b::t_601cff6df763b5 8,61-69
+editz/assetlib/plan.py
+  s_e84bd860941f2b::t_aa1117570227a9 35-60,93-124,129,143
+tests/library/test_recipes.py
+  s_e84bd860941f2b::t_d8fa9360f44c01 1-227
+  s_e84bd860941f2b::t_8a14f95443e014 228-229
+editz/assetlib/store.py
+  s_e84bd860941f2b::t_76a3c7435ddb4d 512-513,528-531
+editz/agents/orchestrator.py
+  s_e84bd860941f2b::t_f9a601d520b072 607-610,633,656
+tests/test_agents_binding.py
+  s_e84bd860941f2b::t_f8d20ac075eaa1 43-44
+tests/test_agents_interactive.py
+  s_e84bd860941f2b::t_b9404158b7eccc 116
+tests/test_agents_mcp_beat_backend.py
+  s_e84bd860941f2b::t_c06ea6631ea4d4 83
+tests/test_agents_mcpserve.py
+  s_e84bd860941f2b::t_3a27257ccda5c7 49,58
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "47c282390d14a98b9963b6692c6fd5b162c7b5f2",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
