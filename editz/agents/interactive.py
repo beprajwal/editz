@@ -54,14 +54,33 @@ def _clear(path: Path, key: str | None = None) -> None:
 class InteractiveRunner:
     name = "interactive"
 
-    def __init__(self, project_root: Path, resume: list[str] | None = None):
+    def __init__(self, project_root: Path, resume: list[str] | None = None, role_runner=None,
+                 role_mode: str = "auto"):
+        """`role_runner`: makes the claude-code runner a dynamic role falls back to ([roles] interactive)."""
+        self.role_runner, self.role_mode = role_runner, role_mode
+        self._headless = None
         self.root = inbox(project_root)
         self.project = project_root
         self.resume = resume or []
         self.seen: dict[str, int] = {}
         self.charged: dict[str, set[str]] = {}  # call key -> sessions whose images and tool calls are accounted
 
+    def headless(self, agent: str) -> bool:
+        """A dynamic role (x-<slug>) runs headless through the claude-code runner (`claude -p` with its generated
+        definition, MCP server and budget) when the session can't be expected to have loaded its new files:
+        [roles] interactive = headless, or auto with `claude` on PATH. The session just waits for that stage."""
+        if not agent.startswith("x-") or self.role_runner is None or self.role_mode == "session":
+            return False
+        if self.role_mode == "headless":
+            return True
+        from editz.agents.external import find_cli
+        return find_cli("claude") is not None
+
     def run(self, call: AgentCall, workdir: Path) -> RunOutcome:
+        if self.headless(call.agent):
+            if self._headless is None:
+                self._headless = self.role_runner()
+            return self._headless.run(call, workdir)
         folder = self.root / "calls" / call.key
         records = submission_records(folder)
         new = records[self.seen.get(call.key, 0):]

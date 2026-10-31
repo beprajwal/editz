@@ -79,6 +79,20 @@ def submit_spec(agent: str) -> ToolSpec:
                     schema, lambda _a: ToolResult("no task", is_error=True))
 
 
+def role_listing(agent: str) -> tuple[list[str], ToolSpec]:
+    """A library role's tool names and submit_result (its contract's schema), from the configured library."""
+    from editz.agents.defs import library_roles
+    from editz.agents.roles import CONTRACTS, tool_names
+    from editz.cli import _load_config
+
+    role = library_roles(_load_config()[0]).get(agent)
+    if role is None:
+        raise SystemExit(f"editz mcp-serve: {agent!r} is not an offered library role")
+    return tool_names(role.spec), ToolSpec(
+        SUBMIT, "Submit your whole result for the current task (its shape is given by get_task).",
+        tool_schema(CONTRACTS[role.spec.output]), lambda _a: ToolResult("no task", is_error=True))
+
+
 GET_TASK = ToolSpec(
     "get_task", "The editz task waiting for you: its task_token, what to decide, its data, and its images (in "
     "pages). Call it first; call it again with page=1, 2, ... until it says there are no more images. Give "
@@ -109,8 +123,11 @@ class InteractiveTools(Tools):
         if not kinds:
             raise SystemExit(f"editz mcp-serve: no agent named {agent!r}")
         self.agent, self.projects = agent, projects
-        names = list(dict.fromkeys(n for k in kinds for n in k.tools))
-        self._specs = [GET_TASK, *[with_token(static_spec(n)) for n in names], with_token(submit_spec(agent))]
+        if agent.startswith("x-"):  # a dynamic role: exactly its manifest's tools and its output contract
+            names, submit = role_listing(agent)
+        else:
+            names, submit = list(dict.fromkeys(n for k in kinds for n in k.tools)), submit_spec(agent)
+        self._specs = [GET_TASK, *[with_token(static_spec(n)) for n in names], with_token(submit)]
         self._served: dict[str, object] = {}
 
     def specs(self) -> list[ToolSpec]:
