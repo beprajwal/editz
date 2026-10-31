@@ -57,6 +57,9 @@ packages = ["editz"]
 "container/shims/ins_telemetry.cc" = "editz/_assets/container/shims/ins_telemetry.cc"
 "container/shims/mediasdk_names.h" = "editz/_assets/container/shims/mediasdk_names.h"
 "container/shims/shim_common.h" = "editz/_assets/container/shims/shim_common.h"
+"container/fx/Containerfile" = "editz/_assets/container/fx/Containerfile"
+"container/fx/fxhost.py" = "editz/_assets/container/fx/fxhost.py"
+"container/fx/requirements.txt" = "editz/_assets/container/fx/requirements.txt"
 "config.toml" = "editz/_assets/config.toml"
 
 [tool.hatch.build.targets.sdist]
@@ -67,6 +70,7 @@ exclude = ["/container/vendor"]
 testpaths = ["tests"]
 markers = [
     "binary: runs the standalone Nuitka binary (set EDITZ_BIN); skipped otherwise",
+    "sandbox: runs the real editz-fx Tier 2 image (set EDITZ_SANDBOX_TESTS=1; needs `editz build-image --fx`)",
     "container: runs the real SDK image (set EDITZ_CONTAINER_TESTS=1; needs `editz build-image`)",
     "needs_video: needs a real X5 .insv clip in EDITZ_SAMPLE_INSV",
     "network: downloads from the internet (set EDITZ_NETWORK_TESTS=1)",

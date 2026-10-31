@@ -547,7 +547,7 @@ Tier 2 is used only when the agent states why Tier 1 can't express the idea. Typ
 
 ### 11.2 Image and command
 
-A separate image, **`editz-fx:<n>`**, is used. It is built from `container/fx/Containerfile`, which ships as a package resource, by `editz build-image --fx`. It is multi-arch and native (linux/arm64 on Apple silicon and arm64 Linux, linux/amd64 on x86_64), so there's no Rosetta and no MediaSDK. Base: `python:3.12-slim`, pinned by digest. The image provides, with pinned wheels: `numpy`, `scipy` (ndimage/signal only by convention), `opencv-python-headless`, `pillow`, `scikit-image`, and editz's small `fxhost` harness. It contains no compilers, no pip at runtime, and no network tools.
+A separate image, **`editz-fx:<n>`**, is used. It is built from `container/fx/Containerfile`, which ships as a package resource, by `editz build-image --fx`. It is multi-arch and native (linux/arm64 on Apple silicon and arm64 Linux, linux/amd64 on x86_64), so there's no Rosetta and no MediaSDK. Base: `python:3.12-slim`, pinned by digest. The image provides, with wheels pinned by hash: `numpy`, `opencv-python-headless` and editz's small `fxhost` harness. (SciPy, Pillow and scikit-image were dropped to keep it minimal; Decision 14.) It contains no compilers, no pip at runtime, and no network tools.
 
 ```bash
 # apple/container (macOS)
@@ -562,7 +562,7 @@ docker run --rm --name editz-fx-3f9a1c2e --network none --cpus 2 --memory 2g --p
   --mount type=bind,source=<job>/in,target=/in,readonly ... editz-fx:1 fxhost run --job /in/job.json
 ```
 
-- `runtime.build_run_cmd` grows a `FxProfile` (network none, read-only root where supported, user, pids, tmpfs). `editz doctor` verifies each flag on the selected runtime by running `fxhost selftest`, which tries to open a socket, write outside `/out` and fork, and expects all three to fail. **If the runtime can't enforce `--network none`, Tier 2 is disabled** with a doctor message. Whether apple/container can enforce no-network, a read-only root and a non-root user is verified at the start of v0.10.0. If it can't, Tier 2 on macOS requires Docker/Colima, and `editz doctor` says so.
+- `runtime.build_run_cmd` grows a `FxProfile` (network none, read-only root where supported, user, pids, tmpfs). `editz doctor` verifies each flag on the selected runtime by running `fxhost selftest`, which tries to open a socket, write outside `/out` and fork, and expects all three to fail. **If the runtime can't enforce `--network none`, Tier 2 is disabled** with a doctor message. **Verified on 2026-10-31** (apple/container 1.5.0, Docker 29 under Colima; table in [`docs/tier2-sandbox.md`](../../tier2-sandbox.md)). apple/container enforces `--network none` (only `lo`), `--read-only`, `--user 65534:65534`, `--cap-drop ALL`, cgroup `--cpus`/`--memory` and read-only bind mounts. It has no `--pids-limit`, so `--ulimit nproc` is used, and each container is its own VM. It has no no-new-privileges flag either: the image has no setuid binaries and an empty capability bounding set. **Tier 2 on macOS therefore doesn't need Docker/Colima.** The same selftest gates both runtimes.
 - The host enforces limits: a wall-clock timeout per job (`[fx] timeout_s`, default 120 s for previews and 900 s for a reel), a kill by `--name` (same pattern as `runtime.container_name`, for apple/container's signal bug), and output size ≤ 2× input. `[fx] cpus = 2` and `memory = "2g"`, separate from `[sdk]`.
 - **Footage never enters the container directly.** The host decodes the needed frames with ffmpeg into the job folder, so the container sees only `/in`, the processor's code and an empty `/out`.
 
@@ -592,7 +592,7 @@ Chunks are processed in order inside one container. `fxhost` loads arrays with `
 ### 11.4 Static checks, determinism, failures
 
 - **AST check** (on the host, before anything runs, using `ast` from the stdlib, so it works in the binary):
-  - Imports: an allowlist of `numpy`, `math`, `cv2`, `scipy.ndimage`, `scipy.signal`, `skimage.*` (minus `skimage.io`), `functools` and `itertools`.
+  - Imports: an allowlist of `numpy`, `math`, `cv2`, `functools` and `itertools` (exactly what the image has; Decision 14).
   - Names that are denied: `open exec eval compile __import__ globals locals vars getattr setattr delattr input breakpoint help memoryview`.
   - No attribute access to a dunder (`x.__class__`) and no string literal that names a dunder.
   - No `np.load`/`np.save`/`np.fromfile`/`tofile`/`memmap`, `cv2.imread`/`imwrite`/`VideoCapture`/`dnn`, `ctypes`, `os`, `sys`, `subprocess`, `socket` or `pickle`, because none of these are importable.
@@ -757,6 +757,10 @@ The owner approved the spec on 2026-10-20 and decided:
     Report that native cost separately. All newly authored processing remains capped, including graph
     processing added to a native whip; this exception applies only to the verified packaged camera base.
 
-### Still open
-
-- **apple/container isolation.** Can it enforce no-network, a read-only root and a non-root user? This is verified at the start of v0.10.0. If it can't, Tier 2 on macOS requires Docker/Colima, and `editz doctor` says so.
+13. **apple/container isolation (verified at the start of v0.10.0, 2026-10-31).** apple/container 1.5.0 enforces
+    no network, a read-only root, a non-root user, dropped capabilities, CPU/memory limits and read-only bind mounts.
+    Tier 2 on macOS runs on it natively and doesn't require Docker/Colima. It has no `--pids-limit` (`--ulimit nproc`
+    is used) and no no-new-privileges flag (mitigated: no setuid binaries, empty capability bounding set).
+    Measurements: `docs/tier2-sandbox.md`.
+14. **A minimal `editz-fx` image.** NumPy and OpenCV-headless only (no SciPy, Pillow or scikit-image). The AST
+    import allowlist is exactly what the image has.

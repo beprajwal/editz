@@ -22,7 +22,7 @@ from editz.candidates import CandidatesError, candidates_path, current_candidate
 from editz.config import (
     Config, SdkConfig, find_config_path, fonts_root, load_config, luts_root, models_root, music_root, projects_root,
 )
-from editz.doctor import analysis_checks, default_runner, run_checks, text_checks
+from editz.doctor import analysis_checks, default_runner, fx_checks, run_checks, text_checks
 from editz.ff import FFmpegError
 from editz.fonts import GOOGLE_FONTS_COMMIT, FontError, add_font, find_family, sync_fonts
 from editz.fonts import load_catalog as load_font_catalog
@@ -141,9 +141,14 @@ def build_image(
             "Default: [paths] vendor_dir, else container/vendor in a checkout.",
         ),
     ] = None,
+    fx: Annotated[
+        bool, typer.Option("--fx", help="Build the Tier 2 sandbox image (editz-fx, native arch) instead of the SDK image.")
+    ] = False,
 ) -> None:
-    """Build the amd64 SDK image from container/Containerfile."""
+    """Build the amd64 SDK image from container/Containerfile (or, with --fx, the native editz-fx sandbox image)."""
     cfg, _ = _load_config()
+    if fx:
+        _build_fx_image(cfg)
     checkout_dir = config_mod.REPO_ROOT / "container"
     vendor = vendor or cfg.paths.vendor_dir
     if vendor is not None:
@@ -169,6 +174,36 @@ def build_image(
                 raise typer.Exit(1)
             container_dir = stack.enter_context(_staged_context(source, vendor))
         _build_image(cfg, container_dir, keep_builder)
+
+
+def _build_fx_image(cfg: Config) -> None:
+    """editz-fx from container/fx (a checkout) or the packaged copy. The shared builder and other images are left
+    alone: the image is small, and other builds may be using the builder."""
+    from editz.tier2.sandbox import (FxProfile, build_fx_build_cmd, fx_context_dir, fx_runtime, image_digest,
+                                     tier2_status)
+    context = fx_context_dir()
+    if context is None:
+        raise _fail("container/fx/Containerfile not found in the checkout or the installed package")
+    try:
+        cli = fx_runtime(cfg.fx)
+    except RuntimeUnavailable as e:
+        raise _fail(e.message) from e
+    if cli == "container":
+        profile = FxProfile.from_config(cfg.fx)
+        start = ["container", "builder", "start", "--cpus", str(max(profile.cpus, 2)), "--memory", "4g"]
+        typer.echo(" ".join(start))
+        if run_passthrough(start) != 0:
+            typer.echo("note: the builder is already running (or could not start); continuing", err=True)
+    cmd = build_fx_build_cmd(cli, cfg.fx.image, context)
+    typer.echo(" ".join(cmd))
+    code = run_passthrough(cmd)
+    if code != 0:
+        raise _fail("the editz-fx build failed", code)
+    digest = image_digest(cli, cfg.fx.image)
+    typer.echo(f"built {cfg.fx.image} ({digest or 'digest unknown'})")
+    status = tier2_status(cfg.fx, refresh=True, require_enabled=False)
+    typer.echo(f"sandbox selftest: {'passed' if status.available else status.reason}")
+    raise typer.Exit(0 if status.available else 1)
 
 
 def _staged_context(source: Path, vendor: Path):
@@ -231,10 +266,12 @@ def sdk(
 
 @app.command()
 def doctor() -> None:
-    """Check the runtime, Rosetta, SDK image, ffmpeg, software GL, beat analysis and the vision extra."""
+    """Check the runtime, Rosetta, SDK image, ffmpeg, software GL, beat analysis, the vision extra and the Tier 2
+    sandbox (editz-fx image digest and selftest)."""
     cfg, path = _load_config()
     typer.echo(f"config: {path}" if path else "config: defaults (no config.toml found)")
-    checks = run_checks(cfg.sdk) + analysis_checks(models_root(cfg) / cfg.track.model, run=default_runner) + text_checks(cfg)
+    checks = (run_checks(cfg.sdk) + analysis_checks(models_root(cfg) / cfg.track.model, run=default_runner)
+              + text_checks(cfg) + fx_checks(cfg.fx))
     for c in checks:
         mark = "ok  " if c.ok else "FAIL"
         typer.echo(f"[{mark}] {c.name}" + (f"  {c.detail}" if c.detail else ""))

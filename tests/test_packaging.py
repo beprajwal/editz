@@ -19,6 +19,9 @@ REQUIRED = [
     "editz/_assets/container/shims/ins_telemetry.cc",
     "editz/_assets/container/shims/mediasdk_names.h",
     "editz/_assets/container/shims/shim_common.h",
+    "editz/_assets/container/fx/Containerfile",
+    "editz/_assets/container/fx/fxhost.py",
+    "editz/_assets/container/fx/requirements.txt",
     "editz/_assets/config.toml",
     # the agents' prompts, and the interactive-session files export-defs writes into a workspace
     *[f"editz/agents/prompts/{n}.md" for n in ("_common", "scout", "director", "crafter", "colorist_base",

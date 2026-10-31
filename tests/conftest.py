@@ -22,6 +22,18 @@ def _isolate_config(monkeypatch, tmp_path):
 
 
 @pytest.fixture(autouse=True)
+def _no_real_sandbox(request, monkeypatch):
+    """Unit tests never probe the host's container runtimes for Tier 2: availability is "unavailable" unless a
+    test injects its own runner or is a real sandbox test (-m sandbox, EDITZ_SANDBOX_TESTS=1)."""
+    if request.node.get_closest_marker("sandbox"):
+        return
+    import editz.tier2.sandbox as sandbox_mod
+
+    monkeypatch.setattr(sandbox_mod, "tier2_status",
+                        lambda fx, **kw: sandbox_mod.Tier2Status(False, "no sandbox in unit tests"))
+
+
+@pytest.fixture(autouse=True)
 def _no_agent_clis(monkeypatch):
     """No test may find the developer's own `claude` or `codex` login (runner auto-selection would use it)."""
     import os
