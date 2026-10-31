@@ -1,0 +1,53 @@
+.claude/agents/editz-x-motion-designer.md
+  s_e84bd860941f2b::t_fa972ed104a391 1-77
+.claude/agents/editz-x-sound-designer.md
+  s_e84bd860941f2b::t_bba27932694ed6 1-73
+.codex/agents/editz-x-motion-designer.toml
+  s_e84bd860941f2b::t_8c96f2d7d00b92 1-76
+.codex/agents/editz-x-sound-designer.toml
+  s_e84bd860941f2b::t_03f029ca27bbd8 1-72
+.mcp.json
+  s_e84bd860941f2b::t_1449d94a64261c 80-105
+editz/agents/defs.py
+  s_e84bd860941f2b::t_31f958d0c37f5d 56
+editz/agents/evals.py
+  s_e84bd860941f2b::t_dc8effc50167f4 20,44-46,55-56
+editz/agents/roles.py
+  s_e84bd860941f2b::t_08bebc7f3ab9b5 490,542,590-591,593,777-858
+editz/agents/seed_roles/motion-designer/prompt.md
+  s_e84bd860941f2b::t_2343c3a0539abd 1-22
+editz/agents/seed_roles/motion-designer/role.json
+  s_e84bd860941f2b::t_5c45b075e7e291 1-5
+editz/agents/seed_roles/sound-designer/prompt.md
+  s_e84bd860941f2b::t_07ec4e83d0b451 1-18
+editz/agents/seed_roles/sound-designer/role.json
+  s_e84bd860941f2b::t_c0f47621ec621d 1-5
+editz/assetlib/roles.py
+  s_e84bd860941f2b::t_d61865dc1c9055 21,117-118,123,218-219
+editz/assetlib/store.py
+  s_e84bd860941f2b::t_3706c0077adbe1 29
+editz/cli_agents.py
+  s_e84bd860941f2b::t_3e3512d67b470b 320,331,337-338
+tests/roles/test_rolespec.py
+  s_e84bd860941f2b::t_50e79eff6e398f 173-191
+tests/test_agents_roles_director.py
+  s_e84bd860941f2b::t_129a789e7bf5a5 85,88-92,162
+tests/test_agents_roles_export.py
+  s_e84bd860941f2b::t_a38a49826ef10f 59,113
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cffa379b22ccbe01e85d4d0990ca08e26e374f2e",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
