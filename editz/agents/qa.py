@@ -76,8 +76,13 @@ def _caption_issues(report: dict) -> list[QAIssue]:
             out.append(QAIssue(stage="compose", time_s=t, severity="minor", issue=f"{text!r} has low contrast"))
     black = report.get("black")
     if black and not black.get("ok", True):
-        out.append(QAIssue(stage="cameraman" if black.get("edge_hits") and not black.get("black") else "compose",
-                           issue=f"black frames: {black.get('summary')}"))
+        if black.get("edge_hits") and not black.get("black"):
+            # every source is a whole 360 picture, so a view can't run off it: a dark band is something in front of
+            # the lens (the rider's hand on the ride reel, #65), and only another moment fixes it
+            out.append(QAIssue(stage="director", issue=f"black edges: {black.get('summary')}; something dark covers "
+                                                       "the lens there (a hand?): replace that moment"))
+        else:
+            out.append(QAIssue(stage="compose", issue=f"black frames: {black.get('summary')}"))
     for item in report.get("graphics", []):  # #36: graphics sit inside the safe zone and clear of the text
         t, name = item["start_s"], item["template"]
         if not item.get("inside_safe_zone", True):
