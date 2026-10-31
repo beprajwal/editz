@@ -300,8 +300,7 @@ def run_director(ctx: RunContext, scout: ScoutFile, reels: list[int], existing: 
         graphics_root(ctx.cfg)).templates.values()]))
     digest_key = "director:" + hashlib.sha256(json.dumps({"reels": reels, "feedback": feedback},
                                                         sort_keys=True).encode()).hexdigest()[:24]
-    session = session_for(ctx, ctx.authoring_scope_id, agent="director", call_id=digest_key,
-                          kinds=("transition", "effect", "filter"))
+    session = session_for(ctx, ctx.authoring_scope_id, agent="director", call_id=digest_key, kinds=DIRECTOR_KINDS)
     tags = sorted({tag for _, score in pairs for tag in score.tags})
     from editz.assetlib.builtins import seed_macros
     seed_macros(session.library)  # packaged recipes and formats are offered like any library asset
@@ -341,7 +340,13 @@ def run_director(ctx: RunContext, scout: ScoutFile, reels: list[int], existing: 
     return dict(zip(reels, bound.state.snapped))
 
 
-@binder("director", "director", DirectorOutput, ("beats", "text_preview", "check_plan", *DISCOVERY, RECIPE_PREVIEW))
+# The Director authors recipes and formats itself (spec §4.1); they have no picture, so no asset_preview.
+DIRECTOR_AUTHORING = ("asset_schema", "asset_draft", "asset_validate", "asset_save", "asset_fork")
+DIRECTOR_KINDS = ("recipe", "format")
+
+
+@binder("director", "director", DirectorOutput, ("beats", "text_preview", "check_plan", *DISCOVERY, RECIPE_PREVIEW,
+                                                 *DIRECTOR_AUTHORING))
 def bind_director(ctx: RunContext, tctx, params: dict) -> Bound:
     tracks = {k: Path(v) for k, v in params["tracks"].items()}
     stills = {k: Path(v) for k, v in params["stills"].items()}
@@ -351,9 +356,10 @@ def bind_director(ctx: RunContext, tctx, params: dict) -> Bound:
     tools = [beats_tool(tctx, tracks), text_preview_tool(tctx, stills),
              check_tool("check_plan", DOCS["check_plan"], ReelPlan, checker.dry_run, tctx)]
     session = session_for(ctx, ctx.authoring_scope_id, agent="director",
-                          call_id=params.get("library_call", "director"), kinds=("transition", "effect", "filter"))
+                          call_id=params.get("library_call", "director"), kinds=DIRECTOR_KINDS)
     tools += authoring_tools(session, tctx, DISCOVERY)
     tools.append(recipe_preview_tool(session, tctx, checker.env_for))
+    tools += authoring_tools(session, tctx, DIRECTOR_AUTHORING)
     return Bound(DirectorOutput, tools, checker.all, checker)
 
 

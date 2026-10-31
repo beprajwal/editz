@@ -144,10 +144,19 @@ def get_or_seed(library, ref: str, **kwargs):
         return library.get(ref, **kwargs)
 
 
+def shared(library):
+    """The global library behind a project overlay: package seeds belong there, offered to every project."""
+    from editz.assetlib.store import Library
+    if getattr(library, "overlay", None) is None:
+        return library
+    return Library(library.root, builtin_root=library.builtin_root, max_bytes=library.max_bytes)
+
+
 def seed_macros(library) -> list[str]:
     """Seed packaged recipes and formats (and the built-ins they use) so discovery offers them; idempotent.
     A seed whose dependencies cannot be verified on this machine is skipped, never half-published."""
     from editz.assetlib.store import LibraryError
+    library = shared(library)
     seeded = []
     for name in sorted(MACRO_NAMES):
         try:
