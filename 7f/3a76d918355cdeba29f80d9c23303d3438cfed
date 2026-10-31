@@ -1,0 +1,62 @@
+tests/library/test_sound_authoring.py
+  s_e84bd860941f2b::t_a2911cca24c9bc 1-85
+.claude/agents/editz-crafter.md
+  s_e84bd860941f2b::t_7fe93f57af986f 48,54-55
+.claude/agents/editz-director.md
+  s_e84bd860941f2b::t_5a66314c76c1f6 133,139-143
+.codex/agents/editz-crafter.toml
+  s_e84bd860941f2b::t_e56dd5e7844703 46,52-53
+.codex/agents/editz-director.toml
+  s_e84bd860941f2b::t_530c94e4852db0 131,137-141
+CHANGELOG.md
+  s_e84bd860941f2b::t_d021ed0713fcf4 27-30
+editz/agents/asset_plan.py
+  s_e84bd860941f2b::t_8d81e8e17f2a33 44-45
+editz/agents/crafter.py
+  s_e84bd860941f2b::t_33c822dffabb2c 29,569-572
+editz/agents/library_tools.py
+  s_e84bd860941f2b::t_49662b24c0e7b5 132,171-180
+editz/agents/prompts/crafter.md
+  s_e84bd860941f2b::t_288f32a216e5bf 1,7-8
+editz/agents/prompts/director.md
+  s_e84bd860941f2b::t_f310854dc93c3d 86,92-96
+editz/assetlib/authoring.py
+  s_e84bd860941f2b::t_1be79e4b33c8df 30,38-40,84,191,262-263,273-296,440,455-466,510-518,553-554,557,564,566,570-573,575-576,579,581-584,592,612,622-630,688-696,811-813,833-834,853
+editz/fx/sound.py
+  s_e84bd860941f2b::t_8e0957de83562e 34-37
+tests/library/test_crafter.py
+  s_e84bd860941f2b::t_59b2cf2d241e7e 480-500
+tests/snapshots/agents/crafter.txt
+  s_e84bd860941f2b::t_5f7c04b677c8f9 28,34-35
+tests/snapshots/agents/director.txt
+  s_e84bd860941f2b::t_ea1079d62b5699 113,119-123
+editz/sfxcue.py
+  s_e84bd860941f2b::t_06f1bf35ff25f1 29-30,146,149-150,152
+  s_e84bd860941f2b::t_8118641154aa33 13-14,24-25,151,185-186
+tests/test_sfx_e2e.py
+  s_e84bd860941f2b::t_ceb4e36214d280 44,48
+  s_e84bd860941f2b::t_fff577a8e64fbb 49
+tests/test_sfx_mix.py
+  s_e84bd860941f2b::t_07430875d80952 34-36,38-39,43
+  s_e84bd860941f2b::t_578be8f3a52c33 37
+editz/sfxbus.py
+  s_e84bd860941f2b::t_8be612dd8657a0 33-39,51-62,89
+tests/test_sfx_cues.py
+  s_e84bd860941f2b::t_a97ca59d300477 94-97
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "7f3a76d918355cdeba29f80d9c23303d3438cfed",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
