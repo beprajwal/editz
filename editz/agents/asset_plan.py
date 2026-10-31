@@ -41,8 +41,8 @@ def check_assets(ctx, plan, info, *, library=None):
     library = library or library_for(ctx)
     placed = {u.ref[4:] for _, u, _ in asset_uses(plan) if u.ref.startswith("new:")}
     for request in plan.asset_requests:
-        if request.kind not in ("transition", "effect", "filter"):
-            errors.append(f"{request.id}: v0.7 requests support transition, effect and filter")
+        if request.kind not in ("transition", "effect", "filter", "sound"):
+            errors.append(f"{request.id}: requests support transition, effect, filter and sound")
         if request.id not in placed:
             errors.append(f"{request.id}: asset request is not used by this plan")
         words = set(re.findall(r"[a-z0-9-]+", request.intent.lower()))

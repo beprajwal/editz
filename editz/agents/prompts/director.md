@@ -83,9 +83,14 @@ Reusable assets:
   `effects.stack`; whole-reel stateless filters go in `filters`. Each use has `ref`, `params`, and optional
   numeric `keyframes` (`p` from 0 to 1). Respect the asset's kind, parameter bounds, frame and source constraints.
 - If the allowance permits invention and no asset fits, add an `asset_requests` item with a short unique `id`,
-  `kind` (`transition`, `effect` or `filter`), `intent`, `where`, `constraints`, `fallback_ref`, and `justification`.
+  `kind` (`transition`, `effect`, `filter` or `sound`), `intent`, `where`, `constraints`, `fallback_ref`, and `justification`.
   Place it with `ref:"new:<id>"`. Its required fallback must already work at that location with the same params.
   Name any fitting asset in the justification and explain the specific difference needed. Never request an
   unused asset. Give `invention:{level,why}` within the run's allowance; the quota is shared across all reels.
 - The Crafter resolves requests before checkpoint 1. Failed inventions use their fallback; do not assume a
   proposed asset exists. Use native transitions/effects when their existing behavior already expresses the idea.
+- Sound effects are optional: editz already adds subtle automatic whooshes on non-cut transitions, risers into
+  speed-ramp ends and impacts on flashes and drops. Add `sfx` cues only for a moment those miss, as
+  `{"sound":{"ref":"hit-snap@1"},"at":"cut:c04"|"beat:8"|"drop:1"|"cue:hook"|"ramp:c03"|<reel s>,
+  "align":"start"|"peak"|"end","gain_db":-6}` (sounds are `sound` assets; an authored cue on the same anchor
+  replaces the automatic one). Keep them sparse and under the music; never set `auto`.

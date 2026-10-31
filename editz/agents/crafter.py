@@ -26,7 +26,7 @@ from editz.assetlib.plan import AssetRequest, RequestId, asset_uses
 from editz.assetlib.store import LibraryError, _directory, _json, _mkdir, _read, _regular, _write_json
 from editz.reel import reel_dir
 
-KINDS = ("transition", "effect", "filter", "graphic")
+KINDS = ("transition", "effect", "filter", "graphic", "sound")
 SUBMIT_HELP = "Submit {results:[{reel,request_id,ref OR draft_id OR failed:true,reason?}],notes?}; exactly one result per request."
 
 
@@ -566,6 +566,10 @@ def _run_crafter(ctx, plans):
                     queued = session.save(row.draft_id, request_id=rid)
                     if queued["status"] in {"published", "reused"}:
                         result = queued
+                    elif queued["status"] == "pending_qa" and info["manifest"].kind == "sound":
+                        # G10 reviews frames; a sound's safety and length are its numeric G8 (decision: v0.9)
+                        result = session.finalize(row.draft_id, {"passed": True, "status": "passed", "reason":
+                                                                 "sound: gated numerically (G0/G1/G7/G8/G9)"})
                     elif queued["status"] == "pending_qa":
                         if info["preview"] is None:
                             raise LibraryError("saved draft has no verified visual QA preview")

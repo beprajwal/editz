@@ -31,6 +31,10 @@ class SoundPreview:
     waveform: Path
     stats: dict
 
+    @property
+    def audio(self) -> Path:
+        return self.wav
+
 
 def prepare_sound(manifest, payload) -> tuple[Manifest, sfx.Patch, bool]:
     """Static checks shared by previews and validation: (manifest, patch, packaged)."""

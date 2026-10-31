@@ -477,3 +477,24 @@ def test_paid_qa_result_recovers_after_spend_commit_interruption(tmp_path, monke
     resumed = RunContext.create(ctx.project, ctx.cfg, ctx.opts, runner)
     assert crafter.run_crafter(resumed, [plan()])[1]["tone"].startswith("new-effect@1#")
     assert len(runner.calls) == 2
+
+
+def test_sound_request_is_drafted_gated_numerically_and_published_without_visual_qa(tmp_path, monkeypatch):
+    from editz.agents import crafter
+    from editz.agents.callfile import call_file
+    from editz.agents.served import reopen
+
+    def script(call):
+        service = crafter._session(reopen(call_file(call)), call.binding.params)
+        example = service.schema("sound", "synth")["examples"][1]["draft"]  # deep-thump: fixed length
+        made = service.draft(**{**example, "name": "soft-thump"})
+        assert service.save(made["draft_id"], request_id="tone")["status"] == "pending_qa"
+        return submit_result(draft_id=made["draft_id"])
+
+    monkeypatch.setattr(crafter, "review_asset", lambda *a, **k: pytest.fail("sounds skip visual QA"))
+    ctx = context(tmp_path, FakeRunner({"crafter": [script]}))
+    p = plan(kind="sound", fallback="impact-sub@1")
+    p = p.model_copy(update={"sfx": [{"sound": {"ref": "new:tone"}, "at": 0.5, "align": "start"}]})
+    p = ReelPlan.model_validate_json(p.model_dump_json())
+    result = crafter.run_crafter(ctx, [p])
+    assert result[1]["tone"].startswith("soft-thump@1#")
