@@ -69,6 +69,10 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
 
 ### Fixed
 
+- **Looks no longer turn blue skies grey.** ffmpeg's `colorbalance` with `pl=1` (preserve lightness) maps any colour
+  with a channel at full scale to grey: after a look's saturation boost, a clear sky at (115, 187, 255) came out
+  (183, 183, 183), so the ride reel's skies looked posterised. Looks now bake colour balance without it, and a
+  library look baked from another chain than its colour gives today is re-baked the first time it is used.
 - **A vehicle-mounted ride is action footage (#46, #25).** Without GPS speed, gyro variance alone called the owner's
   motorbike rides travel (0.20 / 0.08 vs 0.5). `[candidates] action_gyro_sustained` (0.2 rad/s) now also makes a
   source action when even its calmest tenth of seconds keeps turning (0.30 / 0.26 on those rides); a handheld shot
@@ -76,7 +80,6 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
 - **No golden hour at noon (#46).** Without GPS time, a candidate shot between 10:30 and 14:30 by the camera's
   local clock (Insta360 file name) is never golden hour (`golden_basis: "clock"`); warm subjects in midday light
   had flagged 38 of 40 candidates.
-
 - **`editz probe` shows the real picture size (#45).** For a pre-stitched X5 `.insv` it printed the SDK's logical
   1920x1920; it now prints the 3264x2176 stream with the SDK size in brackets. Nothing downstream used the SDK
   size for these files (stitching, footage listing and import already read the stream).

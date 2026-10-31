@@ -83,6 +83,9 @@ class ColorBalance(BaseModel):
     shadows: Rgb = Rgb()
     midtones: Rgb = Rgb()
     highlights: Rgb = Rgb()
+    # kept for old looks; NOT passed to ffmpeg: colorbalance's pl=1 turns any colour with a channel at full scale
+    # grey (ffmpeg 9.0.2: a clear sky at (115, 187, 255) after a saturation boost -> (183, 183, 183)), which
+    # posterised every blue sky of the owner's ride reel. The shifts here are small enough not to need it.
     preserve_lightness: bool = False
 
 
@@ -195,8 +198,6 @@ def colorbalance_filter(cb: ColorBalance) -> str:
             v = getattr(rgb, ch)
             if v:
                 parts.append(f"{ch}{prefix}={_num(v)}")
-    if cb.preserve_lightness:
-        parts.append("pl=1")
     return "colorbalance=" + ":".join(parts)
 
 
