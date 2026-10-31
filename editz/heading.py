@@ -102,7 +102,7 @@ def in_rider_zone(rel_yaw: np.ndarray, pitch: np.ndarray) -> np.ndarray:
     return ((a >= RIDER_SIDE_DEG) & (pitch <= RIDER_SIDE_PITCH)) | ((a >= RIDER_BACK_DEG) & (pitch <= RIDER_BACK_PITCH))
 
 
-def _rays(h_fov: float, width: int, height: int) -> list[tuple[float, float]]:
+def _rays(width: int, height: int) -> list[tuple[float, float]]:
     cols = GRID[0] if width <= height else round(GRID[0] * width / height)
     rows = GRID[1] if width <= height else GRID[0]
     return [((i + 0.5) * width / cols, (j + 0.5) * height / rows) for j in range(rows) for i in range(cols)]
@@ -113,7 +113,7 @@ def rider_share(yaw: float, pitch: float, h_fov: float, width: int, height: int,
     """Share of a flat view's frame that looks into the rider zone; with `uncertainty`, the worst of forward and
     forward +- uncertainty."""
     view = View(wrap_yaw(yaw), pitch, h_fov, width, height)
-    angles = np.array([flat_to_angles(view, u, v) for u, v in _rays(h_fov, width, height)])
+    angles = np.array([flat_to_angles(view, u, v) for u, v in _rays(width, height)])
     shares = []
     for f in {forward, forward - uncertainty, forward + uncertainty}:
         rel = (angles[:, 0] - f + 180) % 360 - 180
