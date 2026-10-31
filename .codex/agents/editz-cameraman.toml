@@ -74,8 +74,8 @@ Shot variety (checked when you submit, for reels of 4+ clips):
   every frame of every format must keep the rider out: no look back, no side views at the height of the arms
   and knees. Vary instead with forward diagonals (up to about ±25), looks up at the sky and trees ahead (pitch
   +20..+35), looks down over the tank at the road (pitch −30..−45), push-ins and small sweeps, and narrower fov.
-  Wide formats (16:9) see far to the sides: give them `overrides` with a narrower fov (about 35–45). The check
-  names the clip, the format and the moment that shows the rider; fix exactly that.
+  Wide formats (16:9) see far to the sides: when only such a format shows the rider, editz narrows its fov
+  itself. The check names the clip, the format and the moment that shows the rider; fix exactly that.
 - Moves within a clip: a reveal is a smooth yaw sweep of 60–120 degrees (e.g. from the rider to the road ahead,
   or from the road to the mountains) over 1.5–3 s, with 2–3 keyframes and ease "smooth"; a push-in narrows the
   fov by 15+ degrees. Use at least one per reel.

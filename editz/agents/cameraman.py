@@ -33,7 +33,7 @@ from editz.framing import LOST_LIMIT, lost_subjects
 from editz.fsutil import read_json
 from editz.heading import Heading, load_heading
 from editz.reel import reel_dir
-from editz.rider import bake_keyframes, rider_mode, rider_problems
+from editz.rider import bake_keyframes, fit_formats, rider_mode, rider_problems
 from editz.track import TrackFile
 
 HELP = ("Submit one camera path per clip: {clips: [{clip, keyframes, smoothing_s, subjects, overrides, reason}], "
@@ -81,7 +81,7 @@ def run_cameraman(ctx: RunContext, reel: int, plan: ReelPlan, stitched: dict[str
             "view on the road as the picture drifts." if headings else "")
     rider = (" The camera sits on the bike, centimetres from the rider: submit_result refuses any clip whose frames "
              "show the rider (arms, legs, torso) in any format. Stay within about 30 degrees of bike forward, look "
-             "up or down rather than to the side, and narrow the fov of wide formats with `overrides`."
+             "up or down rather than to the side; a wider format that alone shows the rider is narrowed by editz."
              if avoid else "")
     content = [task(f"Frame the {n} clips of reel {reel} (in reel order). Each clip has an equirect overview of its "
                     "stitched frames at mid-clip." + others + variety + bike + rider), untrusted("clips", clips_data)]
@@ -127,11 +127,14 @@ def bind_cameraman(ctx: RunContext, tctx, params: dict) -> Bound:
         c, tr = by_id[x.clip], tracks.get(x.clip)
         stab = {k: v for k, v in (tr.file.stabilization if tr else stabilization.get(x.clip, {})).items()
                 if isinstance(v, SCALARS)}
-        return CameraPath(space="stitched", source=c["source"], measured_on=stitched[x.clip].key,
+        path = CameraPath(space="stitched", source=c["source"], measured_on=stitched[x.clip].key,
                           stabilization=stab or None, keyframes=stitched_keys(x, x.keyframes),
                           smoothing_s=x.smoothing_s, track=tr.rel if tr else None,
                           subjects=x.subjects if tr else None,
                           overrides={a: stitched_keys(x, k) for a, k in x.overrides.items()})
+        if avoid and c["source"] in headings and len(formats) > 1:  # wide formats: editz narrows them itself
+            path = fit_formats(x.clip, path, c["in_s"], c["out_s"], headings[c["source"]], formats, ctx.cfg)
+        return path
 
     def forward_of(x):
         h = headings.get(by_id[x.clip]["source"])

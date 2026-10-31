@@ -7,6 +7,9 @@
   the rider zone (editz.heading.in_rider_zone), at the estimated forward and at forward +- its uncertainty. A clip
   over [camera] rider_mean on average or rider_peak at any moment is a problem: the Cameraman's submit_result
   refuses it and QA reports it.
+- fit_formats(): a wide format (16:9) keeps the 9:16 frame's height and so sees far to the sides, onto the
+  rider's arms; when only such a format shows the rider, editz narrows that format's field of view itself (an
+  `overrides` entry) rather than sending the agent round again.
 """
 from dataclasses import dataclass
 
@@ -21,6 +24,7 @@ from editz.views import wrap_yaw
 BAKE_STEP_S = 0.25  # baked keyframes every quarter second (plus the agent's own times)
 FORWARD_TAU_S = 0.6  # the measured forward is smoothed this much before a view follows it
 SAMPLES = 8  # moments sampled per clip and format for the rider share
+NARROWING = (0.9, 0.8, 0.7, 0.6, 0.5)  # fov factors fit_formats tries for a format that shows the rider
 
 
 def rider_mode(cfg: Config, headings: dict[str, Heading | None]) -> bool:
@@ -62,13 +66,17 @@ class RiderProblem:
         return {"clip": self.clip, "aspect": self.aspect, "mean": round(self.mean, 3), "peak": round(self.peak, 3),
                 "peak_t": round(self.peak_t, 2), "forward": round(self.forward, 1)}
 
+    uncertainty: float = 0.0  # degrees the forward estimate may be off at the peak
+
     def message(self) -> str:
+        unsure = (f"; the bike turns fast there, so its forward is only known to +-{self.uncertainty:.0f} degrees: "
+                  "keep that moment centred and narrow, or start the clip after it" if self.uncertainty > 15 else "")
         return (f"clip {self.clip}: the rider (arms, legs, torso: the camera sits on the tank, centimetres away) "
                 f"fills {self.mean:.0%} of the {self.aspect} frame on average and {self.peak:.0%} at "
-                f"{self.peak_t:.2f}s (bike forward there: stitched yaw {self.forward:.0f}). Keep the view within "
-                "about 30 degrees of bike forward below the horizon, look higher to the sides, or narrow the fov"
-                + (f"; give overrides[\"{self.aspect}\"] with a narrower fov if only this format shows the rider"
-                   if self.aspect != "9:16" else ""))
+                f"{self.peak_t:.2f}s (bike forward there: stitched yaw {self.forward:.0f}{unsure}). Keep the view "
+                "within about 30 degrees of bike forward below the horizon, look higher to the sides, or narrow the "
+                "fov" + (f"; give overrides[\"{self.aspect}\"] with a narrower fov if only this format shows the "
+                         "rider" if self.aspect != "9:16" else ""))
 
 
 def rider_problems(clip: str, path: CameraPath, t0: float, t1: float, heading: Heading, formats: list[str],
@@ -87,5 +95,22 @@ def rider_problems(clip: str, path: CameraPath, t0: float, t1: float, heading: H
         shares = [rider_share(*v, float(f), float(u)) for v, f, u in zip(views, fwd, unsure)]
         k = int(np.argmax(shares))
         if mean > cfg.camera.rider_mean or shares[k] > cfg.camera.rider_peak:
-            out.append(RiderProblem(clip, aspect, mean, shares[k], float(times[k]), float(fwd[k])))
+            out.append(RiderProblem(clip, aspect, mean, shares[k], float(times[k]), float(fwd[k]), float(unsure[k])))
     return out
+
+
+def fit_formats(clip: str, path: CameraPath, t0: float, t1: float, heading: Heading, formats: list[str],
+                cfg: Config) -> CameraPath:
+    """Give each other format that shows the rider (and has no overrides of its own) the shared keyframes with
+    the widest narrower fov that keeps the rider out. A format no narrowing fixes is left for the check to report."""
+    overrides = dict(path.overrides)
+    for aspect in formats[1:]:
+        if aspect in overrides or not rider_problems(clip, path, t0, t1, heading, [aspect], cfg):
+            continue
+        for k in NARROWING:
+            kfs = [kf.model_copy(update={"fov": round(max(20.0, kf.fov * k), 2)}) for kf in path.keyframes]
+            trial = path.model_copy(update={"overrides": {**overrides, aspect: kfs}})
+            if not rider_problems(clip, trial, t0, t1, heading, [aspect], cfg):
+                overrides[aspect] = kfs
+                break
+    return path.model_copy(update={"overrides": overrides})
