@@ -8,7 +8,7 @@ from editz.edit import Effects
 
 
 def test_all_builtins_are_stable_and_verified():
-    assert len(NATIVE_NAMES) == 21 and NATIVE_NAMES <= BUILTIN_NAMES  # 6 transitions, 5 effects, 10 sounds
+    assert len(NATIVE_NAMES) == 28 and NATIVE_NAMES <= BUILTIN_NAMES  # 6 transitions, 5 effects, 10 sounds, 7 text
     for name in BUILTIN_NAMES:
         manifest, payload = builtin_asset(name)
         verify_content(manifest, payload)
