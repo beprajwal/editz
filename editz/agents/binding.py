@@ -20,7 +20,7 @@ if TYPE_CHECKING:
     from editz.agents.context import RunContext
     from editz.agents.tools import ToolContext
 
-STAGE_MODULES = ("scout", "director", "crafter", "colorist", "cameraman", "qa", "asset_review")
+STAGE_MODULES = ("scout", "director", "crafter", "colorist", "cameraman", "qa", "asset_review", "roles")
 AGENTS = ("scout", "director", "crafter", "colorist", "cameraman", "qa")
 
 
@@ -80,7 +80,9 @@ def kinds() -> dict[str, Kind]:
 
 
 def kinds_of(agent: str) -> list[Kind]:
-    return [k for k in kinds().values() if k.agent == agent]
+    """The kinds of a built-in agent; a dynamic role ("x-<slug>") has the four role kinds (one per contract)."""
+    owner = "x" if agent.startswith("x-") else agent
+    return [k for k in kinds().values() if k.agent == owner]
 
 
 def _load() -> None:
@@ -94,6 +96,9 @@ def bind(ctx: "RunContext", tctx: "ToolContext", binding: Binding) -> Bound:
         raise KeyError(f"unknown agent binding {binding.kind!r}")
     kind = _KINDS[binding.kind]
     bound = kind.fn(ctx, tctx, binding.params)
-    if tuple(t.name for t in bound.tools) != kind.tools or bound.output is not kind.output:
+    names = tuple(t.name for t in bound.tools)
+    # a dynamic role gets the subset of the role tools its manifest lists, in registration order
+    allowed = names == tuple(n for n in kind.tools if n in names) if kind.agent == "x" else names == kind.tools
+    if not allowed or bound.output is not kind.output:
         raise AssertionError(f"binding {kind.name}: tools/output differ from its registration")
     return bound

@@ -39,7 +39,8 @@ class Keep:
 def test_kinds_are_registered_with_their_tools():
     k = kinds()  # conftest restores the registry, so only the stage modules' kinds are here
     assert sorted(k) == ["asset_review", "cameraman", "colorist_base", "colorist_look",
-                         "colorist_look_baseline", "crafter", "director", "qa", "scout"]
+                         "colorist_look_baseline", "crafter", "director", "qa", "role_asset_requests", "role_notes",
+                         "role_plan_patch", "role_sfx_cues", "scout"]
     assert k["director"].tools == ("beats", "text_preview", "check_plan", "library_search", "library_show")
     assert k["scout"].tools == k["asset_review"].tools == ()
     assert [x.name for x in kinds_of("colorist")] == ["colorist_base", "colorist_look", "colorist_look_baseline"]
