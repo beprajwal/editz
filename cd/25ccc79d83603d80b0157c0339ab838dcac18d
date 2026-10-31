@@ -1,0 +1,14 @@
+editz/heading.py
+  h_e735e5135a1eab 46,58-59
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "cd25ccc79d83603d80b0157c0339ab838dcac18d",
+  "prompts": {},
+  "humans": {
+    "h_e735e5135a1eab": {
+      "author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
