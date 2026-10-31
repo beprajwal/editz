@@ -21,6 +21,7 @@ The checks (reels of VARIETY_MIN_CLIPS clips or more; shorter ones are too small
 - the hook clip (the first) moves in its first HOOK_MOVE_S: >= HOOK_MOVE_DEG of yaw/pitch or HOOK_ZOOM_DEG of fov.
 """
 import math
+from collections.abc import Callable
 from dataclasses import dataclass
 
 import numpy as np
@@ -46,6 +47,9 @@ HOOK_MOVE_DEG = 12.0
 HOOK_ZOOM_DEG = 8.0
 SAMPLES = 24
 
+# forward: a fixed stitched yaw, or the measured bike forward as a function of source times (editz.heading)
+Forward = float | Callable[[np.ndarray], np.ndarray]
+
 
 @dataclass(frozen=True)
 class Shot:
@@ -70,9 +74,11 @@ def _span(values: list[float]) -> float:
     return max(values) - min(values) if values else 0.0
 
 
-def classify(clip: str, path: CameraPath, t0: float, t1: float, forward_yaw: float) -> Shot:
+def classify(clip: str, path: CameraPath, t0: float, t1: float, forward_yaw: Forward) -> Shot:
     poses = _poses(path, t0, t1)
-    rel = np.unwrap(np.radians([wrap_yaw(p.yaw - forward_yaw) for p in poses]))
+    times = np.linspace(t0, max(t0, t1), SAMPLES)
+    fwd = forward_yaw(times) if callable(forward_yaw) else np.full(SAMPLES, forward_yaw)
+    rel = np.unwrap(np.radians([wrap_yaw(p.yaw - f) for p, f in zip(poses, fwd)]))
     rel_deg = [math.degrees(r) for r in rel]
     pitches, fovs = [p.pitch for p in poses], [p.fov for p in poses]
     yaw_span = _span(rel_deg)
@@ -100,9 +106,10 @@ def hook_moves(path: CameraPath, t0: float, t1: float) -> bool:
             or _span([p.fov for p in poses]) >= HOOK_ZOOM_DEG)
 
 
-def variety_problems(clips: list[tuple[str, CameraPath, float, float, float | None]], aspect: str = "9:16"
-                     ) -> tuple[list[str], list[Shot]]:
-    """clips: (id, path, in_s, out_s, forward_yaw) in the reel's order. Returns (problems, shots)."""
+def variety_problems(clips: list[tuple[str, CameraPath, float, float, Forward | None]], aspect: str = "9:16",
+                     rider_ok: bool = True) -> tuple[list[str], list[Shot]]:
+    """clips: (id, path, in_s, out_s, forward) in the reel's order. Returns (problems, shots). `rider_ok` False:
+    the rider must stay out of frame (editz.rider), so the suggestions don't send the camera to them."""
     n = len(clips)
     if n < VARIETY_MIN_CLIPS:
         return [], []
@@ -116,16 +123,22 @@ def variety_problems(clips: list[tuple[str, CameraPath, float, float, float | No
     kinds = [s.kind for s in shots]
     need = min_classes(n)
     if len(set(kinds)) < need:
+        kinds_hint = ("forward POV, a look back at the rider, side scenery left/right, a reveal or yaw sweep within a "
+                      "clip, an occasional look up or down" if rider_ok else
+                      "forward POV over the tank, forward diagonals, a look up at the sky/trees ahead, a look down "
+                      "at the road and the front wheel, a push-in or small sweep within a clip")
         problems.append(f"shot variety: {n} clips use only {sorted(set(kinds))}; use at least {need} kinds of angle "
-                        "across the reel (forward POV, a look back at the rider, side scenery left/right, a reveal "
-                        "or yaw sweep within a clip, an occasional look up or down)")
+                        f"across the reel ({kinds_hint})")
     forward = sum(k == "forward" for k in kinds)
     if forward > MAX_FORWARD_SHARE * n:
         problems.append(f"{forward} of {n} clips are a static forward view (at most {int(MAX_FORWARD_SHARE * n)}): "
-                        "turn some to the rider, the side scenery or a moving reveal")
+                        + ("turn some to the rider, the side scenery or a moving reveal" if rider_ok else
+                           "tilt some up to the sky/trees or down to the road, or give them a push-in or a move"))
     if "move" not in kinds:
-        problems.append("no clip moves: give at least one clip a reveal (e.g. a smooth yaw sweep of 60-120 degrees "
-                        "from the road to the mountains, or from the rider to the road) with 2+ keyframes")
+        problems.append("no clip moves: give at least one clip a reveal " + (
+            "(e.g. a smooth yaw sweep of 60-120 degrees from the road to the mountains, or from the rider to the "
+            "road)" if rider_ok else "(e.g. a tilt from the sky down to the road, or a push-in of 20+ degrees of fov)")
+            + " with 2+ keyframes")
     for a, b in zip(shots, shots[1:]):
         if "move" in (a.kind, b.kind):
             continue

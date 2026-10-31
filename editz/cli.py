@@ -507,6 +507,28 @@ def preview_view(
 
 
 @app.command()
+def heading(project_name: ProjectArg, force: ForceOpt = False) -> None:
+    """Measure where the bike points in each pre-stitched source, every half second -> heading/<id>/heading.json."""
+    from editz.heading import measure
+
+    _, project = _project(project_name)
+    try:
+        for source in project.manifest.sources:
+            h = measure(project, source.id, force)
+            if h is None:
+                typer.echo(f"{source.id}: not measured (only pre-stitched video sources have a stitched space to "
+                           "sample)")
+                continue
+            conf = sorted(h.confidence)[len(h.confidence) // 2]
+            typer.echo(f"{source.id}: {'ok' if h.ok else 'unreliable'} ({h.method}, median match {conf:.2f}); "
+                       f"forward at start {h.forward[0]:.0f}, {len(h.times)} samples")
+            for note in h.notes:
+                typer.echo(f"  ! {source.id}: {note}", err=True)
+    except (ProjectError, FFmpegError, OSError) as e:
+        raise _fail(str(e)) from e
+
+
+@app.command()
 def candidates(project_name: ProjectArg, force: ForceOpt = False) -> None:
     """Rank 2-8 s windows across all sources -> candidates.json + keyframes/ (needs `editz proxy`)."""
     cfg, project = _project(project_name)

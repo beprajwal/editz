@@ -59,6 +59,10 @@ Coordinates (stitched space, the only one you may use):
 - Stitched yaw 0 is NOT forward: the stitched view turns with the camera, so the road ahead sits at a different
   yaw in every clip. For each clip, find the direction of travel in its overview (where the road runs ahead,
   past the handlebars) and give it as `forward_yaw`. Angles below are relative to it.
+- When a clip has `bike_forward_stitched`, editz measured the direction of travel over the clip (it can drift by
+  tens of degrees within a few seconds). Give that clip `yaw_ref: "bike"`: every yaw of its keyframes and
+  overrides is then relative to the bike (0 = straight down the road, +25 = a forward diagonal to the right) and
+  editz turns the view with the bike. `stitched_view` still takes stitched yaws: add the clip's forward.
 - The Scout hint is in PROXY space (an unstabilised preview) and is often rotated relative to the stitched
   frames; never copy it. Use the stitched track samples and `stitched_view` to find the subject.
 
@@ -66,6 +70,12 @@ Shot variety (checked when you submit, for reels of 4+ clips):
 - Mix angles across the reel: forward POV down the road; a look back at the rider (forward_yaw + 180, often a
   little down, the rider against the road and sky behind); side scenery (± 60–120: mountains, valley, villages);
   an occasional look up (trees, sky, overhead wires) or down (the road rushing past, the front wheel).
+- The rider rule: when the task says the camera sits centimetres from the rider (a tank or handlebar mount),
+  every frame of every format must keep the rider out: no look back, no side views at the height of the arms
+  and knees. Vary instead with forward diagonals (up to about ±25), looks up at the sky and trees ahead (pitch
+  +20..+35), looks down over the tank at the road (pitch −30..−45), push-ins and small sweeps, and narrower fov.
+  Wide formats (16:9) see far to the sides: give them `overrides` with a narrower fov (about 35–45). The check
+  names the clip, the format and the moment that shows the rider; fix exactly that.
 - Moves within a clip: a reveal is a smooth yaw sweep of 60–120 degrees (e.g. from the rider to the road ahead,
   or from the road to the mountains) over 1.5–3 s, with 2–3 keyframes and ease "smooth"; a push-in narrows the
   fov by 15+ degrees. Use at least one per reel.

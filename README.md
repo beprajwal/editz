@@ -220,6 +220,25 @@ subscription. `editz agents check` prints all of this for your config. Using a c
 governed by the provider's terms of use and plan limits; check Anthropic's and OpenAI's current terms for your
 plan before relying on it.
 
+### Vehicle-mounted footage: bike forward and the rider
+
+Footage the camera or app already stitched (an X5 `.insv` stored as an EAC cubemap) is world-stabilised: the horizon
+stays level and the picture holds the world's heading, so the bike's direction of travel drifts around the 360
+frame as the road turns. `editz heading <project>` (run automatically before the Cameraman, cached in
+`heading/<source>/heading.json`) measures where the bike points every half second: the gyro's heading change,
+corrected against a template of everything that rides along (tank, handlebars, rider) matched in a small
+equirect sampled from the file. The Cameraman sees each clip's bike forward and can give yaws relative to it
+(`yaw_ref: "bike"`): editz then turns the view with the bike, so a forward shot stays on the road.
+
+With the camera on the tank, the rider is centimetres away and any view to the side or back is a close-up of an
+arm or a jacket. `[camera] rider` (`auto` by default: on whenever a heading was measured; `avoid` or `allow` to
+force it) keeps the rider out: the Cameraman's submit is refused, naming the clip, the format and the moment,
+while more than `rider_mean` (10%) of a clip's frames or `rider_peak` (35%) of any moment looks into the rider
+zone in any format, and QA reports the same check on the saved `camera.json`. With `--auto`, a major QA issue
+against the brief (or this rule) that the send-backs did not fix stops the run before export instead of being
+approved. Raw dual-fisheye sources have no stitched space to sample, so they get no estimate (the Cameraman states
+forward per clip as before); set `rider = "allow"` for a selfie-stick shot where the rider is the subject.
+
 ### Generative asset library
 
 The Director can reuse an existing asset or request a transition, effect or filter with a required fallback.

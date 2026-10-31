@@ -1,0 +1,63 @@
+"""editz.rider: bike-relative camera paths and the rider rule (issue #65)."""
+import numpy as np
+import pytest
+
+from editz.camera import poses_for
+from editz.config import Config
+from editz.edit import CameraPath, Keyframe
+from editz.heading import Heading
+from editz.rider import bake_keyframes, rider_mode, rider_problems
+
+
+def turning(t0=0.0, t1=10.0, start=-170.0, rate=20.0) -> Heading:
+    """A bike whose forward turns at `rate` deg/s through the +-180 seam."""
+    times = list(np.arange(t0, t1 + 0.5, 0.5))
+    fwd = [((start + rate * t + 180) % 360) - 180 for t in times]
+    return Heading("s", times, fwd, [0.9] * len(times), [5.0] * len(times), True, "gyro+template", [])
+
+
+def path(kfs, overrides=None) -> CameraPath:
+    return CameraPath(space="stitched", source="s", keyframes=kfs, smoothing_s=0.0, overrides=overrides or {})
+
+
+def test_baked_view_follows_the_bike():
+    h = turning()
+    kfs = bake_keyframes([Keyframe(t=0.0, yaw=0, pitch=-20, fov=60)], h, 0.0, 10.0, "s")
+    assert all(k.ease == "linear" and k.pitch == -20 and k.fov == 60 for k in kfs)
+    poses = poses_for(path(kfs), [2.0, 5.0, 8.0])
+    for t, p in zip([2.0, 5.0, 8.0], poses):
+        assert abs(((p.yaw - float(h.forward_at(t))) + 180) % 360 - 180) < 3
+
+
+def test_baked_move_is_relative_to_the_bike():
+    h = turning(rate=0.0, start=40.0)
+    kfs = bake_keyframes([Keyframe(t=0.0, yaw=-20, pitch=0), Keyframe(t=4.0, yaw=20, pitch=0)], h, 0.0, 4.0, "s")
+    assert kfs[0].yaw == pytest.approx(20, abs=0.5) and kfs[-1].yaw == pytest.approx(60, abs=0.5)
+
+
+def test_rider_problems_flag_a_look_back_and_pass_the_road():
+    cfg = Config()
+    h = turning(rate=0.0, start=100.0)
+    back = path([Keyframe(t=0.0, yaw=-80, pitch=-10)])
+    road = path([Keyframe(t=0.0, yaw=100, pitch=-20, fov=60)])
+    probs = rider_problems("c1", back, 0.0, 3.0, h, ["9:16"], cfg)
+    assert len(probs) == 1 and probs[0].mean > 0.9 and "rider" in probs[0].message()
+    assert rider_problems("c2", road, 0.0, 3.0, h, ["9:16"], cfg) == []
+
+
+def test_wide_format_needs_its_own_narrower_view():
+    cfg = Config()
+    h = turning(rate=0.0, start=0.0)
+    shared = [Keyframe(t=0.0, yaw=0, pitch=-15, fov=62)]
+    probs = rider_problems("c1", path(shared), 0.0, 3.0, h, ["9:16", "16:9"], cfg)
+    assert [p.aspect for p in probs] == ["16:9"] and 'overrides["16:9"]' in probs[0].message()
+    narrow = path(shared, {"16:9": [Keyframe(t=0.0, yaw=0, pitch=-15, fov=36)]})
+    assert rider_problems("c1", narrow, 0.0, 3.0, h, ["9:16", "16:9"], cfg) == []
+
+
+def test_rider_mode():
+    ok = turning()
+    assert rider_mode(Config(), {"s": ok}) is True
+    assert rider_mode(Config(), {}) is False
+    assert rider_mode(Config.model_validate({"camera": {"rider": "allow"}}), {"s": ok}) is False
+    assert rider_mode(Config.model_validate({"camera": {"rider": "avoid"}}), {}) is True

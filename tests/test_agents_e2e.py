@@ -329,3 +329,20 @@ def test_a_draft_from_another_plan_is_not_done(tmp_path: Path, built: Path):
         first.model_copy(update={"out_s": first.out_s - 0.04}), *plan.clips[1:]]}))
     assert not _stage_done(project, cfg, tmp_path, "compose")
     assert not _stage_done(project, cfg, tmp_path, "export")
+
+
+def test_auto_does_not_export_over_a_major_brief_issue(tmp_path: Path, built: Path):
+    """Issue #65: QA's send-backs did not fix a major issue against the brief, so --auto stops before export."""
+    from editz.agents.orchestrator import StageFailed
+
+    project, cfg = copy_template(built, tmp_path)
+
+    def fail(call):
+        return submit({"passed": False, "issues": [{"stage": "cameraman", "clip": "b", "brief": True,
+                                                     "issue": "the rider's jacket fills the frame"}]})
+
+    runner = agents(project, cfg, qa=[fail, fail, fail])
+    with pytest.raises(StageFailed, match="--auto will not export reel 1: 1 major QA issue"):
+        Pipeline(context(project, cfg, runner), ScriptedConsole([]), fake_engines(tmp_path)).run()
+    assert read_status(project.root, "export", 1) is None or read_status(project.root, "export", 1).status != "ok"
+    assert not list((project.root / "reels/1").glob("final/gen-*/export.json"))
