@@ -175,3 +175,22 @@ def test_real_sandbox_reel_with_tier2_clip_effect_transition_and_filter(tmp_path
     frames = decode_frames(video, 64, 96, 120, 30)
     # clip a is inverted twice (clip effect, then the whole-reel filter), clip b once: they must differ in tone
     assert abs(float(frames[:40].mean()) - float(frames[80:].mean())) > 5
+
+
+@needs_ffmpeg
+@pytest.mark.parametrize("mode", ["invert", "raise"])
+def test_compose_removes_tier2_intermediates_after_success_and_failure(tmp_path, monkeypatch, stub, mode):
+    monkeypatch.setattr(sandbox, "default_run", Fake(mode, ms=0.5))
+    flt, inv = tier2("flt", "filter"), tier2()
+    install(monkeypatch, flt, inv)
+    cfg = cfg_for(tmp_path)
+    cfg.paths.library_dir = tmp_path / "assets"
+    clips = [{"id": "a", "source": SID, "frames": [0, 20], "effects": {"stack": [{"ref": "invert@1"}]}},
+             {"id": "b", "source": SID, "frames": [40, 60]}]
+    project, _ = reel(tmp_path, clips, cfg, filters=[{"ref": "flt@1"}])
+    if mode == "raise":
+        with pytest.raises(ComposeError, match="ZeroDivisionError"):
+            run_compose(project, 1, cfg)
+    else:
+        assert run_compose(project, 1, cfg)["frames"] == 120
+    assert not [p for p in project.root.rglob("tier2") if p.is_dir() and p.parent.name != "cache"]

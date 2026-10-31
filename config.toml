@@ -229,3 +229,4 @@ gl = "xvfb"                # "xvfb" (GLX on a virtual X server) or "egl" (surfac
 # timeout_s = 120             # per sandbox run: previews and validation
 # reel_timeout_s = 900        # per sandbox run: reel renders
 # chunk_frames = 48
+# cache_mb = 4096             # Tier 2 render cache per project (least recently used are removed)

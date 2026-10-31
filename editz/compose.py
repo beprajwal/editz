@@ -21,6 +21,7 @@ are unchanged reuses the live generation.
 import hashlib
 import json
 import os
+import shutil
 import tempfile
 from dataclasses import dataclass
 from fractions import Fraction
@@ -610,19 +611,21 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
         video = gen / "video.mp4"
         clip_files = [rgen / rmeta["clips"][i.clip.id]["file"] for i in inputs]
         graph_timings, transitions = timings, p.transitions
-        if p.tier2:
-            clip_files, graph_timings = _tier2_clips(project, p, cfg, clip_files, gen / "tier2", run)
-            if p.tier2["transitions"]:
-                clip_files, transitions = _tier2_transitions(project, p, cfg, clip_files, graph_timings, look,
-                                                             gen / "tier2", run)
-        graph = video_graph(graph_timings, look, transitions, size[0], p.effects, p.filters)
-        try:
+        try:  # Tier 2 intermediates are lossless and large: gone once video.mp4 exists, or on any failure
+            if p.tier2:
+                clip_files, graph_timings = _tier2_clips(project, p, cfg, clip_files, gen / "tier2", run)
+                if p.tier2["transitions"]:
+                    clip_files, transitions = _tier2_transitions(project, p, cfg, clip_files, graph_timings, look,
+                                                                 gen / "tier2", run)
+            graph = video_graph(graph_timings, look, transitions, size[0], p.effects, p.filters)
             render_to(video, lambda t: video_cmd(clip_files, graph, t, fps, cfg), run, timeout=TIMEOUT)
             if p.tier2 and p.tier2["filters"]:
                 _tier2_filters(project, p, cfg, video, gen / "tier2", run)
             got = count_frames(video, run)
         except (RasterError, MediaError) as e:
             raise ComposeError(f"compose video failed: {e}") from e
+        finally:
+            shutil.rmtree(gen / "tier2", ignore_errors=True)
         if got != frames:
             raise ComposeError(f"compose video has {got} frames, the timeline {frames}")
         bed = gen / "music.m4a"
