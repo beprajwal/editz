@@ -18,7 +18,8 @@ ASSET_DOCS = {
     "library_search": "Search offered library assets by kind, tags, moods or text. Prefer reuse before invention.",
     "library_show": "Inspect a verified library asset, its params and gate evidence; optionally request one sheet image.",
     "asset_schema": "Get the strict payload schema, expression grammar and filter whitelist for an owned kind.",
-    "asset_draft": "Save a bounded draft and run static checks. Fix returned errors before rendering.",
+    "asset_draft": "Save a bounded draft and run static checks. Fix returned errors before rendering. "
+                   "engine python (Tier 2, sandboxed) needs tier2_reason and is only offered when enabled.",
     "asset_preview": "Preview one draft or offered asset on reference media or the bound reel; costs one image.",
     "asset_validate": "Run the measured validation gates. G10 stays pending until the controller reviews it.",
     "asset_save": "Queue a valid draft for visual QA and publication. pending_qa is not published; submit its draft_id.",
@@ -27,8 +28,21 @@ ASSET_DOCS = {
 ASSET_ARGS = dict(zip(AUTHORING, (SearchArgs, ShowArgs, SchemaArgs, DraftArgs, PreviewArgs, ValidateArgs, SaveArgs, ForkArgs)))
 
 
+def tier2_config(ctx):
+    """The run's config with [fx] enabled when `editz run --tier2` asked for it (the flag travels in the options,
+    so an MCP server process for the same run sees it too)."""
+    if getattr(ctx.opts, "tier2", False) and not ctx.cfg.fx.enabled:
+        return ctx.cfg.model_copy(update={"fx": ctx.cfg.fx.model_copy(update={"enabled": True})})
+    return ctx.cfg
+
+
 def library_for(ctx):
-    return Library(library_root(ctx.cfg), overlay=ctx.project.root / "library", max_bytes=ctx.cfg.library.max_bytes)
+    cfg = tier2_config(ctx)
+    library = Library(library_root(cfg), overlay=ctx.project.root / "library", max_bytes=cfg.library.max_bytes)
+    if cfg.fx.enabled:
+        from editz.tier2 import sandbox
+        library.tier2_available = sandbox.tier2_status(cfg.fx).available
+    return library
 
 
 def _request_text(text):
@@ -130,7 +144,7 @@ def session_for(ctx, scope_id, *, agent="crafter", call_id="crafter", kinds=("tr
         return preview_asset(manifest, payload, workdir, on=tuple(paths[:2]) if count == 2 else paths[0], **kwargs)
     runner = _runner_name(ctx, agent)
     session = AuthoringSession(
-        ctx.project.root / "authoring", library_for(ctx), ctx.cfg, scope_id=scope_id, call_id=call_id,
+        ctx.project.root / "authoring", library_for(ctx), tier2_config(ctx), scope_id=scope_id, call_id=call_id,
         allowed_kinds=kinds, invention=invention if invention is not None else ctx.authoring_invention,
         provenance=Provenance(origin="agent", agent=agent, model=_model_name(ctx, agent, runner, ctx.agent(agent).model),
                               project=ctx.project.name, run=scope_id, runner=runner,

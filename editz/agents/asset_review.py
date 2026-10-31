@@ -93,6 +93,8 @@ def review_asset(ctx, manifest, preview, report, *, library=None, cache_dir=None
         "kind": manifest.kind, "ref": f"{manifest.name}@{manifest.version}#{manifest.content_sha256}",
         "title": manifest.title, "description": manifest.description, "tags": manifest.tags,
         "params": {name: spec.model_dump(mode="json") for name, spec in manifest.params.items()},
+        **({"tier": 2, "tier2_reason": str((report or {}).get("tier2", {}).get("reason", ""))[:300]}
+           if manifest.tier == 2 else {}),
     }))
     content.append(image(folder / "candidate.png", "Candidate asset contact sheet"))
     for i, item in enumerate(comparison):

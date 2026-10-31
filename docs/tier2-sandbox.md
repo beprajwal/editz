@@ -87,3 +87,61 @@ setuptools and ensurepip, strips setuid/setgid bits and installs `fxhost`. The i
 `OMP_NUM_THREADS=1` and `OPENBLAS_NUM_THREADS=1` for bit-exact determinism. It has no compilers, no pip and no
 network tools. SciPy and scikit-image (named in the spec) are left out to keep the image minimal: OpenCV covers
 filtering, morphology, optical flow and colour conversion.
+
+## Authoring a Tier 2 asset
+
+With Tier 2 on, the Crafter (and any role that owns effects, filters or transitions) can draft
+`engine: "python"`. It must also give a `tier2_reason` (at most 300 characters) saying why no Tier 1 graph or
+expression can express the idea. G10 visual QA sees that reason. A Tier 2 asset counts **double** against the
+invention budget, so `--invent low` (one new asset) never allows one. The payload is `processor.py` (at most
+400 lines and 32 KB), plus a `tier2.json` that editz writes:
+
+```python
+import numpy as np
+import cv2
+
+API = 1
+
+
+def process(frames, ctx):  # effect / filter; a transition defines transition(a, b, ctx)
+    # frames: uint8 [N<=48, H, W, 3] RGB, one chunk at a time, in order
+    # ctx: params, rng (seeded per chunk), fps, t, progress, beat_phase, size, state (carried, <=64 MB),
+    #      frame_index, frames, chunk
+    return frames  # same shape; uint8, or finite floats (rounded and clipped)
+```
+
+- **G0 (static, on the host, stdlib `ast`).** Imports are limited to `numpy`, `cv2`, `math`, `functools` and
+  `itertools`. Denied: file, process, network and introspection names; dunders, including in strings; frame and
+  code attributes; `np.load`/`save`/`fromfile`/`memmap`/`lib`, and `cv2.imread`/`imwrite`/`VideoCapture`/`dnn`.
+- **Previews.** Every preview runs twice in fresh sandboxes (G7). A processor whose two outputs differ fails as
+  `nondeterministic`.
+- **Validation (G1–G9).** The same gates as Tier 1. G9 uses the processor's own measured time, scaled to
+  1080×1920.
+- **Failures.** They come back to the agent as
+  `{gate, error_class: timeout|oom|exception|contract|ast|nondeterministic|unavailable, message, traceback_tail}`,
+  with host paths scrubbed.
+
+## Tier 2 in a reel
+
+A Tier 2 **effect or filter in a clip's effect stack** is rendered at the output size before compose (in
+`editz/tier2/reel.py`):
+
+1. The clip's timing, its native effects and any Tier 1 stack entries before the Tier 2 entry go through ffmpeg.
+2. The Tier 2 entry goes through the sandbox, streamed in 48-frame chunks.
+3. Any Tier 1 entries after it stay in compose's graph.
+
+Renders are cached in `projects/<p>/cache/tier2/`, keyed by the asset hash, params, the input clip's stamp and the
+geometry. Tier 2 **transitions and whole-reel filters** are not rendered in reels yet. They work in previews and in
+the library, the Crafter never places one in a reel, and compose refuses a plan that does.
+
+**Known limit.** G9 measures cost at 540×960 and scales it up. A processor whose kernel grows with the frame size
+(for example a blur radius in `px@1080`) can cost more at 1080×1920 than that. The v0.10 demo effect measured
+22–35 ms at 540p (scaled) and 51 ms at full size.
+
+## CI
+
+`scripts/ci-local.sh --sandbox` builds `editz-fx` on every runtime that is up (apple/container on macOS; the Docker
+or Podman engine, which is the Linux path) and runs `pytest -m sandbox` against each one. The sandbox tests cover
+the selftest (including weakened profiles that must fail), the I/O contract, state carry, determinism, timeouts,
+memory caps and a hostile-processor corpus that must fail closed even with the static check bypassed. The binary
+smoke test checks that `doctor` reports Tier 2 without failing when no sandbox is available.

@@ -153,3 +153,11 @@ def test_export_defs_from_the_binary_writes_the_session_files(cli, tmp_path: Pat
         assert (work / rel).is_file(), rel
     server = json.loads((work / ".mcp.json").read_text())["mcpServers"]["editz_scout"]
     assert Path(server["command"]).name == "editz-bin" and server["args"][:1] == ["mcp-serve"]
+
+
+def test_tier2_is_reported_without_failing(cli):
+    """The binary never runs agent code: it reports Tier 2 (unavailable without a working editz-fx sandbox) and the
+    report itself never fails."""
+    out = cli("doctor", ok=False).stdout
+    tier2 = [line for line in out.splitlines() if "Tier 2" in line]
+    assert tier2 and tier2[0].startswith("[ok  ]"), out

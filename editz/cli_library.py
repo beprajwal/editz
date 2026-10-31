@@ -29,7 +29,11 @@ def _library(project=None):
         overlay = load_project(projects_root(cfg), project).root / "library" if project else None
     except ProjectError as exc:
         raise ValueError(str(exc)) from exc
-    return cfg, Library(library_root(cfg), overlay=overlay, max_bytes=cfg.library.max_bytes)
+    library = Library(library_root(cfg), overlay=overlay, max_bytes=cfg.library.max_bytes)
+    if cfg.fx.enabled:  # Tier 2 assets are offered (and previewable) only with a working sandbox
+        from editz.tier2 import sandbox
+        library.tier2_available = sandbox.tier2_status(cfg.fx).available
+    return cfg, library
 
 
 def _roots(cfg):

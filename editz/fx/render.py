@@ -39,6 +39,9 @@ class ValidationConfig(BaseModel):
     font_display: Path | None = None
     font_body: Path | None = None
     fonts_dir: Path | None = None
+    fx: object | None = None  # [fx] (FxConfig) when Tier 2 is enabled; None: python assets cannot render
+    tier2_cli: str | None = None  # the sandbox runtime; None: resolved by tier2_status when first needed
+    tier2_run: Callable | None = None  # the sandbox command runner (tests inject a stand-in)
 
     @model_validator(mode="after")
     def _dimensions(self):
@@ -59,11 +62,12 @@ def settings(config=None):
         from editz.config import fonts_root, library_root
         authoring = config.library.authoring
         width, height = map(int, authoring.preview_size.split("x"))
+        fx = getattr(config, "fx", None)
         return ValidationConfig(width=width, height=height, duration=authoring.max_preview_seconds,
                                 timeout_s=authoring.max_render_s_per_preview,
                                 cost=CostCaps.model_validate(config.library.cost.model_dump()),
                                 coefficients=coefficients_for(library_root(config)),
-                                fonts_dir=fonts_root(config))
+                                fonts_dir=fonts_root(config), fx=fx if fx is not None and fx.enabled else None)
     return ValidationConfig.model_validate(config)
 
 
@@ -240,6 +244,9 @@ def prepare_asset(manifest, payload, cfg, params=None):
             if entry.lut_size != table.shape[0]:
                 raise RenderError("legacy cube dimensions do not match its recorded LUT size")
         estimate = CostEstimate(cost_class=1, est_ms_per_frame_1080=max(1., manifest.cost.est_ms_per_frame_1080))
+    elif manifest.engine == "python":
+        parsed = tier2_payload(manifest, payload)
+        estimate = CostEstimate(cost_class=4, est_ms_per_frame_1080=max(1., manifest.cost.est_ms_per_frame_1080))
     elif manifest.engine == "svg":
         from editz.graphics import _load
         if set(payload) != {"template.json", "template.svg"}:
@@ -256,6 +263,67 @@ def prepare_asset(manifest, payload, cfg, params=None):
     else:
         raise RenderError(f"unsupported preview engine {manifest.engine}")
     return manifest, values, context, parsed, estimate, trusted
+
+
+TIER2_REASON_MAX = 300
+
+
+def tier2_payload(manifest, payload):
+    """G0 for a Tier 2 asset: exactly processor.py + tier2.json, a stated reason, and the static AST check."""
+    from editz.tier2.astcheck import Tier2StaticError, check_processor
+    if manifest.kind not in {"effect", "filter", "transition"}:
+        raise RenderError("Tier 2 processors are effects, filters or transitions")
+    if set(payload) != {"processor.py", "tier2.json"}:
+        raise RenderError("Tier 2 assets require exactly processor.py and tier2.json")
+    meta = _json(payload, "tier2.json")
+    reason = meta.get("reason") if isinstance(meta, dict) else None
+    if (not isinstance(meta, dict) or set(meta) != {"api", "reason"} or meta["api"] != 1 or not isinstance(reason, str)
+            or not reason.strip() or len(reason) > TIER2_REASON_MAX):
+        raise RenderError("tier2.json must be {api: 1, reason: why Tier 1 cannot express this, at most 300 chars}")
+    try:
+        check_processor(payload["processor.py"], manifest.kind)
+    except Tier2StaticError as exc:
+        raise RenderError(f"Tier 2 static check: {exc}") from None
+    return {"code": payload["processor.py"], "reason": reason}
+
+
+def tier2_runtime(cfg):
+    """(fx config, runtime cli, runner) for a Tier 2 render, or a structured 'unavailable' failure."""
+    from editz.tier2.runner import Tier2Failure
+    from editz.tier2.sandbox import default_run, tier2_status
+    if cfg.fx is None:
+        raise Tier2Failure("G1", "unavailable", "Tier 2 is off: set [fx] enabled = true or pass `editz run --tier2`")
+    cli = cfg.tier2_cli
+    if cli is None:
+        status = tier2_status(cfg.fx)
+        if not status.available:
+            raise Tier2Failure("G1", "unavailable", f"Tier 2 asset needs a working sandbox: {status.reason}")
+        cli = status.cli
+    return cfg.fx, cli, cfg.tier2_run or default_run
+
+
+def _beat_grid(context):
+    period = context.beat_period
+    first = -context.beat_phase * period
+    count = int(math.ceil((context.duration or context.frames / context.fps) / period)) + 2
+    return tuple(round(first + k * period, 9) for k in range(count))
+
+
+def _render_tier2(manifest, parsed, values, context, refs, directory, cfg):
+    from editz.tier2.runner import FxJob, decode_frames, encode_frames, run_once
+    fx, cli, sandbox_run = tier2_runtime(cfg)
+    fps = Fraction(context.fps).limit_denominator(1001)
+    inputs = [refs.a, refs.b] if manifest.kind == "transition" else [refs.a]
+    frames = [decode_frames(path, context.width, context.height, context.frames, fps, timeout=cfg.timeout_s)
+              for path in inputs]
+    spec = FxJob(kind=manifest.kind, code=parsed["code"], params=values, fps=fps, seed=context.seed,
+                 beats=_beat_grid(context))
+    start = time.monotonic()
+    result = run_once(spec, frames[0], frames[1] if len(frames) == 2 else None, fx=fx, cli=cli,
+                      timeout=fx.timeout_s, run=sandbox_run)
+    video = encode_frames(result.frames, fps, directory / "clip.mp4", timeout=cfg.timeout_s,
+                          max_bytes=cfg.max_video_bytes)
+    return video, time.monotonic() - start, result
 
 
 @dataclass(frozen=True)
@@ -373,6 +441,13 @@ def render_asset(manifest, payload, workdir, *, config=None, params=None, run=ru
                  "camera_compiler": CAMERA_PREVIEW_VERSION}
         return Rendered(camera.video, stats, context, camera.reference)
     video = directory / "clip.mp4"
+    if manifest.engine == "python" and not baseline:
+        video, elapsed, result = _render_tier2(manifest, parsed, values, context, refs, directory, cfg)
+        stats = {"key": key, "params": values, "elapsed_s": elapsed,
+                 "processing_s": result.ms_per_frame * context.frames / 1000, "estimate": estimate.model_dump(),
+                 "trusted_builtin": False, "bytes": video.stat().st_size,
+                 "tier2": {"ms_per_frame": result.ms_per_frame, "sha256": result.sha256, "log": result.log}}
+        return Rendered(video, stats, context, refs)
     camera = None
     if whip_base:
         from editz.assetlib.builtins import builtin_asset
@@ -507,5 +582,14 @@ def preview_asset(manifest, payload, workdir, *, config=None, params=None, on=No
                               "use on=reference for the native sweep preview")
     refs = _video_references(on, workdir, context_for(manifest, cfg), cfg) if on is not None else None
     rendered = render_asset(manifest, payload, workdir, config=cfg, params=params, reference=refs)
-    decode_video(rendered.video, cfg)
+    digest = decode_video(rendered.video, cfg)[2]
+    if manifest.engine == "python":
+        # Every Tier 2 preview runs twice in fresh containers (G7); a processor that differs is rejected.
+        from editz.tier2.runner import Tier2Failure
+        repeat = render_asset(manifest, payload, Path(workdir) / "repeat", config=cfg, params=params,
+                              reference=rendered.reference)
+        if decode_video(repeat.video, cfg)[2] != digest:
+            raise Tier2Failure("G7", "nondeterministic", "two preview renders of the same input differ; seed "
+                                                         "randomness with ctx.rng and avoid unseeded generators")
+        rendered.stats["tier2"]["runs"] = 2
     return make_preview(rendered, cfg)

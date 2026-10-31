@@ -169,9 +169,13 @@ def new_job_dir(root: Path | None = None) -> Path:
     return job
 
 
-def job_mounts(job: Path) -> list[Mount]:
+def job_mounts(job: Path, out: str = "out") -> list[Mount]:
+    """in/ and code/ read-only; `out` (a fresh, empty folder per run) as /out."""
+    if not (job / out).is_dir():
+        (job / out).mkdir()
+        os.chmod(job / out, 0o777)
     return [Mount(job / "in", "/in", readonly=True), Mount(job / "code", "/code", readonly=True),
-            Mount(job / "out", "/out")]
+            Mount(job / out, "/out")]
 
 
 def remove_job(job: Path) -> None:

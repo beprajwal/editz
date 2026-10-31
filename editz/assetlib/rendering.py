@@ -93,6 +93,8 @@ def program(asset, use, context, *, coefficients=None):
             (bounds.max_frames is not None and context.frames > bounds.max_frames)):
         raise ValueError(f"{use.ref}: span violates asset frame constraints")
     values = resolve_params(manifest.params, use.params)
+    if manifest.engine == "python":
+        raise ValueError(f"{use.ref}: a Tier 2 asset is rendered by the sandbox, never inside the filter graph")
     payload = asset.payload()
     if manifest.engine == "graph":
         graph = validate_graph(_json(payload, "graph.json"), context.kind, manifest.params).model_dump(by_alias=True)
@@ -194,6 +196,9 @@ def check_plan_cost(expansion, timings, transitions, contexts, caps, *, coeffici
         graph = None
         if asset.manifest.engine == "builtin":
             estimate = asset.manifest.cost
+        elif asset.manifest.engine == "python":
+            from editz.tier2.reel import tier2_cost
+            estimate = tier2_cost(asset)
         else:
             graph, _, estimate = program(asset, expansion.uses[location], context, coefficients=coefficients)
         manifest = asset.manifest
