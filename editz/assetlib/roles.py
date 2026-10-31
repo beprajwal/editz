@@ -349,3 +349,79 @@ def agent_slug(agent: str) -> str | None:
         return None
     slug = agent[len(ROLE_PREFIX):]
     return slug if re.fullmatch(r"[a-z0-9][a-z0-9-]{0,47}", slug) else None
+
+
+# ---- applying a role's result to the expanded plan (#108) -------------------------------------------------------
+
+PATCH_OUTPUTS = {"plan-patch": "ops", "sfx-cues": "cues"}
+HOOK_ORDER = {h: i for i, h in enumerate(HOOKS)}
+
+
+def saved_patches(folder, plan) -> list[dict]:
+    """The role results to apply to a reel (reels/<n>/roles/*.json): only roles the plan still names, only the
+    patch-shaped outputs, in hook then name order. {"source", "ops"}."""
+    import json as _json
+    from pathlib import Path
+
+    names = {ref.partition("@")[0] for ref in plan.roles}
+    out = []
+    for path in sorted(Path(folder, "roles").glob("*.json")) if names else []:
+        try:
+            data = _json.loads(path.read_text())
+        except (OSError, ValueError):
+            continue
+        key = PATCH_OUTPUTS.get(data.get("output"))
+        result = data.get("result") or {}
+        if key is None or data.get("role", "").partition("@")[0] not in names or not result.get(key):
+            continue
+        out.append({"source": f"role {data['agent']}", "hook": data.get("hook"), "ops": result[key]})
+    return sorted(out, key=lambda p: (HOOK_ORDER.get(p["hook"], 9), p["source"]))
+
+
+def apply_patch(plan, ops: list[dict], applied, owner: str):
+    """A role's additions (the closed op set), applied to a copy of the expanded plan and re-validated as a whole
+    ReelPlan; returns the new plan or raises ValueError (the caller drops the whole patch). add_effect claims the
+    clip's effects like a recipe op does, so a role can't touch a field a recipe set."""
+    from editz.edit import Duck as PlanDuck
+    from editz.edit import Effects, Graphic, ReelPlan, SfxCue, TextCue
+
+    items = PlanPatchOutput.model_validate({"ops": ops}).ops
+    new = plan.model_copy(deep=True)
+    ids = {c.id: c for c in new.clips}
+    records = []
+    for i, op in enumerate(items):
+        record = {"source": owner, "index": i, "op": op.op, "targets": []}
+        if isinstance(op, AddEffect):
+            if op.clip not in ids:
+                raise ValueError(f"{owner}: unknown clip {op.clip}")
+            held = applied.claims.get((op.clip, "effects"))
+            if held is not None and not held.startswith("role "):
+                raise ValueError(f"{owner}: clip {op.clip} effects are set by {held}")
+            fx = ids[op.clip].effects or Effects()
+            ids[op.clip].effects = fx.model_copy(update={"stack": [*fx.stack, op.use]})
+            record["targets"].append(f"clip:{op.clip}:effects")
+            record["values"] = {"ref": op.use.ref}
+        elif isinstance(op, AddGraphic):
+            new.graphics.append(Graphic.model_validate_json(_dumps(op.graphic)))
+            record["targets"].append("reel:graphics")
+        elif isinstance(op, AddCue):
+            new.cues.append(TextCue.model_validate_json(_dumps(op.cue)))
+            record["targets"].append("reel:cues")
+        elif isinstance(op, AddSfx):
+            new.sfx.append(SfxCue(sound=op.sound, at=op.at, align=op.align, gain_db=op.gain_db, pan=op.pan))
+            record["targets"].append("reel:sfx")
+        elif isinstance(op, Duck):
+            new.music.duck.append(PlanDuck(start_s=op.start_s, end_s=op.end_s, gain_db=op.gain_db))
+            record["targets"].append("reel:music.duck")
+        else:
+            raise ValueError(f"{owner}: {op.op} is not applied by this editz")
+        records.append(record)
+    new = ReelPlan.model_validate_json(new.model_dump_json())  # every plan rule again, on the whole result
+    applied.ops.extend(records)
+    return new
+
+
+def _dumps(value) -> str:
+    import json as _json
+
+    return _json.dumps(value)

@@ -167,3 +167,28 @@ def test_a_role_rejected_after_planning_is_skipped(tmp_path: Path, built: Path):
     with pytest.raises(StageFailed, match="runs the role x-nobody"):
         Pipeline(context(project, cfg, runner(project, cfg, [ref]), from_stage="x-nobody"), console,
                  fake_engines(tmp_path))
+
+
+def test_a_plan_patch_is_applied_in_expansion_or_dropped_whole(tmp_path: Path, built: Path):
+    project, cfg = copy_template(built, tmp_path)
+    good = publish(cfg, "accent-artist", "after-cameraman", output="plan-patch")
+    bad = publish(cfg, "sloppy-artist", "after-colorist-look", output="plan-patch")
+    patch = lambda call: submit({"ops": [{"op": "add_effect", "clip": "b", "use": {"ref": "glow@1"}},  # noqa: E731
+                                         {"op": "duck", "start_s": 1.0, "end_s": 2.0}]})
+    sloppy = lambda call: submit({"ops": [{"op": "add_cue", "cue": {  # noqa: E731
+        "role": "caption", "text": "hi", "start_s": 1, "end_s": 2, "style": "nope"}}]})
+    r = runner(project, cfg, [good, bad], **{"x-accent-artist": patch, "x-sloppy-artist": sloppy})
+    assert Pipeline(context(project, cfg, r), ScriptedConsole([]), fake_engines(tmp_path)).run() == [1]
+    record = json.loads((project.root / "reels/1/expansion.json").read_text())
+    ops = [o for o in record["ops"] if o["source"] == "role x-accent-artist"]
+    assert [o["op"] for o in ops] == ["add_effect", "duck"] and ops[0]["targets"] == ["clip:b:effects"]
+    expanded = json.loads((project.root / "reels/1/plan.expanded.json").read_text())
+    clip_b = next(c for c in expanded["clips"] if c["id"] == "b")
+    assert clip_b["effects"]["stack"][0]["ref"].startswith("glow@1#")
+    assert {"start_s": 1.0, "end_s": 2.0, "gain_db": -12.0} in expanded["music"]["duck"]
+    authored = json.loads((project.root / "reels/1/plan.json").read_text())
+    assert not any((c.get("effects") or {}).get("stack") for c in authored["clips"])  # the authored plan stays
+    status = read_status(project.root, "x-sloppy-artist", 1)
+    assert status.status == "skipped" and "dropped" in status.error
+    assert not (project.root / "reels/1/roles/sloppy-artist.json").exists()
+    assert "applied: add_effect" in (project.root / "review/reel-1.html").read_text()

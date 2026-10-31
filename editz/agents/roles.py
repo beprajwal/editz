@@ -101,7 +101,8 @@ def _op_errors(op, clips: set[str], library, placeholders: set[str]) -> list[str
                 errors.append(f"{op.op}: placeholder {use.ref} names no request or saved draft")
         elif library is not None:
             try:
-                library.get(use.ref, kind=kind)
+                from editz.assetlib.builtins import get_or_seed
+                get_or_seed(library, use.ref, kind=kind)  # built-ins (glow@1, ...) are seeded on first use
             except (ValueError, OSError) as e:
                 errors.append(f"{op.op}: {use.ref}: {str(e)[:200]}")
     return errors
@@ -731,7 +732,18 @@ def page_rows(ctx, selection: Selection, reels: list[int]) -> list[dict]:
         for role in sorted(selection.by_reel.get(reel, []), key=lambda r: (list(HOOK_ANCHOR).index(r.spec.hook),
                                                                             r.spec.slug)):
             saved = load_result(ctx, reel, role) or {}
-            rows.append({"reel": reel, "ref": role.ref.split("#")[0], "title": role.spec.title,
+            applied = []
+            try:
+                from editz.reel import reel_dir
+                record = json.loads((reel_dir(ctx.project, reel) / "expansion.json").read_text())
+                applied = [f"{o['op']} -> {', '.join(o.get('targets', []))}" for o in record.get("ops", [])
+                           if o.get("source") == f"role {role.agent}"]
+                saved.setdefault("dropped", [])
+                saved["dropped"] = [*saved["dropped"], *(d["dropped"] for d in record.get("deferred", [])
+                                                         if d.get("source") == f"role {role.agent}")]
+            except (OSError, ValueError, KeyError, TypeError):
+                pass
+            rows.append({"applied": applied, "reel": reel, "ref": role.ref.split("#")[0], "title": role.spec.title,
                          "hook": role.spec.hook, "output": role.spec.output, "status": role.status,
                          "result": saved.get("result"), "dropped": saved.get("dropped", []),
                          "state": "" if saved else "not run yet"})
