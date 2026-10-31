@@ -1,0 +1,29 @@
+editz/assetlib/roles.py
+  s_e84bd860941f2b::t_b0cd39a8682356 1-351
+editz/agents/roles.py
+  s_e84bd860941f2b::t_c063b478c2059b 1-263
+editz/agents/binding.py
+  s_e84bd860941f2b::t_e5ee7afd0f460e 23,83-85,99-102
+tests/roles/rolefix.py
+  s_e84bd860941f2b::t_12182a846e6b4c 1-19
+tests/roles/test_rolespec.py
+  s_e84bd860941f2b::t_5d1f07221e8ff1 1-172
+tests/test_agents_binding.py
+  s_e84bd860941f2b::t_721d56b592785d 42-43
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "69e7ea0b5d2976e7fa55631ee485ef25b6e4b2d7",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
