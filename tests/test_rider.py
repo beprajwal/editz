@@ -61,3 +61,16 @@ def test_rider_mode():
     assert rider_mode(Config(), {}) is False
     assert rider_mode(Config.model_validate({"camera": {"rider": "allow"}}), {"s": ok}) is False
     assert rider_mode(Config.model_validate({"camera": {"rider": "avoid"}}), {}) is True
+
+
+def test_fit_formats_narrows_only_the_format_that_shows_the_rider():
+    from editz.rider import fit_formats
+    cfg = Config()
+    h = turning(rate=0.0, start=0.0)
+    shared = path([Keyframe(t=0.0, yaw=0, pitch=-15, fov=62)])
+    fitted = fit_formats("c1", shared, 0.0, 3.0, h, ["9:16", "16:9"], cfg)
+    assert fitted.keyframes == shared.keyframes and set(fitted.overrides) == {"16:9"}
+    assert fitted.overrides["16:9"][0].fov < 62
+    assert rider_problems("c1", fitted, 0.0, 3.0, h, ["9:16", "16:9"], cfg) == []
+    own = path(shared.keyframes, {"16:9": [Keyframe(t=0.0, yaw=0, pitch=-15, fov=62)]})
+    assert fit_formats("c1", own, 0.0, 3.0, h, ["9:16", "16:9"], cfg).overrides == own.overrides  # theirs stays
