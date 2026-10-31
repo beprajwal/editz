@@ -59,7 +59,7 @@ BASE_UNCERTAINTY = 5.0  # degrees: a steady stretch of road
 TURN_LAG_S = 0.4  # in a turn the estimate can trail the bike by about this long: uncertainty += turn rate x lag
 MAX_UNCERTAINTY = 25.0
 MIN_CONFIDENCE = 0.35  # median template correlation below this: the estimate is not trusted (`ok` false)
-RIDER_SIDE_DEG = 50.0  # the arms: from the grips (about 50-55 degrees off forward) back, up to the shoulders
+RIDER_SIDE_DEG = 45.0  # the arms: from the grips (about 45-55 degrees off forward) back, up to the shoulders
 RIDER_SIDE_PITCH = 40.0
 RIDER_BACK_DEG = 100.0  # the torso and helmet
 RIDER_BACK_PITCH = 75.0

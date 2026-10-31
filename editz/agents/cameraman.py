@@ -82,7 +82,7 @@ def run_cameraman(ctx: RunContext, reel: int, plan: ReelPlan, stitched: dict[str
             "give them `yaw_ref: \"bike\"` and yaws relative to it (0 = straight down the road), and editz keeps the "
             "view on the road as the picture drifts." if headings else "")
     rider = (" The camera sits on the bike, centimetres from the rider: submit_result refuses any clip whose frames "
-             "show the rider (arms, legs, torso) in any format. Stay within about 30 degrees of bike forward, look "
+             "show the rider (arms, legs, torso) in any format. Stay within about 15 degrees of bike forward, look "
              "up or down rather than to the side; a wider format that alone shows the rider is narrowed by editz."
              if avoid else "")
     content = [task(f"Frame the {n} clips of reel {reel} (in reel order). Each clip has an equirect overview of its "
