@@ -227,3 +227,16 @@ def test_text_free_reel_waives_cue_requirements():
 def test_recipes_and_formats_are_never_placeholders():
     with pytest.raises(ValueError, match="inline"):
         plan(format={"ref": "new:f1"})
+
+
+def test_off_grid_in_points_at_ntsc_rates():
+    from editz.agents.cuts import SourceInfo
+    from editz.assetlib.recipes import TimingEnv
+    env = TimingEnv({"ref": SourceInfo(30000 / 1001, 200 * 30)}, 101.0)
+    data = reference_plan().model_dump(mode="json")
+    data["fps"] = "source"
+    data["clips"][2].update(in_s=150.0, out_s=150.0 + 4 * 60 / 101)
+    p = ReelPlan.model_validate_json(json.dumps({**data, "recipes": [use("r1", "ramp@1", {"a": "c03"})]}))
+    out = expand_plan(p, Library(RAMP_ASSET), env=env)
+    assert out.plan.clips[2].speed[0].from_s == 150.0
+    assert [t.out_frames for t in env.timings(out.plan)] == [t.out_frames for t in env.timings(p)]
