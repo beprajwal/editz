@@ -82,9 +82,14 @@ def test_the_director_sees_offered_roles_and_selects_one(tmp_path: Path, built: 
     assert plan["roles"] == [pinned]
 
 
-def test_no_roles_in_the_library_leaves_the_prompt_alone(tmp_path: Path, built: Path):
+def test_disabled_roles_leave_the_prompt_alone_and_seeds_are_offered(tmp_path: Path, built: Path):
     project, cfg = copy_template(built, tmp_path)
     r, _ = run(project, cfg, tmp_path, director_with(project, cfg))
+    digest = blocks(next(c for c in r.calls if c.agent == "director"))["roles_digest"]
+    assert "motion-designer@1#" in digest and "sound-designer@1#" in digest  # the packaged seed roles
+    cfg = cfg.model_copy(update={"roles": cfg.roles.model_copy(update={"enabled": False})})
+    project, _ = copy_template(built, tmp_path / "off")
+    r, _ = run(project, cfg, tmp_path / "off", director_with(project, cfg))
     call = next(c for c in r.calls if c.agent == "director")
     assert "roles_digest" not in blocks(call)
     assert not any(isinstance(b, str) and "Dynamic roles" in b for b in call.content)
@@ -154,4 +159,4 @@ def test_an_invalid_draft_reports_its_problems(tmp_path: Path, built: Path):
     run(project, cfg, tmp_path, director, invent="normal")
     assert seen["bad"].is_error and "invisible or bidi" in seen["bad"].text
     assert seen["role_tool"].is_error and "invalid arguments" in seen["role_tool"].text
-    assert Library(library_root(cfg)).list(kind="role") == []
+    assert {a.manifest.name for a in Library(library_root(cfg)).list(kind="role")} == set(roles.SEEDS)

@@ -18,6 +18,7 @@ from editz.assetlib.canonical import canonical_json, content_sha256
 from editz.assetlib.models import (STRICT, AssetName, Constraints, CostEstimate, Kind, Manifest, Provenance,
                                    Tag, _clean_text)
 from editz.assetlib.plan import AssetRequest, AssetUse
+from editz.edit import Seconds, SfxAnchor
 
 ROLE_PREFIX = "x-"
 MAX_PROMPT_BYTES = 6 * 1024
@@ -113,14 +114,13 @@ class AddCue(BaseModel):
 
 
 class AddSfx(BaseModel):
-    """Place a library sound at a reel time or anchor ("cut:c04", "beat:16", "downbeat:4", "drop:1", "cue:hook")."""
+    """Place a library sound at a reel time or anchor ("cut:c04", "beat:16", "downbeat:4", "drop:1", "cue:hook",
+    "ramp:c03"), like a plan's SfxCue."""
 
     model_config = STRICT
     op: Literal["add_sfx"]
     sound: AssetUse
-    at: Annotated[float, Field(ge=0, le=3600)] | Annotated[str, StringConstraints(
-        strict=True, pattern=r"^(cut:[a-z0-9][a-z0-9_-]{0,31}|beat:\d{1,4}|downbeat:\d{1,4}|drop:\d{1,2}|"
-                             r"cue:(hook|caption|cta))$")]
+    at: Seconds | SfxAnchor  # the plan's own sfx anchors (editz.sfxcue)
     align: Literal["start", "peak", "end"] = "peak"
     gain_db: Annotated[float, Field(ge=-30, le=6)] = 0.0
     pan: Annotated[float, Field(ge=-1, le=1)] = 0.0
@@ -215,7 +215,8 @@ CONTRACT_TEXT = {
                       "(each with a fallback_ref from the library and a justification naming the closest library "
                       "asset), each placed by an op that uses its new:<id> placeholder. The Crafter fulfils them.",
     "sfx-cues": "Submit {cues:[{op:\"add_sfx\",sound,at,align?,gain_db?,pan?}], notes?}: library sounds placed at "
-                "reel seconds or anchors (cut:<clip>, beat:<n>, downbeat:<n>, drop:<n>, cue:<role>).",
+                "reel seconds or anchors (cut:<clip>, beat:<n>, downbeat:<n>, drop:<n>, cue:<role>[:<n>], "
+                "ramp:<clip>[:<n>]).",
     "notes": "Submit {notes, by_clip?}: advice for the owner and QA only; the plan is not changed.",
 }
 

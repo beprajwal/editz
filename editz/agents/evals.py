@@ -17,7 +17,7 @@ from editz.edit import save_model
 from editz.fsutil import write_json
 
 
-def run_evals(ctx: RunContext, runs: int = 1, reels: int = 1) -> dict:
+def run_evals(ctx: RunContext, runs: int = 1, reels: int = 1, roles: bool = False) -> dict:
     out_dir = ctx.run_dir / "eval"
     scout = run_scout(ctx, out_dir / "scout.json")
     report = {"scout": {"candidates": len(scout.items), "schema_ok": True}, "director": []}
@@ -41,6 +41,9 @@ def run_evals(ctx: RunContext, runs: int = 1, reels: int = 1) -> dict:
                             ctx.cap_s)
             entry["reels"].append({"reel": r, **asdict(rc), "ok": rc.ok})
         report["director"].append(entry)
+        if roles and plans and "roles" not in report:  # the seed roles on the first valid plans (#110)
+            from editz.agents.roles import run_evals as role_evals
+            report["roles"] = role_evals(ctx, plans)
     d = report["director"]
     report["summary"] = {
         "director_runs": len(d),
@@ -49,6 +52,8 @@ def run_evals(ctx: RunContext, runs: int = 1, reels: int = 1) -> dict:
         "reels_ok": sum(r["ok"] for e in d for r in e["reels"]),
         "reels": sum(len(e["reels"]) for e in d),
         "usd": ctx.ledger.spent,
+        **({"roles_accepted": sum(r["accepted"] for r in report["roles"]), "role_calls": len(report["roles"]),
+            "roles_first_try": sum(r["first_try"] for r in report["roles"])} if "roles" in report else {}),
     }
     write_json(out_dir / "eval.json", report)
     return report

@@ -77,6 +77,32 @@
         "--agent",
         "crafter"
       ]
+    },
+    "editz_x-motion-designer": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "run",
+        "--quiet",
+        "editz",
+        "mcp-serve",
+        "--interactive",
+        "--agent",
+        "x-motion-designer"
+      ]
+    },
+    "editz_x-sound-designer": {
+      "type": "stdio",
+      "command": "uv",
+      "args": [
+        "run",
+        "--quiet",
+        "editz",
+        "mcp-serve",
+        "--interactive",
+        "--agent",
+        "x-sound-designer"
+      ]
     }
   }
 }

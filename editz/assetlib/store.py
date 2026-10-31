@@ -26,7 +26,7 @@ MAX_LOG = 16 * 1024 * 1024
 MAX_FILES = 5000
 AVAILABLE = frozenset({"unreviewed", "kept", "favourite"})
 RESERVED = frozenset({"cut", "dissolve", "slide", "zoom", "blur", "whip", "push-in", "vignette-pulse",
-                      "flash", "glow", "grain"})
+                      "flash", "glow", "grain", "motion-designer", "sound-designer"})  # + the packaged seed roles
 _OBJECT = re.compile(r"^([1-9][0-9]{0,3})-([0-9a-f]{12})$")
 
 

@@ -1,0 +1,5 @@
+{"slug": "sound-designer", "title": "Sound Designer", "what": "places sound effects on cuts, transitions and drops before QA, under the music",
+ "hook": "before-qa", "inputs": ["plan", "beats", "draft-sheet", "library-digest", "brief"],
+ "tools": ["library_search", "library_show", "beats", "check_plan"],
+ "output": "sfx-cues", "model": "sonnet",
+ "budget": {"max_usd": 0.35, "max_turns": 8, "max_images": 6, "timeout_s": 420}}
