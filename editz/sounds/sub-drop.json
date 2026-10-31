@@ -1,0 +1,78 @@
+{
+ "title": "Sub drop",
+ "tags": [
+  "sub",
+  "drop",
+  "impact",
+  "low"
+ ],
+ "moods": [
+  "cinematic",
+  "intense"
+ ],
+ "description": "A sine that falls from 90 Hz to 28 Hz and fades: the floor dropping out under a drop or a slow-motion moment.",
+ "params": {
+  "len_s": {
+   "type": "number",
+   "default": 1.6,
+   "min": 0.6,
+   "max": 4.0,
+   "unit": "s",
+   "doc": "length in seconds"
+  }
+ },
+ "patch": {
+  "length": {
+   "param": "len_s"
+  },
+  "nodes": [
+   {
+    "id": "f",
+    "node": "sweep",
+    "params": {
+     "from": 90,
+     "to": 28,
+     "shape": "exp"
+    }
+   },
+   {
+    "id": "o",
+    "node": "osc",
+    "params": {
+     "wave": "sine",
+     "freq": {
+      "node": "f"
+     }
+    }
+   },
+   {
+    "id": "s",
+    "node": "shape",
+    "params": {
+     "mode": "tanh",
+     "drive": 1.2
+    },
+    "in": [
+     "o"
+    ]
+   },
+   {
+    "id": "e",
+    "node": "env",
+    "params": {
+     "mode": "adsr",
+     "times": "share",
+     "attack": 0.02,
+     "decay": 0.3,
+     "sustain": 0.6,
+     "release": 0.68,
+     "curve": -2
+    },
+    "in": [
+     "s"
+    ]
+   }
+  ],
+  "out": "e"
+ }
+}

@@ -1,0 +1,80 @@
+{
+ "title": "Swish",
+ "tags": [
+  "whoosh",
+  "swish",
+  "short",
+  "transition"
+ ],
+ "moods": [
+  "playful",
+  "energetic"
+ ],
+ "description": "Short bright swish of high-passed white noise; for quick cuts, slides and text pops.",
+ "params": {
+  "len_s": {
+   "type": "number",
+   "default": 0.25,
+   "min": 0.1,
+   "max": 0.8,
+   "unit": "s",
+   "doc": "length in seconds"
+  }
+ },
+ "patch": {
+  "length": {
+   "param": "len_s"
+  },
+  "nodes": [
+   {
+    "id": "n",
+    "node": "noise",
+    "params": {
+     "color": "white"
+    }
+   },
+   {
+    "id": "fc",
+    "node": "sweep",
+    "params": {
+     "from": 1800,
+     "to": 9000,
+     "shape": "exp",
+     "start": 0.0,
+     "end": 0.6
+    }
+   },
+   {
+    "id": "hp",
+    "node": "biquad",
+    "params": {
+     "type": "bp",
+     "cutoff": {
+      "node": "fc"
+     },
+     "q": 0.7
+    },
+    "in": [
+     "n"
+    ]
+   },
+   {
+    "id": "e",
+    "node": "env",
+    "params": {
+     "mode": "adsr",
+     "times": "share",
+     "attack": 0.6,
+     "decay": 0,
+     "sustain": 1,
+     "release": 0.4,
+     "curve": 2
+    },
+    "in": [
+     "hp"
+    ]
+   }
+  ],
+  "out": "e"
+ }
+}

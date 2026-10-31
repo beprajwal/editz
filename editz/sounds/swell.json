@@ -1,0 +1,95 @@
+{
+ "title": "Reverse swell",
+ "tags": [
+  "swell",
+  "reverse",
+  "cymbal",
+  "build"
+ ],
+ "moods": [
+  "cinematic",
+  "dreamy"
+ ],
+ "description": "A reversed cymbal-like wash that swells into its last sample; align its end on a cut, a title or a drop.",
+ "params": {
+  "len_s": {
+   "type": "number",
+   "default": 1.5,
+   "min": 0.5,
+   "max": 4.0,
+   "unit": "s",
+   "doc": "length in seconds"
+  }
+ },
+ "patch": {
+  "length": {
+   "param": "len_s"
+  },
+  "nodes": [
+   {
+    "id": "n",
+    "node": "noise",
+    "params": {
+     "color": "white"
+    }
+   },
+   {
+    "id": "hp",
+    "node": "biquad",
+    "params": {
+     "type": "hp",
+     "cutoff": 3200,
+     "q": 0.6
+    },
+    "in": [
+     "n"
+    ]
+   },
+   {
+    "id": "e",
+    "node": "env",
+    "params": {
+     "mode": "exp",
+     "attack": 0.002,
+     "tau": {
+      "param": "len_s",
+      "mul": 0.3
+     }
+    },
+    "in": [
+     "hp"
+    ]
+   },
+   {
+    "id": "r",
+    "node": "reverb",
+    "params": {
+     "room": 0.7,
+     "damp": 0.4,
+     "mix": 0.35
+    },
+    "in": [
+     "e"
+    ]
+   },
+   {
+    "id": "rv",
+    "node": "reverse",
+    "in": [
+     "r"
+    ]
+   },
+   {
+    "id": "f",
+    "node": "fade",
+    "params": {
+     "in_s": 0.05
+    },
+    "in": [
+     "rv"
+    ]
+   }
+  ],
+  "out": "f"
+ }
+}

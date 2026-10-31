@@ -1,5 +1,9 @@
-"""Package-owned asset descriptors for the existing native rendering primitives."""
+"""Package-owned asset descriptors: the existing native rendering primitives, and the seeded synth sounds
+(editz/sounds/<name>.json: manifest fields + patch, v0.9 #91)."""
+import json
 from datetime import UTC, datetime
+from functools import cache
+from importlib import resources
 
 from editz.assetlib.canonical import canonical_json, content_sha256
 from editz.assetlib.models import Constraints, CostEstimate, Manifest, ParamSpec, Provenance, parse_ref, resolve_params
@@ -7,12 +11,36 @@ from editz.assetlib.plan import AssetUse
 
 TRANSITIONS = ("cut", "dissolve", "slide", "zoom", "blur", "whip")
 EFFECTS = ("push-in", "vignette-pulse", "flash", "glow", "grain")
-BUILTIN_NAMES = frozenset((*TRANSITIONS, *EFFECTS))
+
+
+@cache
+def _sound_specs() -> dict[str, dict]:
+    folder = resources.files("editz") / "sounds"
+    return {p.name.removesuffix(".json"): json.loads(p.read_text()) for p in sorted(folder.iterdir(), key=lambda p: p.name)
+            if p.name.endswith(".json")}
+
+
+SOUNDS = tuple(_sound_specs())
+BUILTIN_NAMES = frozenset((*TRANSITIONS, *EFFECTS, *SOUNDS))
+
+
+def _sound_asset(name: str) -> tuple[Manifest, dict[str, bytes]]:
+    spec = _sound_specs()[name]
+    payload = {"patch.json": canonical_json(spec["patch"])}
+    manifest = Manifest(
+        schema_version=1, kind="sound", name=name, version=1, tier=1, engine="synth", title=spec["title"],
+        description=spec["description"], tags=spec["tags"], moods=spec["moods"],
+        params={k: ParamSpec.model_validate(v) for k, v in spec["params"].items()},
+        cost=CostEstimate(cost_class=1, est_ms_per_frame_1080=0.),
+        content_sha256="0" * 64, created=datetime(2026, 10, 31, tzinfo=UTC), provenance=Provenance(origin="builtin"))
+    return manifest.model_copy(update={"content_sha256": content_sha256(manifest, payload)}), payload
 
 
 def builtin_asset(name: str) -> tuple[Manifest, dict[str, bytes]]:
     if name not in BUILTIN_NAMES:
         raise ValueError(f"unknown built-in asset {name!r}")
+    if name in SOUNDS:
+        return _sound_asset(name)
     kind = "transition" if name in TRANSITIONS else "effect"
     params = {}
     if name in ("slide", "whip"):

@@ -1,0 +1,115 @@
+{
+ "title": "Sub impact",
+ "tags": [
+  "impact",
+  "hit",
+  "drop",
+  "sub"
+ ],
+ "moods": [
+  "cinematic",
+  "energetic"
+ ],
+ "description": "Deep sub thump with a short body: a falling sine and a brown-noise punch. Starts on its first sample; for drops and flashes.",
+ "params": {
+  "len_s": {
+   "type": "number",
+   "default": 1.2,
+   "min": 0.4,
+   "max": 3.0,
+   "unit": "s",
+   "doc": "length in seconds"
+  }
+ },
+ "patch": {
+  "length": {
+   "param": "len_s"
+  },
+  "nodes": [
+   {
+    "id": "f",
+    "node": "sweep",
+    "params": {
+     "from": 120,
+     "to": 38,
+     "shape": "exp",
+     "start": 0.0,
+     "end": 0.25
+    }
+   },
+   {
+    "id": "o",
+    "node": "osc",
+    "params": {
+     "wave": "sine",
+     "freq": {
+      "node": "f"
+     }
+    }
+   },
+   {
+    "id": "oe",
+    "node": "env",
+    "params": {
+     "mode": "exp",
+     "attack": 0.002,
+     "tau": 0.35
+    },
+    "in": [
+     "o"
+    ]
+   },
+   {
+    "id": "n",
+    "node": "noise",
+    "params": {
+     "color": "brown"
+    }
+   },
+   {
+    "id": "lp",
+    "node": "biquad",
+    "params": {
+     "type": "lp",
+     "cutoff": 240,
+     "q": 0.8
+    },
+    "in": [
+     "n"
+    ]
+   },
+   {
+    "id": "ne",
+    "node": "env",
+    "params": {
+     "mode": "exp",
+     "attack": 0.001,
+     "tau": 0.05
+    },
+    "in": [
+     "lp"
+    ]
+   },
+   {
+    "id": "m",
+    "node": "mix",
+    "in": [
+     "oe",
+     "ne"
+    ]
+   },
+   {
+    "id": "s",
+    "node": "shape",
+    "params": {
+     "mode": "tanh",
+     "drive": 1.5
+    },
+    "in": [
+     "m"
+    ]
+   }
+  ],
+  "out": "s"
+ }
+}

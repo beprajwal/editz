@@ -84,14 +84,16 @@ def write_review(library, project_roots=(), *, project=None):
         previews = []
         for path in _walk(asset.path / "previews"):
             ext = path.suffix.lower()
-            if ext not in (".png", ".mp4"):
+            if ext not in (".png", ".mp4", ".wav"):
                 continue
             raw = _read(path, 200 * 1024 * 1024)
-            if (ext == ".png" and not raw.startswith(b"\x89PNG\r\n\x1a\n")) or (ext == ".mp4" and raw[4:8] != b"ftyp"):
+            if ((ext == ".png" and not raw.startswith(b"\x89PNG\r\n\x1a\n")) or (ext == ".mp4" and raw[4:8] != b"ftyp")
+                    or (ext == ".wav" and (raw[:4] != b"RIFF" or raw[8:12] != b"WAVE"))):
                 continue
             name = f"media/{m.content_sha256}-{len(previews)}{ext}"
             _write(root / name, raw)
             previews.append(f'<img alt="Asset preview" loading="lazy" src="{name}">' if ext == ".png" else
+                            f'<audio controls preload="none" src="{name}"></audio>' if ext == ".wav" else
                             f'<video controls loop muted playsinline preload="none" src="{name}"></video>')
         actions = "".join(f'<button data-command="{escape(f"editz library {action} {asset.ref}{project_flag}", quote=True)}">{label}</button>'
                           for action, label in (("fav", "Favourite"), ("keep", "Keep"), ("reject", "Reject")))

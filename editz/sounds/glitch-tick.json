@@ -1,0 +1,123 @@
+{
+ "title": "Glitch tick",
+ "tags": [
+  "tick",
+  "glitch",
+  "digital",
+  "accent"
+ ],
+ "moods": [
+  "playful",
+  "gritty"
+ ],
+ "description": "A tiny bit-crushed digital tick; for counters, data graphics and glitch cuts. Use sparingly.",
+ "params": {
+  "len_s": {
+   "type": "number",
+   "default": 0.12,
+   "min": 0.05,
+   "max": 0.4,
+   "unit": "s",
+   "doc": "length in seconds"
+  }
+ },
+ "patch": {
+  "length": {
+   "param": "len_s"
+  },
+  "nodes": [
+   {
+    "id": "o",
+    "node": "osc",
+    "params": {
+     "wave": "square",
+     "freq": 1700
+    }
+   },
+   {
+    "id": "c",
+    "node": "shape",
+    "params": {
+     "mode": "crush",
+     "bits": 5
+    },
+    "in": [
+     "o"
+    ]
+   },
+   {
+    "id": "ce",
+    "node": "env",
+    "params": {
+     "mode": "exp",
+     "attack": 0.0005,
+     "tau": 0.012
+    },
+    "in": [
+     "c"
+    ]
+   },
+   {
+    "id": "n",
+    "node": "noise",
+    "params": {
+     "color": "white",
+     "seed": 2
+    }
+   },
+   {
+    "id": "hp",
+    "node": "biquad",
+    "params": {
+     "type": "hp",
+     "cutoff": 6000,
+     "q": 0.7
+    },
+    "in": [
+     "n"
+    ]
+   },
+   {
+    "id": "ne",
+    "node": "env",
+    "params": {
+     "mode": "exp",
+     "attack": 0.0005,
+     "tau": 0.008
+    },
+    "in": [
+     "hp"
+    ]
+   },
+   {
+    "id": "ng",
+    "node": "gain",
+    "params": {
+     "db": -6
+    },
+    "in": [
+     "ne"
+    ]
+   },
+   {
+    "id": "m",
+    "node": "mix",
+    "in": [
+     "ce",
+     "ng"
+    ]
+   },
+   {
+    "id": "g",
+    "node": "gain",
+    "params": {
+     "db": -6
+    },
+    "in": [
+     "m"
+    ]
+   }
+  ],
+  "out": "g"
+ }
+}

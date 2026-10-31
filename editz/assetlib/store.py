@@ -510,6 +510,8 @@ class Library:
     @staticmethod
     def _reserved() -> set[str]:
         names = set(RESERVED)
+        from editz.assetlib.builtins import BUILTIN_NAMES
+        names.update(BUILTIN_NAMES)
         from importlib import resources
         names.update(p.name.removesuffix(".svg") for p in resources.files("editz").joinpath(
             "graphics_templates").iterdir() if p.name.endswith(".svg"))
@@ -533,7 +535,9 @@ class Library:
                 preview = validation["preview"]
                 if not isinstance(preview, dict):
                     raise LibraryError("invalid builtin preview metadata")
-                for key, filename in (("video", "clip.mp4"), ("still", "still.png"), ("sheet", "sheet.png")):
+                keys = ((("audio", "audio.wav"), ("waveform", "waveform.png")) if manifest.kind == "sound" else
+                        (("video", "clip.mp4"), ("still", "still.png"), ("sheet", "sheet.png")))
+                for key, filename in keys:
                     if not isinstance(preview.get(key), str):
                         raise LibraryError("missing builtin preview path")
                     path = Path(preview[key]).absolute()

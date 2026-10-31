@@ -343,6 +343,15 @@ cue on its moment when the edit is retimed:
         {"sound": {"ref": "impact-sub@1"}, "at": "drop:1", "align": "start"}]
 ```
 
+Sounds are synthesised by editz itself (`editz/sfx.py`: NumPy, seeded, sample-exact, no samples or downloads)
+from a small patch of nodes (oscillators, seeded noise, envelopes, filter sweeps, pan, drive, delay, reverb,
+reverse). The library ships `whoosh-air`, `whoosh-low`, `swish`, `riser-soft`, `riser-tension`, `swell` (a
+reversed cymbal-like wash), `impact-sub`, `sub-drop`, `hit-snap` and `glitch-tick`; lengths are seconds
+(`len_s`) or beats (`len_beats`, so a riser ends exactly on its anchor). Every sound passes numeric gates
+(exact length, true peak <= -1 dBTP, no DC, deterministic). Listen with
+`editz library preview riser-soft@1 --param len_beats=4 --bpm 96 -o riser.wav` (or `-o riser.png` for the
+waveform).
+
 An anchor that isn't on the reel is a plan error. `auto` marks the cues the auto-sfx pass writes into
 `plan.expanded.json`; an authored cue on the same anchor (or within 0.25 s) replaces the automatic one.
 

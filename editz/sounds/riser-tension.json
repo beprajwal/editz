@@ -1,0 +1,161 @@
+{
+ "title": "Tension riser",
+ "tags": [
+  "riser",
+  "build",
+  "ramp",
+  "tension"
+ ],
+ "moods": [
+  "energetic",
+  "intense"
+ ],
+ "description": "Rising saw tone over a sharpening noise bed, lightly driven; ends on its last sample. For build-ups into a drop.",
+ "params": {
+  "len_beats": {
+   "type": "number",
+   "default": 4.0,
+   "min": 1.0,
+   "max": 8.0,
+   "unit": "beats",
+   "doc": "length in beats of the reel's tempo, so it ends exactly on its anchor"
+  }
+ },
+ "patch": {
+  "length": {
+   "param": "len_beats"
+  },
+  "length_unit": "beats",
+  "nodes": [
+   {
+    "id": "f",
+    "node": "sweep",
+    "params": {
+     "from": 110,
+     "to": 880,
+     "shape": "exp"
+    }
+   },
+   {
+    "id": "o",
+    "node": "osc",
+    "params": {
+     "wave": "saw",
+     "freq": {
+      "node": "f"
+     }
+    }
+   },
+   {
+    "id": "lc",
+    "node": "sweep",
+    "params": {
+     "from": 600,
+     "to": 5000,
+     "shape": "exp"
+    }
+   },
+   {
+    "id": "lp",
+    "node": "biquad",
+    "params": {
+     "type": "lp",
+     "cutoff": {
+      "node": "lc"
+     },
+     "q": 2.0
+    },
+    "in": [
+     "o"
+    ]
+   },
+   {
+    "id": "og",
+    "node": "gain",
+    "params": {
+     "db": -6
+    },
+    "in": [
+     "lp"
+    ]
+   },
+   {
+    "id": "n",
+    "node": "noise",
+    "params": {
+     "color": "white",
+     "seed": 1
+    }
+   },
+   {
+    "id": "hc",
+    "node": "sweep",
+    "params": {
+     "from": 2000,
+     "to": 9000,
+     "shape": "exp"
+    }
+   },
+   {
+    "id": "hp",
+    "node": "biquad",
+    "params": {
+     "type": "hp",
+     "cutoff": {
+      "node": "hc"
+     },
+     "q": 0.7
+    },
+    "in": [
+     "n"
+    ]
+   },
+   {
+    "id": "ng",
+    "node": "gain",
+    "params": {
+     "db": -8
+    },
+    "in": [
+     "hp"
+    ]
+   },
+   {
+    "id": "m",
+    "node": "mix",
+    "in": [
+     "og",
+     "ng"
+    ]
+   },
+   {
+    "id": "s",
+    "node": "shape",
+    "params": {
+     "mode": "tanh",
+     "drive": 1.6
+    },
+    "in": [
+     "m"
+    ]
+   },
+   {
+    "id": "e",
+    "node": "env",
+    "params": {
+     "mode": "adsr",
+     "times": "share",
+     "attack": 0.97,
+     "decay": 0,
+     "sustain": 1,
+     "release": 0.03,
+     "curve": 3
+    },
+    "in": [
+     "s"
+    ]
+   }
+  ],
+  "out": "e"
+ }
+}

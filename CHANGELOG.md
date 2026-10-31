@@ -9,6 +9,11 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
 - **Plan `sfx` cues and anchors (#92).** `plan.sfx` places `sound` assets at reel seconds or at anchors
   (`cut:`, `beat:`, `downbeat:`, `drop:`, `cue:`, `ramp:`) with `align` start/peak/end, gain and pan. Anchors
   resolve on the composed timeline (`editz.sfxcue`); authored cues replace automatic ones on the same moment.
+- **Synth interpreter and seeded sounds (#90, #91).** `sound` assets (engine `synth`) are patches of bounded
+  nodes that `editz/sfx.py` renders in NumPy at 48 kHz: seeded noise, sample-exact lengths in seconds or beats,
+  a true-peak ceiling and a WAV cache. Ten seeded sounds (whooshes, swish, risers, swell, impacts, sub drop,
+  snap, tick) with audio and waveform previews; numeric gates G0/G1/G7/G8/G9 replace the visual gates.
+  `editz library preview <sound> -o x.wav|x.png` renders one; the review page plays them.
 
 ## [0.7.0] - 2026-10-20
 
