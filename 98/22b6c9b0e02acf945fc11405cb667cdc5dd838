@@ -1,0 +1,27 @@
+editz/agents/binding.py
+  s_e84bd860941f2b::t_be690dc84df887 49
+editz/agents/cameraman.py
+  s_e84bd860941f2b::t_90e9a961caebd3 204-205
+editz/agents/context.py
+  s_e84bd860941f2b::t_0356c55066e272 237
+editz/agents/runner.py
+  s_e84bd860941f2b::t_1ef96bed6786fd 198-199,202,211,226,229-230,232,262,302,332
+editz/agents/served.py
+  s_e84bd860941f2b::t_73ef73fcfeaf0e 140
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "9822b6c9b0e02acf945fc11405cb667cdc5dd838",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
