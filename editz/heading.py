@@ -320,6 +320,12 @@ def load_heading(project: Project, source_id: str) -> Heading | None:
                    data["method"], data["notes"])
 
 
+def vehicle_mounted(project: Project, source_id: str) -> bool:
+    """The source's heading was measured and the ego template held: the camera rides on a vehicle."""
+    h = load_heading(project, source_id)
+    return h is not None and h.ok
+
+
 def measure(project: Project, source_id: str, force: bool = False) -> Heading | None:
     """Measure (or load) a source's bike-forward heading. None: the source has no stitched space to sample."""
     if not force and (cached := load_heading(project, source_id)) is not None:

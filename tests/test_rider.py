@@ -77,3 +77,19 @@ def test_fit_formats_narrows_only_the_format_that_shows_the_rider():
     assert narrowed[0].pitch == -25 and narrowed[0].fov < 62  # its own override, narrowed
     fine = path(shared.keyframes, {"16:9": [Keyframe(t=0.0, yaw=0, pitch=-15, fov=30)]})
     assert fit_formats("c1", fine, 0.0, 3.0, h, ["9:16", "16:9"], cfg).overrides == fine.overrides
+
+
+def test_a_vehicle_mount_counts_the_bikes_own_bars_as_ego():
+    """#65: on the owner's ride YOLO boxed the bike's own bars/tank as an 86 x 51 degree 'motorcycle'; #58's rule
+    (70 x 55) let it through, so a narrowed 16:9 was refused for 'losing' it."""
+    from editz.captions import is_ego
+    from editz.track import SubjectTrack
+
+    def track(w, h):
+        return SubjectTrack.model_validate({"id": 8, "label": "motorcycle", "score": 0.7, "samples": [
+            {"t": 0.0, "yaw": -89.0, "pitch": -30.0, "w_deg": w, "h_deg": h, "conf": 0.7}]})
+
+    bars, car = track(86, 51), track(25, 15)
+    assert not is_ego(bars) and is_ego(bars, vehicle=True)
+    assert not is_ego(car, vehicle=True)
+    assert is_ego(track(95, 86)) and is_ego(track(95, 86), vehicle=True)
