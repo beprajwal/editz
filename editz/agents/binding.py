@@ -22,6 +22,7 @@ if TYPE_CHECKING:
 
 STAGE_MODULES = ("scout", "director", "crafter", "colorist", "cameraman", "qa", "asset_review", "roles")
 AGENTS = ("scout", "director", "crafter", "colorist", "cameraman", "qa")
+OPTIONAL_TOOLS = frozenset({"role_draft"})  # bound only when the run allows it
 
 
 @dataclass(frozen=True)
@@ -98,8 +99,10 @@ def bind(ctx: "RunContext", tctx: "ToolContext", binding: Binding) -> Bound:
     kind = _KINDS[binding.kind]
     bound = kind.fn(ctx, tctx, binding.params)
     names = tuple(t.name for t in bound.tools)
-    # a dynamic role gets the subset of the role tools its manifest lists, in registration order
-    allowed = names == tuple(n for n in kind.tools if n in names) if kind.agent == "x" else names == kind.tools
-    if not allowed or bound.output is not kind.output:
+    # a dynamic role gets the subset of the role tools its manifest lists; the Director gets role_draft only when
+    # the run allows new roles. Every other tool is exactly the registration, in its order.
+    optional = set(kind.tools) if kind.agent == "x" else OPTIONAL_TOOLS
+    if (names != tuple(n for n in kind.tools if n in names) or set(kind.tools) - optional - set(names)
+            or bound.output is not kind.output):
         raise AssertionError(f"binding {kind.name}: tools/output differ from its registration")
     return bound

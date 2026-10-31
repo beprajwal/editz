@@ -21,6 +21,7 @@ from editz.agents.runner import AgentCall, AgentFailed, RunOutcome
 from editz.config import Config, configured_prices
 
 RUNNERS = ("auto", "claude-code", "codex", "sdk", "interactive")
+ROLES = "roles"  # the routing key of every dynamic role (x-<slug>)
 PROBE_TIMEOUT = 20
 
 
@@ -130,6 +131,9 @@ def resolve(cfg: Config, override: str | None = None, probe: Probe | None = None
             auto = auto or pick_auto(probe)
             name = auto
         out[agent] = name
+    # dynamic roles (agents x-<slug>): [roles] runner, else whoever runs the Director (it chose them)
+    role = override or cfg.roles.runner
+    out[ROLES] = (auto or pick_auto(probe)) if role == "auto" else role or out["director"]
     return out
 
 
@@ -152,7 +156,7 @@ class RoutedRunner:
         self.names, self.factory, self._made = dict(names), factory, {}
 
     def runner_for(self, agent: str):
-        name = self.names[agent]
+        name = self.names[ROLES if agent.startswith("x-") and agent not in self.names else agent]
         if name not in self._made:
             self._made[name] = self.factory(name)
         return self._made[name]
@@ -178,7 +182,7 @@ def make_runner(name: str, cfg: Config, project_root: Path | None = None, probe:
         from editz.agents.codex import CodexRunner
 
         auth = (probe or SYSTEM_PROBE()).auth("codex")
-        return CodexRunner({a: getattr(cfg.agents, a).codex_model for a in AGENTS},
+        return CodexRunner({**{a: getattr(cfg.agents, a).codex_model for a in AGENTS}, ROLES: cfg.roles.codex_model},
                           prices=configured_prices(cfg) if auth == "subscription" else cfg.agents.prices, auth=auth)
     if name == "interactive":
         from editz.agents.interactive import InteractiveRunner

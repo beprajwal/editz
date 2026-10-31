@@ -323,6 +323,8 @@ DOCS = {
     "check_camera": "Dry-run the whole camera result (same arguments as submit_result): lists every problem "
                     "submit_result would reject (keyframes, formats, the rider rule, shot variety), without using "
                     "up an attempt.",
+    "role_draft": "Draft a new dynamic role (a RoleSpec and its Markdown prompt): checked (tools, prompt size and "
+                  "characters, output contract dry run) and saved as a new library role; returns its ref.",
 }
 
 
@@ -331,10 +333,11 @@ def tool_args() -> dict[str, type[BaseModel]]:
     from editz.edit import ReelPlan
     from editz.agents.library_tools import ASSET_ARGS
     from editz.agents.schemas import CameramanOutput
+    from editz.agents.roles import RoleDraftArgs
 
     return {"beats": BeatsArgs, "text_preview": TextArgs, "grade_preview": GradeArgs, "look_preview": LookArgs,
             "stitched_view": ViewArgs, "track_query": TrackArgs, "check_plan": ReelPlan,
-            "check_camera": CameramanOutput, **ASSET_ARGS}
+            "check_camera": CameramanOutput, **ASSET_ARGS, "role_draft": RoleDraftArgs}
 
 
 def static_spec(name: str) -> ToolSpec:

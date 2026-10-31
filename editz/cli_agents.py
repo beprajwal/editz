@@ -1,6 +1,7 @@
 """CLI for the agents (Plans 3 and 4): `editz run`, `editz checkpoint`, `editz mcp-serve` and `editz agents
 eval|check|pending|codex|export-defs`. Registered on editz.cli's app."""
 import json
+import re
 from typing import Annotated
 
 import typer
@@ -10,7 +11,7 @@ from editz.agents.context import OptionsError, RunContext, RunOptions, parse_mus
 from editz.agents.evals import run_evals
 from editz.agents.interactive import (EXIT_AGENT, EXIT_CHECKPOINT, AwaitingAgent, AwaitingCheckpoint,
                                       InteractiveDecider, InteractiveRunner, inbox, read_pending, record_decision)
-from editz.agents.orchestrator import STAGES, Pipeline, StageFailed, Stopped
+from editz.agents.orchestrator import ROLE_STAGE, STAGES, Pipeline, StageFailed, Stopped
 from editz.agents.runner import AgentFailed
 from editz.agents import select
 from editz.agents.sdk import SdkRunner
@@ -41,8 +42,8 @@ def _font(text: str | None) -> tuple[str, str] | None:
 
 def _options(cfg, project, from_stage, auto, length, reels, use, must, look, font, captions, music, platforms,
              platform, brief=None, since=None, until=None, invent=None, tier2=False) -> RunOptions:
-    if from_stage is not None and from_stage not in STAGES:
-        raise typer.BadParameter(f"--from must be one of: {', '.join(STAGES)}")
+    if from_stage is not None and from_stage not in STAGES and not re.match(ROLE_STAGE, from_stage):
+        raise typer.BadParameter(f"--from must be one of: {', '.join(STAGES)}, or a role's x-<slug>")
     if invent is not None and invent not in ("off", "low", "normal", "bold"):
         raise typer.BadParameter("--invent must be off, low, normal or bold")
     if invent is not None and ("off", "low", "normal", "bold").index(invent) > (
@@ -181,7 +182,8 @@ def _factory(cfg, project, resume: list[str]):
 @app.command("run")
 def run_cmd(
     project_name: ProjectArg,
-    from_stage: Annotated[str | None, typer.Option("--from", help=f"Redo from this stage: {', '.join(STAGES)}.")] = None,
+    from_stage: Annotated[str | None, typer.Option("--from", help=f"Redo from this stage: {', '.join(STAGES)}, "
+                                                          "or a dynamic role's x-<slug>.")] = None,
     auto: Annotated[bool, typer.Option("--auto", help="Approve both checkpoints automatically.")] = False,
     length: Annotated[float | None, typer.Option("--length", min=5, help="Target reel length, seconds.")] = None,
     reels: Annotated[int | None, typer.Option("--reels", min=1, max=20, help="Number of reels.")] = None,
