@@ -87,5 +87,6 @@ def test_qa_reports_black_frames_from_compose():
     base = {"beats": {"ok": True, "cuts": []}, "fits": {}, "music": {}, "captions": []}
     edge = qa.static_issues({**base, "black": {"ok": False, "black": [], "edge_hits": 3, "summary": "3 edges"}})
     frame = qa.static_issues({**base, "black": {"ok": False, "black": [[1.0, 1.1]], "edge_hits": 0, "summary": "x"}})
-    assert [(i.stage, i.severity) for i in edge] == [("cameraman", "major")] and frame[0].stage == "compose"
+    assert [(i.stage, i.severity) for i in edge] == [("director", "major")] and frame[0].stage == "compose"
+    assert "covers the lens" in edge[0].issue
     assert qa.static_issues({**base, "black": {"ok": True}}) == []
