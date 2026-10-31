@@ -157,6 +157,9 @@ def _failure(exc):
 
 
 def validate_asset(manifest, payload, workdir: Path, *, config=None, params=None, qa=None):
+    if manifest.kind == "sound":  # rendered in-process and gated numerically (editz.fx.sound)
+        from editz.fx.sound import validate_sound
+        return validate_sound(manifest, payload, workdir, config=config, params=params)
     cfg = settings(config)
     workdir = Path(workdir)
     workdir.mkdir(parents=True, exist_ok=True)

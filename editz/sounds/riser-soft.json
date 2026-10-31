@@ -1,0 +1,90 @@
+{
+ "title": "Soft riser",
+ "tags": [
+  "riser",
+  "build",
+  "ramp"
+ ],
+ "moods": [
+  "cinematic",
+  "calm"
+ ],
+ "description": "Gentle noise riser that opens up and swells to its last sample; align its end on a ramp's end or a drop.",
+ "params": {
+  "len_beats": {
+   "type": "number",
+   "default": 2.0,
+   "min": 0.5,
+   "max": 8.0,
+   "unit": "beats",
+   "doc": "length in beats of the reel's tempo, so it ends exactly on its anchor"
+  }
+ },
+ "patch": {
+  "length": {
+   "param": "len_beats"
+  },
+  "length_unit": "beats",
+  "nodes": [
+   {
+    "id": "n",
+    "node": "noise",
+    "params": {
+     "color": "pink"
+    }
+   },
+   {
+    "id": "fc",
+    "node": "sweep",
+    "params": {
+     "from": 300,
+     "to": 6000,
+     "shape": "exp"
+    }
+   },
+   {
+    "id": "bp",
+    "node": "biquad",
+    "params": {
+     "type": "bp",
+     "cutoff": {
+      "node": "fc"
+     },
+     "q": 1.4
+    },
+    "in": [
+     "n"
+    ]
+   },
+   {
+    "id": "e",
+    "node": "env",
+    "params": {
+     "mode": "adsr",
+     "times": "share",
+     "attack": 0.96,
+     "decay": 0,
+     "sustain": 1,
+     "release": 0.04,
+     "curve": 4
+    },
+    "in": [
+     "bp"
+    ]
+   },
+   {
+    "id": "r",
+    "node": "reverb",
+    "params": {
+     "room": 0.5,
+     "damp": 0.5,
+     "mix": 0.2
+    },
+    "in": [
+     "e"
+    ]
+   }
+  ],
+  "out": "r"
+ }
+}

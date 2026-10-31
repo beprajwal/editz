@@ -1,0 +1,122 @@
+{
+ "title": "Air whoosh",
+ "tags": [
+  "whoosh",
+  "transition",
+  "air"
+ ],
+ "moods": [
+  "energetic",
+  "cinematic"
+ ],
+ "description": "Airy band-passed pink-noise whoosh that sweeps left to right and peaks at its centre; for a transition, peak on the cut.",
+ "params": {
+  "len_s": {
+   "type": "number",
+   "default": 0.6,
+   "min": 0.25,
+   "max": 2.0,
+   "unit": "s",
+   "doc": "length in seconds"
+  },
+  "bright": {
+   "type": "number",
+   "default": 4500,
+   "min": 1500,
+   "max": 9000,
+   "unit": "hz",
+   "doc": "top of the filter sweep"
+  }
+ },
+ "patch": {
+  "length": {
+   "param": "len_s"
+  },
+  "nodes": [
+   {
+    "id": "n",
+    "node": "noise",
+    "params": {
+     "color": "pink"
+    }
+   },
+   {
+    "id": "fc",
+    "node": "sweep",
+    "params": {
+     "from": 400,
+     "to": {
+      "param": "bright"
+     },
+     "shape": "exp",
+     "start": 0.0,
+     "end": 0.55
+    }
+   },
+   {
+    "id": "bp",
+    "node": "biquad",
+    "params": {
+     "type": "bp",
+     "cutoff": {
+      "node": "fc"
+     },
+     "q": 0.9
+    },
+    "in": [
+     "n"
+    ]
+   },
+   {
+    "id": "e",
+    "node": "env",
+    "params": {
+     "mode": "adsr",
+     "times": "share",
+     "attack": 0.55,
+     "decay": 0,
+     "sustain": 1,
+     "release": 0.45,
+     "curve": 3
+    },
+    "in": [
+     "bp"
+    ]
+   },
+   {
+    "id": "mv",
+    "node": "sweep",
+    "params": {
+     "from": -0.6,
+     "to": 0.6,
+     "shape": "lin"
+    }
+   },
+   {
+    "id": "p",
+    "node": "pan",
+    "params": {
+     "pos": {
+      "node": "mv"
+     }
+    },
+    "in": [
+     "e"
+    ]
+   },
+   {
+    "id": "r",
+    "node": "reverb",
+    "params": {
+     "room": 0.3,
+     "damp": 0.6,
+     "mix": 0.15
+    },
+    "in": [
+     "p"
+    ]
+   }
+  ],
+  "out": "r"
+ }
+}

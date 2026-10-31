@@ -41,7 +41,8 @@ def cli(tmp_path: Path):
     work.mkdir()
     cfg = work / "config.toml"
     cfg.write_text(f'[music]\nbeat_backend = "editz"\n[paths]\nprojects_dir = "{tmp_path / "projects"}"\nluts_dir = "{work / "luts"}"\n'
-                   f'music_dir = "{work / "music"}"\nmodels_dir = "{work / "models"}"\nfonts_dir = "{work / "fonts"}"\n')
+                   f'music_dir = "{work / "music"}"\nmodels_dir = "{work / "models"}"\nfonts_dir = "{work / "fonts"}"\n'
+                   f'library_dir = "{work / "library"}"\n')
     env = {**os.environ, "EDITZ_CONFIG": str(cfg), "NO_COLOR": "1", "COLUMNS": "200"}
 
     def run(*args: str, ok: bool = True, cwd: Path = work) -> subprocess.CompletedProcess:
@@ -80,6 +81,14 @@ def test_graphics_renderer_is_bundled(cli):
 
 def test_schema_plan(cli):
     assert "ClipPlan" in cli("schema", "plan").stdout
+
+
+def test_synth_sound_renders_in_the_binary(cli, tmp_path: Path):
+    # the sound patches are package data and the synth is NumPy only: same samples as the Python install
+    out = tmp_path / "whoosh.wav"
+    stats = json.loads(cli("library", "preview", "whoosh-air@1", "-o", str(out)).stdout.splitlines()[-1])
+    assert stats["samples"] == 28800 and stats["true_peak_db"] <= -1.0 and out.read_bytes()[:4] == b"RIFF"
+    assert "whoosh-air@1" in cli("library", "list", "--kind", "sound").stdout
 
 
 def test_packaged_assets_are_bundled(cli):

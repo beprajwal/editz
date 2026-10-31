@@ -1,0 +1,139 @@
+{
+ "title": "Low whoosh",
+ "tags": [
+  "whoosh",
+  "transition",
+  "low"
+ ],
+ "moods": [
+  "cinematic",
+  "dark"
+ ],
+ "description": "Weighty low whoosh: filtered brown noise with a soft sub rumble, peaking at its centre; for slower transitions and whips.",
+ "params": {
+  "len_s": {
+   "type": "number",
+   "default": 0.8,
+   "min": 0.3,
+   "max": 2.5,
+   "unit": "s",
+   "doc": "length in seconds"
+  }
+ },
+ "patch": {
+  "length": {
+   "param": "len_s"
+  },
+  "nodes": [
+   {
+    "id": "n",
+    "node": "noise",
+    "params": {
+     "color": "brown"
+    }
+   },
+   {
+    "id": "fc",
+    "node": "sweep",
+    "params": {
+     "from": 150,
+     "to": 1100,
+     "shape": "exp",
+     "start": 0.0,
+     "end": 0.55
+    }
+   },
+   {
+    "id": "lp",
+    "node": "biquad",
+    "params": {
+     "type": "lp",
+     "cutoff": {
+      "node": "fc"
+     },
+     "q": 1.2
+    },
+    "in": [
+     "n"
+    ]
+   },
+   {
+    "id": "f",
+    "node": "sweep",
+    "params": {
+     "from": 55,
+     "to": 95,
+     "shape": "exp",
+     "start": 0.0,
+     "end": 0.55
+    }
+   },
+   {
+    "id": "o",
+    "node": "osc",
+    "params": {
+     "wave": "sine",
+     "freq": {
+      "node": "f"
+     }
+    }
+   },
+   {
+    "id": "og",
+    "node": "gain",
+    "params": {
+     "db": -10
+    },
+    "in": [
+     "o"
+    ]
+   },
+   {
+    "id": "m",
+    "node": "mix",
+    "in": [
+     "lp",
+     "og"
+    ]
+   },
+   {
+    "id": "e",
+    "node": "env",
+    "params": {
+     "mode": "adsr",
+     "times": "share",
+     "attack": 0.55,
+     "decay": 0,
+     "sustain": 1,
+     "release": 0.45,
+     "curve": 3
+    },
+    "in": [
+     "m"
+    ]
+   },
+   {
+    "id": "mv",
+    "node": "sweep",
+    "params": {
+     "from": 0.4,
+     "to": -0.4,
+     "shape": "lin"
+    }
+   },
+   {
+    "id": "p",
+    "node": "pan",
+    "params": {
+     "pos": {
+      "node": "mv"
+     }
+    },
+    "in": [
+     "e"
+    ]
+   }
+  ],
+  "out": "p"
+ }
+}

@@ -163,24 +163,41 @@ def _params(items):
 def preview(ref: str, project: ProjectOpt = None,
             params: Annotated[list[str] | None, typer.Option("--params", "--param")] = None,
             on: Annotated[list[Path] | None, typer.Option("--on", help="Source clip; twice for transitions.")] = None,
+            bpm: Annotated[float, typer.Option("--bpm", min=20, max=300, help="Tempo for beat-length sounds.")] = 120.0,
             out: Annotated[Path | None, typer.Option("-o", "--out")] = None):
+    """Render an asset on the reference media: .mp4 or .png (contact sheet); a sound: .wav or .png (waveform)."""
+    from editz.assetlib.builtins import get_or_seed
     from editz.fx.render import preview_asset
     try:
         cfg, lib = _library(project)
-        asset = lib.get(ref)
+        asset = get_or_seed(lib, ref)
         if on and len(on) > 2:
             raise ValueError("--on accepts one clip, or two for a transition")
+        sound = asset.manifest.kind == "sound"
         with tempfile.TemporaryDirectory(prefix="editz-asset-preview-") as temp:
-            args = {"config": cfg, "params": _params(params)}
-            if on:
-                args["on"] = on[0] if len(on) == 1 else tuple(on)
-            result = preview_asset(asset.manifest, asset.payload(), Path(temp), **args)
-            target = out or Path.cwd() / f"{asset.manifest.name}-preview.mp4"
-            if target.suffix.lower() not in (".mp4", ".png"):
-                raise ValueError("preview output must be .mp4 or .png")
+            if sound:
+                from editz.fx.sound import preview_sound
+                if on:
+                    raise ValueError("a sound has no --on clip")
+                result = preview_sound(asset.manifest, asset.payload(), Path(temp), params=_params(params), bpm=bpm)
+                target = out or Path.cwd() / f"{asset.manifest.name}-preview.wav"
+                if target.suffix.lower() not in (".wav", ".png"):
+                    raise ValueError("a sound preview is .wav or .png")
+                source = result.waveform if target.suffix.lower() == ".png" else result.wav
+            else:
+                args = {"config": cfg, "params": _params(params)}
+                if on:
+                    args["on"] = on[0] if len(on) == 1 else tuple(on)
+                result = preview_asset(asset.manifest, asset.payload(), Path(temp), **args)
+                target = out or Path.cwd() / f"{asset.manifest.name}-preview.mp4"
+                if target.suffix.lower() not in (".mp4", ".png"):
+                    raise ValueError("preview output must be .mp4 or .png")
+                source = result.sheet if target.suffix.lower() == ".png" else result.video
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(result.sheet if target.suffix.lower() == ".png" else result.video, target)
+            shutil.copyfile(source, target)
         typer.echo(str(target))
+        if sound:
+            typer.echo(json.dumps(result.stats))
     except (ValueError, OSError, RuntimeError) as exc:
         raise _fail(str(exc)) from exc
 
