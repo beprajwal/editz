@@ -43,7 +43,7 @@ from editz.signals import declared_unit
 from editz.timebase import UNITS, origin_seconds, stream_clock, to_seconds
 from editz.views import View, flat_to_angles, wrap_yaw
 
-VERSION = 1
+VERSION = 2
 SAMPLE_FPS = 2.0
 WIDTH, HEIGHT = 256, 128  # sampled equirect: 1.4 degrees per pixel
 BAND = (40.0, -45.0)  # pitch range matched against the template (rider, arms, bars, tank; no zenith or nadir)
@@ -55,8 +55,8 @@ ROUNDS = 5
 GRAVITY_S = 2.0  # accelerometer low-pass window for the gravity axis
 START_S = 5.0  # forward is the axis end nearest stitched yaw 0 over these first seconds
 BASE_UNCERTAINTY = 5.0  # degrees: a steady stretch of road
-TURN_LAG_S = 0.5  # in a turn the estimate can trail the bike by about this long: uncertainty += turn rate x lag
-MAX_UNCERTAINTY = 35.0
+TURN_LAG_S = 0.4  # in a turn the estimate can trail the bike by about this long: uncertainty += turn rate x lag
+MAX_UNCERTAINTY = 25.0
 MIN_CONFIDENCE = 0.35  # median template correlation below this: the estimate is not trusted (`ok` false)
 RIDER_SIDE_DEG = 55.0
 RIDER_SIDE_PITCH = 40.0
