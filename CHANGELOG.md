@@ -77,6 +77,10 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
   local clock (Insta360 file name) is never golden hour (`golden_basis: "clock"`); warm subjects in midday light
   had flagged 38 of 40 candidates.
 
+- **`editz probe` shows the real picture size (#45).** For a pre-stitched X5 `.insv` it printed the SDK's logical
+  1920x1920; it now prints the 3264x2176 stream with the SDK size in brackets. Nothing downstream used the SDK
+  size for these files (stitching, footage listing and import already read the stream).
+
 ## [0.7.0] - 2026-10-20
 
 This milestone release contains source and release notes only. The v0.5.0 standalone binaries remain the

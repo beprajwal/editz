@@ -36,6 +36,17 @@ def test_probe_prints_and_records_ok(tmp_path: Path, monkeypatch):
     assert read_status(root, "probe").status == "ok"
 
 
+def test_probe_prints_the_stream_size_of_a_prestitched_file(tmp_path: Path, monkeypatch):
+    """#45: the SDK reports its logical 1920x1920 for an X5 EAC .insv; the picture is the 3264x2176 stream."""
+    _new(tmp_path)
+    eac = _probe_file()
+    eac.sources[SID] = eac.sources[SID].model_copy(update={"width": 1920, "height": 1920, "layout": "eac",
+                                                           "stream_width": 3264, "stream_height": 2176})
+    monkeypatch.setattr(cli, "run_probe", lambda project, cfg, force, overrides=None: (eac, [SID]))
+    result = runner.invoke(app, ["probe", "trip"])
+    assert f"* {SID}: video 3264x2176 (SDK 1920x1920) 30 fps 10 s (300 frames, layout eac)" in result.output
+
+
 def test_probe_up_to_date_is_skipped(tmp_path: Path, monkeypatch):
     root = _new(tmp_path)
     monkeypatch.setattr(cli, "run_probe", lambda project, cfg, force, overrides=None: (_probe_file(), []))

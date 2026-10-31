@@ -356,7 +356,7 @@ def probe(project_name: ProjectArg, force: ForceOpt = False) -> None:
         raise _fail(str(e)) from e
     for p in result.sources.values():
         mark = "*" if p.id in probed else " "
-        typer.echo(f"{mark} {p.id}: {p.kind} {p.width}x{p.height} {p.fps:g} fps {p.duration_ms / 1000:g} s "
+        typer.echo(f"{mark} {p.id}: {p.kind} {p.size_label()} {p.fps:g} fps {p.duration_ms / 1000:g} s "
                    f"({p.frame_count} frames{'' if p.layout == 'raw' else ', layout ' + p.layout})")
 
 

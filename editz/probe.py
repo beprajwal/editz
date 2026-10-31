@@ -58,6 +58,14 @@ class SourceProbe(BaseModel):
     stream_height: int = 0
     inputs: list[str] = []  # sorted file names probed; a recording that gained streams is probed again
 
+    def size_label(self) -> str:
+        """The picture's real size; the SDK's own logical size in brackets when it differs (#45: an X5 EAC .insv
+        is a 3264x2176 stream that the SDK reports as 1920x1920)."""
+        if self.stream_width and self.stream_height and (self.stream_width, self.stream_height) != (
+                self.width, self.height):
+            return f"{self.stream_width}x{self.stream_height} (SDK {self.width}x{self.height})"
+        return f"{self.width}x{self.height}"
+
 
 class ProbeFile(BaseModel):
     model_config = ConfigDict(extra="forbid")
