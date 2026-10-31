@@ -1,0 +1,35 @@
+editz/sfxqa.py
+  s_e84bd860941f2b::t_3b6f543e16061c 1-86
+tests/test_sfx_qa.py
+  s_e84bd860941f2b::t_473085d9d8e684 1-52
+CHANGELOG.md
+  s_e84bd860941f2b::t_67ca1e1e7c0c43 24-26
+editz/agents/qa.py
+  s_e84bd860941f2b::t_d0698fd52f2b64 50-51
+editz/agents/review.py
+  s_e84bd860941f2b::t_c982fb54f14187 101-115,134
+editz/audio.py
+  s_e84bd860941f2b::t_d3a9da0c05e678 201-213
+editz/compose.py
+  s_e84bd860941f2b::t_c9a7b06ff36540 533,542-546,621
+editz/sfxbus.py
+  s_e84bd860941f2b::t_1a7589f1989c05 32,41,70
+tests/test_sfx_e2e.py
+  s_e84bd860941f2b::t_2556e1d31918f6 46-51
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "e937607764757e101a72074b62ac7db0a66c4e2e",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
