@@ -42,7 +42,7 @@ def test_cameraman_builds_stitched_paths(tmp_path: Path, built: Path):
     overview = [b for b in runner.calls[0].content if hasattr(b, "label")]
     assert len(overview) == 3 and overview[0].path.is_file()
     assert any("scout_hint_PROXY_space" in b for b in runner.calls[0].content if isinstance(b, str))
-    assert runner.calls[0].tool_names() == ["stitched_view", "track_query", "submit_result"]
+    assert runner.calls[0].tool_names() == ["stitched_view", "track_query", "check_camera", "submit_result"]
 
 
 def test_non_increasing_keyframes_are_rejected_in_session(tmp_path: Path, built: Path):
@@ -132,3 +132,23 @@ def test_qa_reports_a_saved_path_that_shows_the_rider(tmp_path: Path, built: Pat
     issues = rider_issues(ctx, 1, plan)
     assert {i.clip for i in issues} == {"a", "b", "c"}
     assert all(i.stage == "cameraman" and i.severity == "major" and i.brief for i in issues)
+
+
+def test_check_camera_dry_runs_without_using_an_attempt(tmp_path: Path, built: Path):
+    project, cfg = copy_template(built, tmp_path)
+    plan = ReelPlan.model_validate_json(json.dumps(director_plan(project, cfg)))
+    results = fake_stitch(tmp_path)(project, cfg, [StitchJob(source=SID, in_s=c.in_s, out_s=c.out_s,
+                                                             params=StitchParams()) for c in plan.clips])
+    stitched = {c.id: StitchedClip(r["key"], 10.0, round(c.in_s * 10), round(c.out_s * 10))
+                for c, r in zip(plan.clips, results)}
+    _bike_heading(project, SID, 90.0)
+    back = {"clips": [{"clip": c.id, "keyframes": [{"t": c.in_s, "yaw": -90, "pitch": 0}]} for c in plan.clips]}
+    road = {"clips": [{"clip": c.id, "yaw_ref": "bike", "keyframes": [{"t": c.in_s, "yaw": 0, "pitch": -20}]}
+                      for c in plan.clips]}
+    runner = FakeRunner({"cameraman": [lambda call: [FakeStep("check_camera", back), FakeStep("check_camera", road),
+                                                     FakeStep("submit_result", road)]]})
+    run_cameraman(context(project, cfg, runner), 1, plan, stitched, {}, {}, [])
+    first, second, final = runner.results[0]
+    assert json.loads(first.text)["ok"] is False and "the rider" in first.text
+    assert json.loads(second.text) == {"ok": True, "problems": []}
+    assert not final.is_error

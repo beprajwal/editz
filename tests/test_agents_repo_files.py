@@ -102,5 +102,5 @@ def test_the_interactive_server_over_stdio(tmp_path: Path):
             return names, await c.call_tool("get_task", {})
 
     names, r = anyio.run(go)
-    assert names == ["get_task", "stitched_view", "track_query", "submit_result"]
+    assert names == ["get_task", "stitched_view", "track_query", "check_camera", "submit_result"]
     assert r.is_error and "no editz task is waiting for the cameraman" in r.content[0].text

@@ -320,6 +320,9 @@ DOCS = {
                     "width_deg, height_deg] (source seconds, degrees).",
     "check_plan": "Dry-run one ReelPlan: snaps its cuts to the beat grid and lists every problem submit_result "
                   "would reject.",
+    "check_camera": "Dry-run the whole camera result (same arguments as submit_result): lists every problem "
+                    "submit_result would reject (keyframes, formats, the rider rule, shot variety), without using "
+                    "up an attempt.",
 }
 
 
@@ -327,9 +330,11 @@ def tool_args() -> dict[str, type[BaseModel]]:
     """Each tool's argument model, by name."""
     from editz.edit import ReelPlan
     from editz.agents.library_tools import ASSET_ARGS
+    from editz.agents.schemas import CameramanOutput
 
     return {"beats": BeatsArgs, "text_preview": TextArgs, "grade_preview": GradeArgs, "look_preview": LookArgs,
-            "stitched_view": ViewArgs, "track_query": TrackArgs, "check_plan": ReelPlan, **ASSET_ARGS}
+            "stitched_view": ViewArgs, "track_query": TrackArgs, "check_plan": ReelPlan,
+            "check_camera": CameramanOutput, **ASSET_ARGS}
 
 
 def static_spec(name: str) -> ToolSpec:

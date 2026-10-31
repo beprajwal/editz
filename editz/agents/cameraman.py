@@ -22,11 +22,11 @@ from pydantic import ValidationError
 from editz.agents.binding import Binding, Bound, binder
 from editz.agents.context import RunContext
 from editz.agents.prompting import feedback_block, image, task, untrusted
-from editz.agents.runner import errors_of
+from editz.agents.runner import errors_of, scrub
 from editz.agents.schemas import CameramanOutput
 from editz.agents.scout import hint_for
 from editz.agents.stills import StitchedClip, stitched_overview
-from editz.agents.tools import stitched_view_tool, summarise_track, track_query_tool
+from editz.agents.tools import DOCS, check_tool, stitched_view_tool, summarise_track, track_query_tool
 from editz.agents.variety import VARIETY_MIN_CLIPS, min_classes, variety_problems
 from editz.captions import is_ego
 from editz.edit import CameraFile, CameraPath, ReelPlan
@@ -86,7 +86,9 @@ def run_cameraman(ctx: RunContext, reel: int, plan: ReelPlan, stitched: dict[str
              "up or down rather than to the side; a wider format that alone shows the rider is narrowed by editz."
              if avoid else "")
     content = [task(f"Frame the {n} clips of reel {reel} (in reel order). Each clip has an equirect overview of its "
-                    "stitched frames at mid-clip." + others + variety + bike + rider), untrusted("clips", clips_data)]
+                    "stitched frames at mid-clip." + others + variety + bike + rider + " Run check_camera on the "
+                    "whole result and fix what it lists before you call submit_result."),
+               untrusted("clips", clips_data)]
     if feedback:
         content.append(feedback_block(feedback))
     content += images
@@ -105,7 +107,7 @@ def run_cameraman(ctx: RunContext, reel: int, plan: ReelPlan, stitched: dict[str
     return CameraFile.model_validate_json(camera.model_dump_json())
 
 
-@binder("cameraman", "cameraman", CameramanOutput, ("stitched_view", "track_query"))
+@binder("cameraman", "cameraman", CameramanOutput, ("stitched_view", "track_query", "check_camera"))
 def bind_cameraman(ctx: RunContext, tctx, params: dict) -> Bound:
     reel = params["reel"]
     by_id = {c["id"]: c for c in params["clips"]}
@@ -200,7 +202,12 @@ def bind_cameraman(ctx: RunContext, tctx, params: dict) -> Bound:
                                          forward_of(by_clip[cid])) for cid in order], formats[0], not avoid)[0]
         return errors
 
+    def dry_run(out: CameramanOutput) -> dict:
+        problems = check(out)
+        return {"ok": not problems, "problems": [scrub(p) for p in problems]}
+
     tools = [stitched_view_tool(tctx, stitched, formats),
-             track_query_tool(tctx, {k: v.file for k, v in tracks.items()})]
+             track_query_tool(tctx, {k: v.file for k, v in tracks.items()}),
+             check_tool("check_camera", DOCS["check_camera"], CameramanOutput, dry_run, tctx)]
     # on a vehicle mount the rider rule comes on top of the variety and format checks: room for a few more tries
     return Bound(CameramanOutput, tools, check, make_path, submissions=4 if avoid else 2)
