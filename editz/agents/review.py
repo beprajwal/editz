@@ -87,6 +87,7 @@ def roles_panel(rows: list[dict]) -> str:
         ops = result.get("ops") or result.get("cues") or result.get("requests") or []
         out.append(f"<tr><td>{esc(r['reel'])}</td><td><b>{esc(r['title'])}</b> <code>{esc(r['ref'])}</code>{flag}</td>"
                    f"<td>{esc(r['hook'])}</td><td>{esc(r['output'])}</td><td>{len(ops)} item(s); {what}"
+                   + "".join(f"<br>applied: {esc(a)}" for a in r.get("applied", []))
                    + "".join(f"<br><span class='muted'>dropped: {esc(d)}</span>" for d in r.get("dropped", []))
                    + "</td></tr>")
     return ("<h2>Dynamic roles</h2><table><tr><th>reel</th><th>role</th><th>hook</th><th>output</th><th>result</th>"

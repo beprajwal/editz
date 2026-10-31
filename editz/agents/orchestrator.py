@@ -231,8 +231,14 @@ class Pipeline:
             except ROLE_ERRORS as e:
                 out = f"{type(e).__name__}: {scrub(str(e))}"
             if isinstance(out, str):
+                dynroles.result_path(self.ctx, n, role.spec.slug).unlink(missing_ok=True)  # never a stale patch
                 self.log(stage=name, reel=n, role=role.ref, skipped=out)
                 return f"role skipped: {out}"
+            problem = self.check_role_patch(n, role)
+            if problem:
+                dynroles.result_path(self.ctx, n, role.spec.slug).unlink(missing_ok=True)
+                self.log(stage=name, reel=n, role=role.ref, dropped=problem)
+                return f"role skipped: its result was dropped: {problem}"
             self.log(stage=name, reel=n, role=role.ref, output=role.spec.output)
             return None
 
@@ -256,8 +262,27 @@ class Pipeline:
                 ran.add(r)
         return ran
 
+    def check_role_patch(self, n: int, role) -> str | None:
+        """#108: the role's additions are applied in expansion; the result must expand (its patch applied, not
+        dropped) and pass the Director's asset checks, or the whole result is dropped."""
+        if role.spec.output not in ("plan-patch", "sfx-cues"):
+            return None
+        try:
+            expanded = expand_project(self.project, n, self.cfg, plan=self.plan(n))
+            dropped = [d["dropped"] for d in expanded.deferred if d.get("source") == f"role {role.agent}"]
+            if dropped:
+                return scrub(dropped[0])
+            self.check_asset_compatibility(expanded.plan)
+        except (ValueError, OSError, EditError, MusicError) as e:
+            return scrub(str(e))
+        return None
+
     def stage_role(self, n: int, name: str, feedback: str | None):
         self.run_role(n, name)
+        role = self.roles().agents()[name]
+        saved = dynroles.load_result(self.ctx, n, role) or {}
+        if role.spec.hook == "before-qa" and saved.get("output") in ("plan-patch", "sfx-cues"):
+            return self.stage_compose(n, None)  # the draft must carry what the role added before QA sees it
         return None
 
     def ok(self, name: str, reel: int | None = None) -> bool:

@@ -54,7 +54,7 @@ def with_auto_sfx(plan: ReelPlan, auto_sfx: str = "off", drops=()) -> ReelPlan:
 
 def expand_plan(plan: ReelPlan, library, lock: AssetLock | None = None,
                 outcomes: dict[str, str] | None = None, *, use_fallbacks: bool = False,
-                auto_sfx: str = "off", drops=(), env=None) -> Expansion:
+                auto_sfx: str = "off", drops=(), env=None, patches=()) -> Expansion:
     """Pin an edit without changing it. Existing locks may read pinned tombstones. `auto_sfx` ([sfx] auto) adds the
     automatic sound cues to the expanded plan; `drops` are the music's drops (track seconds) for its impacts.
 
@@ -146,6 +146,13 @@ def expand_plan(plan: ReelPlan, library, lock: AssetLock | None = None,
         pinned = {ref.partition("#")[0]: ref for ref in asset.manifest.requires}
         result.plan = expand_recipe(result.plan, macro, recipe.bind, recipe.recipe.params, pinned, env, applied,
                                     f"recipe {recipe.id}")
+    # dynamic roles' additions (spec §9.1), after the recipes; a patch that doesn't apply is dropped whole
+    from editz.assetlib.roles import apply_patch
+    for patch in patches:
+        try:
+            result.plan = apply_patch(result.plan, patch["ops"], applied, patch["source"])
+        except ValueError as e:
+            applied.deferred.append({"source": patch["source"], "dropped": str(e)[:500]})
     result.ops, result.deferred = applied.ops, applied.deferred
     # auto-sfx runs on the recipe-expanded edit, so a recipe's ramps and transitions get their sounds too
     expanded = result.plan
@@ -276,7 +283,9 @@ def expand_project(project, reel: int, cfg, *, plan: ReelPlan | None = None,
     plan = plan or load_plan(folder / "plan.json")
     auto_sfx = cfg.sfx.auto if hasattr(cfg, "sfx") else "off"
     drops = music_drops(plan, cfg) if auto_sfx != "off" else ()
-    if not has_assets(with_auto_sfx(plan, auto_sfx, drops)):
+    from editz.assetlib.roles import saved_patches
+    patches = saved_patches(folder, plan)
+    if not patches and not has_assets(with_auto_sfx(plan, auto_sfx, drops)):
         result = Expansion(plan, AssetLock())
         if save and any((folder / name).exists() for name in (
                 "assets.lock.json", "plan.expanded.json", "expansion.json")):
@@ -306,7 +315,7 @@ def expand_project(project, reel: int, cfg, *, plan: ReelPlan | None = None,
         from editz.tier2 import sandbox
         lib.tier2_available = sandbox.tier2_status(cfg.fx).available
     expanded = expand_plan(plan, lib, lock, outcomes, use_fallbacks=use_fallbacks, auto_sfx=auto_sfx, drops=drops,
-                           env=timing_env(project, cfg, plan))
+                           env=timing_env(project, cfg, plan), patches=patches)
     if save:
         write_json(lock_path, expanded.lock.model_dump(mode="json"))
         write_json(folder / "plan.expanded.json", expanded.plan.model_dump(mode="json"))
