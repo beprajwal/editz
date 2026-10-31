@@ -1,0 +1,41 @@
+.claude/agents/editz-cameraman.md
+  s_23c5415c55ee83::t_08044540026025 77
+.codex/agents/editz-cameraman.toml
+  s_23c5415c55ee83::t_c581b0fc4b4ded 75
+editz/agents/cameraman.py
+  s_e84bd860941f2b::t_481ddfe0a6922a 85
+editz/agents/prompts/cameraman.md
+  s_e84bd860941f2b::t_f7032b71ae1e77 30
+editz/heading.py
+  s_e84bd860941f2b::t_8917a57aa29e37 62
+editz/rider.py
+  s_e84bd860941f2b::t_2de47ed9c49a39 78
+tests/snapshots/agents/cameraman.txt
+  s_e84bd860941f2b::t_07194c4048a29b 57
+tests/test_rider.py
+  s_e84bd860941f2b::t_ef3bfd2bdd9d29 54,103,107
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "4efd2ca6af386e7405ac3a91b3f5439a104420c2",
+  "prompts": {},
+  "sessions": {
+    "s_23c5415c55ee83": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a1919a-3c6a-7ed2-a21e-c4bf4044d81e",
+        "model": "gpt-6.1-sol"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    },
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
