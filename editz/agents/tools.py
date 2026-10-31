@@ -320,6 +320,8 @@ DOCS = {
                     "width_deg, height_deg] (source seconds, degrees).",
     "check_plan": "Dry-run one ReelPlan: snaps its cuts to the beat grid and lists every problem submit_result "
                   "would reject.",
+    "role_draft": "Draft a new dynamic role (a RoleSpec and its Markdown prompt): checked (tools, prompt size and "
+                  "characters, output contract dry run) and saved as a new library role; returns its ref.",
 }
 
 
@@ -327,9 +329,11 @@ def tool_args() -> dict[str, type[BaseModel]]:
     """Each tool's argument model, by name."""
     from editz.edit import ReelPlan
     from editz.agents.library_tools import ASSET_ARGS
+    from editz.agents.roles import RoleDraftArgs
 
     return {"beats": BeatsArgs, "text_preview": TextArgs, "grade_preview": GradeArgs, "look_preview": LookArgs,
-            "stitched_view": ViewArgs, "track_query": TrackArgs, "check_plan": ReelPlan, **ASSET_ARGS}
+            "stitched_view": ViewArgs, "track_query": TrackArgs, "check_plan": ReelPlan, **ASSET_ARGS,
+            "role_draft": RoleDraftArgs}
 
 
 def static_spec(name: str) -> ToolSpec:

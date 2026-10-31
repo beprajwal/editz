@@ -73,10 +73,30 @@ def plan_section(page: Path, plan: ReelPlan, timings: list[tuple[float, float]],
             f"<p class='muted'>{esc(plan.notes)}</p>")
 
 
-def plan_page(path: Path, project: str, sections: list[str], asset_summary=None) -> Path:
+def roles_panel(rows: list[dict]) -> str:
+    """Dynamic roles on this page's reels: what ran where, what it returned, and a flag on a new (unreviewed) role.
+    Everything a role wrote is agent-authored text and HTML-escaped."""
+    if not rows:
+        return ""
+    out = []
+    for r in rows:
+        flag = (" <span class='bad'>new role (unreviewed): first use; review it with <code>editz library show "
+                f"{esc(r['ref'])}</code></span>") if r["status"] == "unreviewed" else ""
+        result = r.get("result") or {}
+        what = esc(result.get("notes") or r.get("state") or "")
+        ops = result.get("ops") or result.get("cues") or result.get("requests") or []
+        out.append(f"<tr><td>{esc(r['reel'])}</td><td><b>{esc(r['title'])}</b> <code>{esc(r['ref'])}</code>{flag}</td>"
+                   f"<td>{esc(r['hook'])}</td><td>{esc(r['output'])}</td><td>{len(ops)} item(s); {what}"
+                   + "".join(f"<br><span class='muted'>dropped: {esc(d)}</span>" for d in r.get("dropped", []))
+                   + "</td></tr>")
+    return ("<h2>Dynamic roles</h2><table><tr><th>reel</th><th>role</th><th>hook</th><th>output</th><th>result</th>"
+            "</tr>" + "".join(out) + "</table>")
+
+
+def plan_page(path: Path, project: str, sections: list[str], asset_summary=None, roles=()) -> Path:
     body = (f"<h1>{esc(project)}: checkpoint 1 — the plan</h1><p>Approve in the terminal, edit "
             "<code>reels/&lt;n&gt;/plan.json</code> and choose <i>edited</i>, or describe what to change.</p>"
-            + "".join(sections))
+            + "".join(sections)) + roles_panel(list(roles))
     if asset_summary is not None:
         from editz.agents.asset_checkpoints import assets_panel
         body += assets_panel(path, asset_summary)
@@ -100,7 +120,7 @@ def _formats(path: Path, others: list[tuple[str, Path, dict]]) -> str:
 
 def draft_page(path: Path, project: str, reel: int, draft: Path, report: dict, looks: list[dict],
                chosen: str | None, issues: list[dict], others: list[tuple[str, Path, dict]] = (),
-               asset_summary=None) -> Path:
+               asset_summary=None, roles=()) -> Path:
     look_html = "".join(
         f"<figure>{img(path, Path(lk['still']) if lk.get('still') else None, lk['name'])}<figcaption>{k}. "
         f"<b>{esc(lk['name'])}</b>{' (chosen)' if lk['name'] == chosen else ''} — {esc(lk.get('reason'))}"
@@ -121,7 +141,7 @@ def draft_page(path: Path, project: str, reel: int, draft: Path, report: dict, l
             f"<h2>Open QA issues</h2>"
             + (f"<table><tr><th>stage</th><th>severity</th><th>clip</th><th>format</th><th>reel s</th><th>issue</th></tr>"
                f"{rows}</table>"
-               if rows else "<p class='ok'>none</p>"))
+               if rows else "<p class='ok'>none</p>")) + roles_panel(list(roles))
     if asset_summary is not None:
         from editz.agents.asset_checkpoints import assets_panel
         body += assets_panel(path, asset_summary)

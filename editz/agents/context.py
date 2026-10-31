@@ -134,6 +134,7 @@ class RunContext:
     platforms: list[str] = field(default_factory=list)  # every selected platform, in order
     aspects: list[str] = field(default_factory=list)  # --aspects, else [output] default_aspect
     outputs: dict[str, list[str]] = field(default_factory=dict)  # format -> its platforms
+    role_agents: dict[str, AgentConfig] = field(default_factory=dict)  # dynamic roles of this run (x-<slug>)
     _calls: int = 0
     _tool_sets: int = 0
 
@@ -189,19 +190,22 @@ class RunContext:
     @classmethod
     def reopen(cls, project: Project, cfg: Config, opts: RunOptions, run_dir: Path, sources: list[str],
                platforms: list[str], aspects: list[str] | None = None,
-               outputs: dict[str, list[str]] | None = None) -> "RunContext":
+               outputs: dict[str, list[str]] | None = None, role_agents: dict | None = None) -> "RunContext":
         """The run a call file belongs to, in another process (`editz mcp-serve`): no runner, no ledger. A call
         file written before Plan 5 has no aspects/outputs: 9:16 with the run's platforms."""
         aspects = list(aspects or [cfg.output.default_aspect])
         outputs = {a: list(n) for a, n in (outputs or {aspects[0]: list(platforms)}).items()}
-        return cls(project, cfg, opts, None, None, run_dir, list(sources), list(platforms), aspects, outputs)
+        roles = {k: AgentConfig.model_validate(v) for k, v in (role_agents or {}).items()}
+        return cls(project, cfg, opts, None, None, run_dir, list(sources), list(platforms), aspects, outputs, roles)
 
     def scope(self) -> dict:
         """What reopen() needs, as JSON: written into every call file (editz/agents/callfile.py)."""
         return {"project": str(self.project.root), "run_dir": str(self.run_dir),
                 "config": self.cfg.model_dump(mode="json"), "options": self.opts.to_json(),
                 "sources": list(self.sources), "platforms": list(self.platforms),
-                "aspects": list(self.aspects), "outputs": {a: list(n) for a, n in self.outputs.items()}}
+                "aspects": list(self.aspects), "outputs": {a: list(n) for a, n in self.outputs.items()},
+                **({"role_agents": {k: v.model_dump(mode="json") for k, v in self.role_agents.items()}}
+                   if self.role_agents else {})}
 
     def tool_context(self, out_dir: Path, budget: ImageBudget) -> ToolContext:
         """Tools see the run's own format and its platforms (Plan 5); the same in-process and in mcp-serve."""
@@ -210,6 +214,10 @@ class RunContext:
                            main)
 
     def agent(self, name: str) -> AgentConfig:
+        if name.startswith("x-"):  # a dynamic role: its manifest's model and budget (editz/agents/roles.py)
+            if name not in self.role_agents:
+                raise KeyError(f"dynamic role {name} is not part of this run")
+            return self.role_agents[name]
         return getattr(self.cfg.agents, name)
 
     def tools(self, budget: ImageBudget) -> ToolContext:
@@ -218,24 +226,26 @@ class RunContext:
 
     def request(self, agent: str, prompt: str, stage: str, reel: int | None, content: list[Block], output,
                 submit_help: str, tools: list[ToolSpec] | None = None, check=None,
-                budget: ImageBudget | None = None) -> AgentRequest:
+                budget: ImageBudget | None = None, system: str | None = None) -> AgentRequest:
+        """`prompt` names a packaged prompt; a dynamic role passes its assembled `system` instead."""
         a = self.agent(agent)
         if self.opts.brief:
             content = with_brief(content, self.opts.brief)
         return AgentRequest(agent=agent, stage=stage, reel=reel, model=a.model, effort=a.effort,
                             max_turns=a.max_turns, max_usd=a.max_usd, max_images=a.max_images,
-                            timeout_s=self.cfg.agents.timeout_s, system=system_prompt(prompt), content=content,
+                            timeout_s=a.timeout_s or self.cfg.agents.timeout_s,
+                            system=system if system is not None else system_prompt(prompt), content=content,
                             output=output, submit_help=submit_help, tools=tools or [], check=check,
                             budget=budget or ImageBudget(0), max_tokens=a.max_tokens)
 
     def bound(self, agent: str, prompt: str, stage: str, reel: int | None, content: list[Block], binding: Binding,
-              submit_help: str) -> tuple[AgentRequest, Bound]:
+              submit_help: str, system: str | None = None) -> tuple[AgentRequest, Bound]:
         """A request whose tools and checks come from its Binding (editz/agents/binding.py), so any runner can
         rebuild them. Returns the Bound too: some stages read its state after the answer is accepted."""
         budget = ImageBudget(0)
         b = bind(self, self.tools(budget), binding)
         req = self.request(agent, prompt, stage, reel, content, b.output, submit_help, tools=b.tools, check=b.check,
-                           budget=budget)
+                           budget=budget, system=system)
         req.binding, req.scope = binding, self.scope()
         from editz.agents.library_tools import bind_provenance
         bind_provenance(self, b, req)

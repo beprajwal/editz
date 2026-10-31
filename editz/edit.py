@@ -472,10 +472,14 @@ class ReelPlan(BaseModel):
     asset_requests: Annotated[list[AssetRequest], Field(max_length=8)] = []
     invention: Invention | None = None
     sfx: Annotated[list[SfxCue], Field(max_length=MAX_SFX)] = []  # sound effects (v0.9; editz.sfxcue)
+    roles: Annotated[list[AssetRef], Field(max_length=3)] = []  # dynamic roles (agents x-<slug>) run on this reel
 
     @model_validator(mode="after")
     def _check(self) -> "ReelPlan":
         check_requests(self)
+        role_names = [r.partition("@")[0] for r in self.roles]
+        if len(set(role_names)) != len(role_names):
+            raise ValueError("roles must not repeat a role")
         ids = [c.id for c in self.clips]
         by_id = {c.id: c for c in self.clips}
         for cue in self.sfx:

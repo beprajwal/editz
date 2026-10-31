@@ -1,8 +1,13 @@
 """`editz run`: a deterministic state machine over the pipeline's stages.
 
-    probe -> telemetry -> proxy -> candidates -> scout -> director -> crafter -> checkpoint-1
-    per reel: colorist-base -> stitch-frames -> track -> cameraman -> reframe -> colorist-look -> compose
-              -> qa (-> back to a stage, at most [agents] redo_limit times each) -> checkpoint-2 -> export
+    probe -> telemetry -> proxy -> candidates -> scout -> director -> [x-*] -> crafter -> checkpoint-1
+    per reel: colorist-base -> stitch-frames -> track -> cameraman -> [x-*] -> reframe -> colorist-look -> [x-*]
+              -> compose -> [x-*] -> qa (-> back to a stage, at most [agents] redo_limit times each)
+              -> checkpoint-2 -> export
+
+[x-*] are the hook points of dynamic roles (editz/agents/roles.py): a role the Director put in a reel's plan runs
+there as stage x-<slug> (after-director, after-cameraman, after-colorist-look, before-qa), roles of one hook in
+name order. A role that fails is skipped (status skipped, logged); it never fails the run.
 
 Every stage records status/<stage>.status.json (per reel: status/<n>/<stage>.status.json) through Plan 2a's
 stage(). A re-run skips a stage whose status is ok/skipped and whose outputs are there, unless `--from`
@@ -19,8 +24,10 @@ from pathlib import Path
 from pydantic import ValidationError
 
 from editz.agents import asset_checkpoints, cameraman, colorist, crafter, director, qa, scout
+from editz.agents import roles as dynroles
 from editz.agents.checkpoints import CheckpointUnavailable, Console, ConsoleDecider, Decider, Decision
 from editz.agents.context import RunContext
+from editz.agents.interactive import AwaitingAgent, AwaitingCheckpoint
 from editz.agents.cuts import timings
 from editz.agents.prompting import Untrusted
 from editz.agents.review import draft_page, plan_page, plan_section
@@ -70,6 +77,7 @@ PROJECT_STAGES = ("probe", "telemetry", "proxy", "candidates", "scout", "directo
 REEL_STAGES = ("colorist-base", "stitch-frames", "track", "cameraman", "reframe", "colorist-look", "compose", "qa",
                "checkpoint-2", "export")
 STAGES = PROJECT_STAGES + REEL_STAGES
+ROLE_STAGE = r"^x-[a-z0-9][a-z0-9-]{0,47}$"  # a dynamic role's stage name (its agent id)
 STAGE_ERRORS = (AgentFailed, BudgetExceeded, director.DirectorError, BeatsError, CandidatesError, ComposeError, EditError, ExportError,
                 FFmpegError, FontError, GradeError, LibraryError, AssetLibraryError, MusicError, PlatformError, PreviewError,
                 ProbeError, ProjectError, ProxyError, RasterError, ReelError, ReframeError, StitchError,
@@ -85,6 +93,9 @@ class StageFailed(Exception):
 
 class Stopped(Exception):
     """The user quit at a checkpoint; everything so far is saved."""
+
+
+ROLE_ERRORS = STAGE_ERRORS + (KeyError, OSError, ValueError)  # a role that hits any of these is skipped
 
 
 def _probe(project: Project, cfg: Config, force: bool = False) -> bool:
@@ -138,8 +149,10 @@ class Pipeline:
         self.project, self.cfg, self.opts = ctx.project, ctx.cfg, ctx.opts
         self.revisions = Revisions(self.project.root)  # feedback and send-back counts that outlive a process
         self.state = RunState(redos=self.revisions.redos())
-        self.start = STAGES.index(self.opts.from_stage) if self.opts.from_stage else len(STAGES)
         self._scout = None
+        self._roles: tuple[str, dynroles.Selection] | None = None
+        self._roles_ran: dict[tuple[int, str], str] = {}  # (reel, agent) -> plan digest a role ran on here
+        self.start = self.position(self.opts.from_stage) if self.opts.from_stage else (len(STAGES), 0, "")
 
     # ---- bookkeeping ---------------------------------------------------------------------------------------
 
@@ -149,8 +162,97 @@ class Pipeline:
         write_json(self.ctx.run_dir / "run.json", {"options": _jsonable(self.opts), "redos": self.state.redos,
                                                    "events": self.state.events})
 
+    def position(self, name: str) -> tuple[int, int, str]:
+        """Where a stage runs: a built-in stage by its index, a role right after its hook's anchor stage (roles
+        of one hook by name), so `--from x-<slug>` redoes that role and everything after it."""
+        if not name.startswith("x-"):
+            return STAGES.index(name), 0, ""
+        role = self.roles().agents().get(name)
+        if role is None:
+            raise StageFailed(name, None, EditError(f"no reel of {self.project.name} runs the role {name} (its "
+                                                    "plan's roles)"))
+        return STAGES.index(dynroles.HOOK_ANCHOR[role.spec.hook]), 1, role.spec.slug
+
     def forced(self, name: str) -> bool:
-        return STAGES.index(name) >= self.start
+        return self.position(name) >= self.start
+
+    # ---- dynamic roles ---------------------------------------------------------------------------------------
+
+    def roles(self) -> dynroles.Selection:
+        """The roles of this run, from the plans' `roles` (reloaded when a plan's roles change)."""
+        plans = {}
+        for r in range(1, self.opts.reels + 1):
+            if plan_path(self.project, r).is_file():
+                try:
+                    plans[r] = self.plan(r)
+                except EditError:
+                    continue
+        key = json.dumps({r: p.roles for r, p in plans.items()}, sort_keys=True)
+        if self._roles is None or self._roles[0] != key:
+            selection = dynroles.select(self.ctx, plans)
+            for note in selection.skipped:
+                self.console.say(f"  ! {note}")
+                self.log(roles_skipped=note)
+            self._roles = (key, selection)
+        return self._roles[1]
+
+    def reel_stages(self, n: int) -> list[str]:
+        """REEL_STAGES with the reel's roles at their hooks."""
+        sel = self.roles()
+        out = []
+        for name in REEL_STAGES:
+            out.append(name)
+            out += [r.agent for hook, anchor in dynroles.HOOK_ANCHOR.items() if anchor == name
+                    for r in sel.at(n, hook)]
+        return out
+
+    def role_done(self, n: int, name: str) -> bool:
+        role = self.roles().agents().get(name)
+        if role is None or not self.ok(name, n):
+            return False
+        s = read_status(self.project.root, name, n)
+        return s.status == "skipped" or dynroles.load_result(self.ctx, role=role, reel=n) is not None
+
+    def run_role(self, n: int, name: str) -> None:
+        """One role on one reel, inside its stage: skipped (and logged) on any failure, never fatal."""
+        role = self.roles().agents()[name]
+
+        def go():
+            try:
+                out = dynroles.run_stage(self.ctx, role, n, self.plan(n), self.pairs(), self._scout)
+            except (AwaitingAgent, AwaitingCheckpoint):
+                raise
+            except ROLE_ERRORS as e:
+                out = f"{type(e).__name__}: {scrub(str(e))}"
+            if isinstance(out, str):
+                self.log(stage=name, reel=n, role=role.ref, skipped=out)
+                return f"role skipped: {out}"
+            self.log(stage=name, reel=n, role=role.ref, output=role.spec.output)
+            return None
+
+        self.step(name, n, go)
+        self._roles_ran[(n, name)] = dynroles.plan_sha(self.plan(n))
+
+    def after_director(self, reels: list[int]) -> set[int]:
+        """The after-director roles of these reels (before the Crafter, so their asset requests are crafted).
+        A role runs again when its reel's plan changed since its result was made, or on --from."""
+        ran = set()
+        for r in reels:
+            for role in self.roles().at(r, "after-director"):
+                sha, key = dynroles.plan_sha(self.plan(r)), (r, role.agent)
+                current = self._roles_ran.get(key) == sha if key in self._roles_ran else (
+                    not self.forced(role.agent) and self.role_done(r, role.agent)
+                    and (dynroles.load_result(self.ctx, r, role) or {}).get("plan_sha") in (sha, None))
+                if current:
+                    self.step(role.agent, r, lambda: None, skip="done")
+                    continue
+                self.run_role(r, role.agent)
+                ran.add(r)
+        return ran
+
+    def stage_role(self, n: int, name: str, feedback: str | None):
+        self.run_role(n, name)
+        return None
 
     def ok(self, name: str, reel: int | None = None) -> bool:
         s = read_status(self.project.root, name, reel)
@@ -203,7 +305,10 @@ class Pipeline:
         save_model(plan_path(self.project, plan.reel), plan)
 
     def craft(self, reels: list[int]) -> set[int]:
-        """Resume the durable controller before review; report outcomes that changed."""
+        """The after-director roles, then the Crafter: resume the durable controller before review; report the
+        reels whose roles ran or whose asset outcomes changed."""
+        changed = self.after_director(reels)
+
         def go():
             before = {}
             for reel in reels:
@@ -231,7 +336,7 @@ class Pipeline:
                     self.check_asset_compatibility(self.resolved_plan(plan.reel))
             return {reel for reel in reels if before[reel] != outcomes.get(reel, {})}
 
-        return self.step("crafter", None, go)
+        return self.step("crafter", None, go) | changed
 
     def check_asset_compatibility(self, plan: ReelPlan) -> None:
         """Check resolved placements against the real timeline, beats and cost caps."""
@@ -352,8 +457,9 @@ class Pipeline:
     def render_plans(self, reels: list[int]) -> Path:
         page = self.project.root / "review" / "plan.html"
         sections = [self.plan_section(page, r) for r in reels]
+        rows = dynroles.page_rows(self.ctx, self.roles(), reels)
         return plan_page(page, self.project.name, sections,
-                         asset_summary=asset_checkpoints.assets_summary(self.ctx, reels))
+                         asset_summary=asset_checkpoints.assets_summary(self.ctx, reels), **({"roles": rows} if rows else {}))
 
     def plan_section(self, page: Path, reel: int) -> str:
         plan = self.resolved_plan(reel)
@@ -479,14 +585,18 @@ class Pipeline:
         i, ran = 0, rerun
         # feedback a previous run saved but didn't finish acting on: those stages redo it with the same request
         feedback = {s: self.revisions.text(f"{n}:{s}") for s in REEL_STAGES if self.revisions.get(f"{n}:{s}")}
-        while i < len(REEL_STAGES):
-            name = REEL_STAGES[i]
+        stages = self.reel_stages(n)
+        while i < len(stages):
+            name = stages[i]
             if not (ran or name in feedback or self.forced(name) or not self.done(n, name)):
                 self.step(name, n, lambda: None, skip="done")
                 i += 1
                 continue
             had = name in feedback
-            jump = getattr(self, "stage_" + name.replace("-", "_"))(n, feedback.pop(name, None))
+            if name.startswith("x-"):
+                jump = self.stage_role(n, name, feedback.pop(name, None))
+            else:
+                jump = getattr(self, "stage_" + name.replace("-", "_"))(n, feedback.pop(name, None))
             if had:
                 self.revisions.done(f"{n}:{name}")
             if jump is SAME_EDIT:  # only new output formats were made: later stages still check their own state
@@ -499,15 +609,18 @@ class Pipeline:
             target, text = jump
             if target == "director":
                 self.redo_director(n, text)
+                stages = self.reel_stages(n)  # the new plan may run other roles
                 i = 0
             else:
                 feedback[target] = text
                 self.revisions.remember(f"{n}:{target}", text)
-                i = REEL_STAGES.index(target)
+                i = stages.index(target)
 
     def done(self, n: int, name: str) -> bool:
         """A stage is done when its status is ok/skipped AND the artifacts it produced are still there and
         match the current plan: deleting or corrupting one makes the stage run again."""
+        if name.startswith("x-"):
+            return self.role_done(n, name)
         if not self.ok(name, n):
             return False
         try:
@@ -734,7 +847,8 @@ class Pipeline:
         return draft_page(self.project.root / "review" / f"reel-{n}.html", self.project.name, n, gen / "draft.mp4",
                           report, looks, grade.chosen, issues,
                           [(fmt, fgen / "draft.mp4", frep) for fmt, fgen, frep in others],
-                          asset_summary=asset_checkpoints.assets_summary(self.ctx, [n]))
+                          asset_summary=asset_checkpoints.assets_summary(self.ctx, [n]),
+                          **({"roles": rows} if (rows := dynroles.page_rows(self.ctx, self.roles(), [n])) else {}))
 
     def stage_checkpoint_2(self, n: int, feedback: str | None):
         while True:

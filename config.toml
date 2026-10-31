@@ -187,7 +187,7 @@ gl = "xvfb"                # "xvfb" (GLX on a virtual X server) or "egl" (surfac
 # [library.budget]           # normal allowance; low=1/1, bold=6/3, off=0
 # max_new_assets = 3
 # max_new_per_kind = 2
-# max_new_roles = 0           # roles arrive in a later milestone
+# max_new_roles = 0           # new dynamic roles the Director may draft per run (bold: 1); see [roles]
 # max_usd_share = 0.35
 
 # [library.authoring]
@@ -219,3 +219,16 @@ gl = "xvfb"                # "xvfb" (GLX on a virtual X server) or "egl" (surfac
 # timeout_s = 120             # per sandbox run: previews and validation
 # reel_timeout_s = 900        # per sandbox run: reel renders
 # chunk_frames = 48
+
+[roles]                      # dynamic roles (agents x-<slug>) the Director selects or drafts
+# enabled = true
+# max_per_run = 3            # distinct roles that run per run (the hard cap is 3)
+# max_usd_share = 0.25       # share of [agents] max_usd_per_run all role calls may spend
+# allow_tier2 = false
+# runner = "claude-code"     # default: the Director's runner
+# interactive = "auto"       # --runner interactive: auto | session | headless (claude -p)
+# digest_limit = 20          # roles offered to the Director
+# [roles.models]             # a role's model alias -> model id
+# haiku = "claude-haiku-5-5"
+# sonnet = "claude-sonnet-5-5"
+# opus = "claude-opus-5-5"

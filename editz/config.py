@@ -329,6 +329,7 @@ class AgentConfig(BaseModel):
     max_tokens: int = Field(1_000_000, ge=1_000, le=50_000_000)  # per call, input + output + cache writes
     runner: RunnerName | None = None  # this agent only; default: [agents] runner
     codex_model: ModelId | None = None  # the model under the codex runner; default: Codex's own default
+    timeout_s: int | None = Field(None, ge=30, le=7200)  # wall clock per call; default: [agents] timeout_s
 
 
 class ModelPrice(BaseModel):
@@ -461,6 +462,34 @@ class FxConfig(BaseModel):
     chunk_frames: int = Field(48, ge=1, le=48)  # frames per .npy chunk
 
 
+class RoleModels(BaseModel):
+    """The model id a role's `model` alias maps to (sdk and claude-code runners)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    haiku: ModelId = "claude-haiku-5-5"
+    sonnet: ModelId = "claude-sonnet-5-5"
+    opus: ModelId = "claude-opus-5-5"
+
+
+class RolesConfig(BaseModel):
+    """[roles]: dynamic roles (spec §9). The Director may select up to `max_per_run` library roles per run, and
+    draft new ones when [library.budget] max_new_roles allows (0 under invent=normal, 1 under bold)."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    enabled: bool = True
+    max_per_run: int = Field(3, ge=0, le=3)
+    max_usd_share: float = Field(0.25, gt=0, le=1)  # of [agents] max_usd_per_run, all role calls together
+    allow_tier2: bool = False
+    runner: RunnerName | None = None  # who runs role calls; default: the Director's runner
+    interactive: Literal["auto", "session", "headless"] = "auto"  # see editz/agents/interactive.py
+    digest_limit: int = Field(20, ge=0, le=20)  # roles offered to the Director
+    effort: Effort = "medium"
+    codex_model: ModelId | None = None
+    models: RoleModels = RoleModels()
+
+
 class SourceOverride(BaseModel):
     """[sources.<id>]: per-source overrides of what `editz probe` detects."""
 
@@ -489,6 +518,7 @@ class Config(BaseModel):
     run: RunConfig = RunConfig()
     library: LibraryConfig = LibraryConfig()
     fx: FxConfig = FxConfig()
+    roles: RolesConfig = RolesConfig()
     platforms: dict[PlatformName, PlatformConfig] = Field(default_factory=dict, validate_default=True)
 
     @model_validator(mode="before")

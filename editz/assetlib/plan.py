@@ -83,6 +83,7 @@ def check_requests(plan) -> None:
 def render_plan_data(plan) -> dict:
     """Keep pre-library cache identities when the new optional fields are unused."""
     data = plan.model_dump(mode="json")
+    data.pop("roles", None)  # who worked on the plan is not a render input; their changes are
     for key in ("filters", "asset_requests", "invention", "sfx"):
         if not data.get(key):
             data.pop(key, None)

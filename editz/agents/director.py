@@ -215,6 +215,8 @@ class PlanChecker:
             return errors
         everything = {**self.existing, **{r: p for r, p in zip(self.reels, snapped)}}
         errors += invention_caps(self.ctx, list(everything.values()))
+        from editz.agents.roles import plan_errors as role_errors
+        errors += role_errors(self.ctx, list(everything.values()))
         need = sum(len(p.clips) for p in everything.values())
         if self.pool_size >= 2 * need:  # enough material: reels must be mostly their own
             for r in self.reels:
@@ -302,6 +304,12 @@ def run_director(ctx: RunContext, scout: ScoutFile, reels: list[int], existing: 
                         "cut@1, dissolve@1, slide@1, zoom@1, blur@1, whip@1 and the native effect refs "
                         "push-in@1, vignette-pulse@1, flash@1, glow@1, grain@1. Prefer existing assets; "
                         "every requested invention needs a compatible fallback and a reason for creating it."))
+    from editz.agents import roles as dynroles
+    role_drafts = dynroles.draft_allowance(ctx)
+    guide, offered = dynroles.director_guide(ctx, role_drafts), dynroles.digest(ctx)
+    if guide and (offered or role_drafts):  # nothing to pick from or draft: the prompt stays as it was
+        content.append(task(guide))
+        content.append(untrusted("roles_digest", offered))
     if existing:
         content.append(untrusted("existing_reels", {r: {"hook": [c.text for c in p.cues if c.role == "hook"],
                                                         "clips": [[c.source, c.in_s, c.out_s] for c in p.clips]}
@@ -323,14 +331,14 @@ def run_director(ctx: RunContext, scout: ScoutFile, reels: list[int], existing: 
     params = {"tracks": {k: str(v) for k, v in tracks.items()}, "stills": {k: str(v) for k, v in stills.items()},
               "reels": list(reels), "existing": {str(r): p.model_dump(mode="json") for r, p in existing.items()},
               "pool_size": len(pairs), "hook_pool": [[c.source, c.in_s, c.out_s] for c, _ in pairs],
-              "library_call": digest_key}
+              "library_call": digest_key, **({"role_drafts": role_drafts} if role_drafts else {})}
     req, bound = ctx.bound("director", "director", "director", None, content, Binding("director", params),
                            SUBMIT_HELP)
     ctx.call(req)
     return dict(zip(reels, bound.state.snapped))
 
 
-@binder("director", "director", DirectorOutput, ("beats", "text_preview", "check_plan", *DISCOVERY))
+@binder("director", "director", DirectorOutput, ("beats", "text_preview", "check_plan", *DISCOVERY, "role_draft"))
 def bind_director(ctx: RunContext, tctx, params: dict) -> Bound:
     tracks = {k: Path(v) for k, v in params["tracks"].items()}
     stills = {k: Path(v) for k, v in params["stills"].items()}
@@ -342,6 +350,9 @@ def bind_director(ctx: RunContext, tctx, params: dict) -> Bound:
     session = session_for(ctx, ctx.authoring_scope_id, agent="director",
                           call_id=params.get("library_call", "director"), kinds=("transition", "effect", "filter"))
     tools += authoring_tools(session, tctx, DISCOVERY)
+    if params.get("role_drafts"):
+        from editz.agents.roles import role_draft_tool
+        tools.append(role_draft_tool(ctx, tctx, int(params["role_drafts"])))
     return Bound(DirectorOutput, tools, checker.all, checker)
 
 
