@@ -240,3 +240,19 @@ def test_off_grid_in_points_at_ntsc_rates():
     out = expand_plan(p, Library(RAMP_ASSET), env=env)
     assert out.plan.clips[2].speed[0].from_s == 150.0
     assert [t.out_frames for t in env.timings(out.plan)] == [t.out_frames for t in env.timings(p)]
+
+
+def test_add_sfx_places_a_sound_cue():
+    sound = builtin_asset("glow")[0].model_copy(update={"name": "whoosh", "kind": "sound", "engine": "synth"})
+    sfx = recipe("swoosh", {"slots": ["a"], "ops": [
+        {"op": "add_sfx", "use": {"ref": "whoosh@1"}, "at": "start_a", "align": "peak", "gain_db": -3},
+        {"op": "trim", "slot": "a"}]})
+    manifest, payload = sfx
+    manifest = manifest.model_copy(update={"requires": [f"whoosh@1#{sound.content_sha256}"]})
+    from editz.assetlib.canonical import content_sha256 as digest
+    manifest = manifest.model_copy(update={"content_sha256": digest(manifest, payload)})
+    lib = Library((manifest, payload), (sound, {}))
+    out = expand_plan(plan(recipes=[use("s", "swoosh@1", {"a": "c03"})]), lib, env=reference_env())
+    cue = out.plan.sfx[0]
+    assert cue.at == 4.0 and cue.align == "peak" and cue.gain_db == -3
+    assert cue.sound.ref == f"whoosh@1#{sound.content_sha256}"
