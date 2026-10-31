@@ -481,6 +481,8 @@ def _set_speed(plan, op: SetSpeed, cid: str, values: dict, env: TimingEnv | None
     segs = []
     for seg in op.segments:
         a, b = _snap(evaluate(seg.from_, values), fps), _snap(evaluate(seg.to, values), fps)
+        # a boundary within a frame of the clip's in point is the in point (an off-grid in_s snaps below it)
+        a, b = (clip.in_s if abs(x - clip.in_s) < 1 / fps else x for x in (a, b))
         speed = evaluate(seg.speed, values)
         if not 0.1 <= speed <= 4.0:
             raise ValueError(f"clip {cid}: speed {speed:g} is outside 0.1..4")
