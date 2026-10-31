@@ -1,0 +1,21 @@
+editz/rider.py
+  s_e84bd860941f2b::t_a967992daa5224 27,104,108,110,112
+tests/test_rider.py
+  s_e84bd860941f2b::t_5c1f4521141e2d 75-79
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "3a999d66c16c5b5e8ec8f2f4ba4de45e8c9953dd",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
