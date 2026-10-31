@@ -56,7 +56,7 @@ def test_export_writes_the_role_with_exactly_its_tools(tmp_path, lib):
     assert role["name"] == "editz-x-night-critic" and PROMPT.strip() in role["developer_instructions"]
     server = json.loads(files[tmp_path / "ws/.mcp.json"])["mcpServers"]["editz_x-night-critic"]
     assert server["args"][-2:] == ["--agent", "x-night-critic"]
-    assert len([p for p in files if p.parent.name == "agents"]) == 2 * (len(defs.AGENTS) + 1)
+    assert len([p for p in files if p.parent.name == "agents"]) == 2 * (len(defs.AGENTS) + 1 + len(roles.SEEDS))
 
 
 def test_check_reports_library_drift_and_reject_removes_the_role(tmp_path, lib, monkeypatch):
@@ -110,7 +110,7 @@ def test_the_codex_session_declares_offered_roles(tmp_path, lib, monkeypatch):
     assert values["mcp_servers.editz_x-night-critic.args"][-1] == "x-night-critic"
     role = Path(values["agents.editz-x-night-critic.config_file"])
     assert tomllib.loads(role.read_text())["name"] == "editz-x-night-critic"
-    lib.review(next(iter(lib.list(kind="role"))).ref, "reject")
+    lib.review(next(a for a in lib.list(kind="role") if a.manifest.name == "night-critic").ref, "reject")
     codex_session_argv("codex")
     assert not role.exists()  # a rejected role's cached file is removed too
 

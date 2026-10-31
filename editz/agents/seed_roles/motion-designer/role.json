@@ -1,0 +1,5 @@
+{"slug": "motion-designer", "title": "Motion Designer", "what": "adds motion graphics, animated text styles and effect stacks that follow the beat, after the camera work",
+ "hook": "after-cameraman", "inputs": ["plan", "beats", "reel-stills", "library-digest", "brief"],
+ "tools": ["library_search", "library_show", "asset_schema", "asset_draft", "asset_preview", "asset_validate", "asset_save", "beats", "text_preview", "check_plan"],
+ "output": "plan-patch", "owns_kinds": ["graphic", "effect"], "model": "sonnet",
+ "budget": {"max_usd": 0.6, "max_turns": 12, "max_images": 16, "timeout_s": 600}}

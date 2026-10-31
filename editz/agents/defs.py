@@ -53,6 +53,7 @@ def library_roles(cfg: Config | None = None) -> dict:
         return {}
     try:
         library = Library(library_root(cfg), max_bytes=cfg.library.max_bytes)
+        dynroles.seed(library)
         assets = library.list(kind="role")
     except (ValueError, OSError):
         return {}

@@ -170,3 +170,22 @@ def test_dynamic_agents_have_the_four_role_kinds():
     assert names == ["role_plan_patch", "role_asset_requests", "role_sfx_cues", "role_notes"]
     assert all(k.tools == ROLE_TOOLS for k in kinds_of("x-anything"))
     assert isinstance(spec(), RoleSpec)
+
+
+def test_seed_roles_publish_once_and_respect_rejection(tmp_path):
+    lib = Library(tmp_path / "lib")
+    refs = roles.seed(lib)
+    assert [r.split("@")[0] for r in refs] == ["motion-designer", "sound-designer"]
+    md = roles.load(lib, refs[0])
+    assert md.spec.output == "plan-patch" and md.spec.hook == "after-cameraman" and md.status == "unreviewed"
+    assert lib.get(refs[0]).manifest.provenance.origin == "builtin"
+    sd = roles.load(lib, refs[1])
+    assert sd.spec.output == "sfx-cues" and sd.spec.hook == "before-qa"
+    assert roles.seed(lib) == []  # once
+    lib.review(refs[1], "reject")
+    assert roles.seed(lib) == [] and lib.get(refs[0])  # a rejected seed stays rejected
+
+
+def test_seed_names_are_reserved(tmp_path):
+    with pytest.raises(LibraryError, match="reserved"):
+        roles.publish(Library(tmp_path / "lib"), spec(slug="sound-designer"), PROMPT, provenance())

@@ -487,7 +487,7 @@ def _content(ctx, role: LoadedRole, reel: int, plan, pairs, scout_file, stills, 
     return content
 
 
-def run_stage(ctx, role: LoadedRole, reel: int, plan, pairs=(), scout_file=None) -> dict | str:
+def run_stage(ctx, role: LoadedRole, reel: int, plan, pairs=(), scout_file=None, save_to: Path | None = None) -> dict | str:
     """One role call on one reel. Returns the saved result, or why the role was skipped (a str): a dynamic role
     never fails the run. Waiting for an interactive session (AwaitingAgent) is raised as usual."""
     from editz.agents.binding import Binding
@@ -539,7 +539,7 @@ def run_stage(ctx, role: LoadedRole, reel: int, plan, pairs=(), scout_file=None)
     result = {"version": 1, "role": role.ref, "agent": role.agent, "hook": spec.hook, "reel": reel,
               "plan_sha": plan_sha(plan), "output": spec.output, "result": data, "dropped": dropped,
               "applied": False}
-    write_json(result_path(ctx, reel, spec.slug), result)
+    write_json(save_to or result_path(ctx, reel, spec.slug), result)
     return result
 
 
@@ -587,8 +587,10 @@ def digest(ctx) -> list[dict]:
 
     if not ctx.cfg.roles.enabled or ctx.cfg.roles.max_per_run < 1:
         return []
+    library = library_for(ctx)
+    seed(library)
     rows = []
-    for asset in library_for(ctx).list(kind="role"):
+    for asset in library.list(kind="role"):
         try:
             spec, _ = load_role(asset.payload())
         except (ValueError, OSError):
@@ -772,3 +774,85 @@ def export_to_workspace(ctx, role: LoadedRole, root: Path | None = None) -> list
             write_text_atomic(path, text)
             wrote.append(path)
     return wrote
+
+
+# ---- seed roles (package resources, published into the library on first use) ------------------------------------
+
+SEEDS = ("motion-designer", "sound-designer")
+
+
+def seed_role(slug: str) -> tuple[RoleSpec, str]:
+    from importlib import resources
+
+    base = resources.files("editz.agents") / "seed_roles" / slug
+    spec = RoleSpec.model_validate_json((base / "role.json").read_text(encoding="utf-8"))
+    return spec, (base / "prompt.md").read_text(encoding="utf-8")
+
+
+def seed(library) -> list[str]:
+    """Publish the packaged seed roles into the shared library once (origin builtin, unreviewed). A seed whose
+    name the library already has, in any state (a rejected seed stays rejected), is left alone."""
+    from datetime import UTC, datetime
+
+    from editz.assetlib.store import Library
+
+    shared = Library(library.root, builtin_root=library.builtin_root, max_bytes=library.max_bytes)
+    have = {a.manifest.name for a in shared.list(status="all", include_unavailable=True)}
+    out = []
+    for slug in SEEDS:
+        if slug in have:
+            continue
+        spec, prompt = seed_role(slug)
+        manifest = role_manifest(spec, prompt, Provenance(origin="builtin"), tags=role_tags(spec),
+                                 created=datetime(2026, 10, 31, tzinfo=UTC))
+        payload = role_payload(spec, prompt)
+        report = validate(manifest, payload)
+        if not report["passed"]:
+            raise LibraryError(f"packaged seed role {slug} fails validation: {report['gates']}")
+        with shared._locked():
+            out.append(shared._publish(manifest, payload, report, trusted=True).ref)
+    return out
+
+
+EVAL_INPUTS = ("plan", "beats", "scout", "library-digest", "brief")  # what an eval plan has (no reel media)
+
+
+def run_evals(ctx, plans: dict, refs: list[str] | None = None) -> list[dict]:
+    """`editz agents eval --roles`: each seed role (or the given refs) on the Director eval plans, with the inputs an
+    unrendered plan has. Per call: accepted, accepted on the first try, the result's size and contract problems,
+    and the spend. Results go to runs/<ts>/eval/roles/, never into the project's reels."""
+    from editz.agents.library_tools import library_for
+
+    library = library_for(ctx)
+    seed(library)
+    picked = [load(library, ref) for ref in refs] if refs else [
+        load(library, a.ref) for a in sorted(library.list(kind="role"), key=lambda a: -a.manifest.version)
+        if a.manifest.name in SEEDS]
+    seen, out = set(), []
+    for role in picked:
+        if role.spec.slug in seen:
+            continue
+        seen.add(role.spec.slug)
+        spec = role.spec.model_copy(update={"inputs": [i for i in role.spec.inputs if i in EVAL_INPUTS]})
+        trial = LoadedRole(role.ref, spec, role.prompt, role.status)
+        for reel, plan in sorted(plans.items()):
+            before, spent = len(ctx.ledger.data.calls), ctx.ledger.spent
+            row = {"role": role.ref.split("#")[0], "reel": reel}
+            try:
+                res = run_stage(ctx, trial, reel, plan, save_to=ctx.run_dir / "eval" / "roles" /
+                                f"{spec.slug}-reel-{reel}.json")
+            except (ValueError, OSError, KeyError) as e:
+                res = f"{type(e).__name__}: {str(e)[:300]}"
+            except Exception as e:  # noqa: BLE001 - AgentFailed/BudgetExceeded: an eval records, never raises
+                res = f"{type(e).__name__}: {str(e)[:300]}"
+            calls = ctx.ledger.data.calls[before:]
+            row.update(accepted=isinstance(res, dict), first_try=bool(calls) and calls[0].accepted,
+                       usd=round(ctx.ledger.spent - spent, 4))
+            if isinstance(res, dict):
+                data = res["result"]
+                row["items"] = len(data.get("ops") or data.get("cues") or data.get("requests") or [])
+                row["dropped"] = len(res["dropped"])
+            else:
+                row["error"] = res
+            out.append(row)
+    return out

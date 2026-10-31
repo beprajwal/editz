@@ -317,6 +317,7 @@ def eval_cmd(
     length: Annotated[float | None, typer.Option("--length", min=5)] = None,
     budget_usd: Annotated[float, typer.Option("--budget-usd", min=0.01)] = 3.0,
     runner: Annotated[str | None, typer.Option("--runner", help="sdk, claude-code or codex (default: auto).")] = None,
+    roles: Annotated[bool, typer.Option("--roles", help="Also run the seed roles on the Director's plans.")] = False,
 ) -> None:
     """Scout + Director evals on an analysed project (real model calls, capped by --budget-usd)."""
     cfg, project = _project(project_name)
@@ -327,12 +328,14 @@ def eval_cmd(
         if "interactive" in names.values():
             raise AgentFailed("evals need a headless runner (sdk, claude-code or codex)")
         ctx = RunContext.create(project, cfg, opts, RoutedRunner(names, _factory(cfg, project, [])))
-        report = run_evals(ctx, runs, reels)
+        report = run_evals(ctx, runs, reels, roles=roles)
     except (OptionsError, AgentFailed, BudgetExceeded) as e:
         raise _fail(str(e)) from e
     s = report["summary"]
     typer.echo(f"director: {s['schema_ok']}/{s['director_runs']} valid, {s['first_try']} on the first try; "
                f"reels passing the evals: {s['reels_ok']}/{s['reels']}; ${s['usd']:.3f}")
+    if "role_calls" in s:
+        typer.echo(f"roles: {s['roles_accepted']}/{s['role_calls']} accepted, {s['roles_first_try']} on the first try")
     typer.echo(f"report: {ctx.run_dir / 'eval' / 'eval.json'}")
 
 
