@@ -1,0 +1,64 @@
+editz/sfx.py
+  s_e84bd860941f2b::t_ede300aaf55e11 1-561
+editz/fx/sound.py
+  s_e84bd860941f2b::t_d7d09afa062612 1-151
+tests/library/test_sounds.py
+  s_e84bd860941f2b::t_7f566b3d667634 1-75
+  s_e84bd860941f2b::t_7808c68954aafa 76-101
+tests/test_sfx_synth.py
+  s_e84bd860941f2b::t_6eb0d60d840335 1-153
+CHANGELOG.md
+  s_e84bd860941f2b::t_dfd38f11f7b2c2 12-16
+README.md
+  s_e84bd860941f2b::t_f9fdc9cd8fe365 345-353
+editz/assetlib/builtins.py
+  s_e84bd860941f2b::t_05ae9bdc744b59 1-3,5-6,14-36,42-43
+editz/assetlib/review_page.py
+  s_e84bd860941f2b::t_deed14ed76765e 87,90-91,96
+editz/assetlib/store.py
+  s_e84bd860941f2b::t_c95d1812868bbb 513-514,538-540
+editz/cli_library.py
+  s_e84bd860941f2b::t_e2d94830755d3a 162,164-165,169,172,174-191,193,195-196
+editz/fx/validation.py
+  s_e84bd860941f2b::t_b72010449b7e1b 154-156
+editz/sounds/glitch-tick.json
+  s_e84bd860941f2b::t_38e35cea0602e6 1-123
+editz/sounds/hit-snap.json
+  s_e84bd860941f2b::t_b1baf6156b2759 1-113
+editz/sounds/impact-sub.json
+  s_e84bd860941f2b::t_a8d84f67d707df 1-115
+editz/sounds/riser-soft.json
+  s_e84bd860941f2b::t_a16c9531c2505a 1-90
+editz/sounds/riser-tension.json
+  s_e84bd860941f2b::t_486abac5495b9f 1-161
+editz/sounds/sub-drop.json
+  s_e84bd860941f2b::t_42d21fea7e7b20 1-78
+editz/sounds/swell.json
+  s_e84bd860941f2b::t_bd9e6a8aa6d534 1-95
+editz/sounds/swish.json
+  s_e84bd860941f2b::t_7c05bb8ba73ac0 1-80
+editz/sounds/whoosh-air.json
+  s_e84bd860941f2b::t_ecef3ec666e543 1-122
+editz/sounds/whoosh-low.json
+  s_e84bd860941f2b::t_6b8fd0bf6a0c35 1-139
+tests/library/test_builtins.py
+  s_e84bd860941f2b::t_b1a63d6719ee84 11
+tests/test_binary.py
+  s_e84bd860941f2b::t_162f8bb86a903e 44-45,86-93
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "52be9117b9e21063e6a1944037a06f40cb89aa2d",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
