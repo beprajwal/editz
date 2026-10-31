@@ -1,0 +1,29 @@
+editz/agents/orchestrator.py
+  s_e84bd860941f2b::t_7b38a20ec59f6a 234,237-241,265-279,282-285
+editz/agents/review.py
+  s_e84bd860941f2b::t_2647bc3e0771c9 90
+editz/agents/roles.py
+  s_e84bd860941f2b::t_aba8e74b3a96cb 104-105,735-746
+editz/assetlib/expand.py
+  s_e84bd860941f2b::t_6035c27fdf0e25 57,149-155,286-288,318
+editz/assetlib/roles.py
+  s_e84bd860941f2b::t_41846f72cbf43f 352-427
+tests/test_agents_roles_hooks.py
+  s_e84bd860941f2b::t_91b23d4d87d729 170-194
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "f06b9045cf48ed9eddf2d0d0fded91612cc127a3",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
