@@ -29,6 +29,14 @@ class BusCue:
     pan: float
     auto: bool
     samples: np.ndarray  # (2, n) after pan and gain
+    peak_s: float = 0.0  # the sound's loudest moment, from its start
+    body: tuple[float, float] | None = None  # (from, to) seconds from its start where it is within BODY_DB of its peak
+
+    @property
+    def body_s(self) -> tuple[float, float]:
+        """Reel seconds of the sound's body (the whole sound when unknown): what overlaps can muddy."""
+        a, b = self.body or (0.0, self.seconds)
+        return self.start_s + a, self.start_s + b
 
     @property
     def end_s(self) -> float:
@@ -37,7 +45,19 @@ class BusCue:
     def report(self) -> dict:
         return {"index": self.index, "ref": self.ref, "at_s": round(self.at_s, 4), "align": self.align,
                 "start_s": round(self.start_s, 4), "end_s": round(self.end_s, 4), "gain_db": self.gain_db,
-                "pan": self.pan, "auto": self.auto}
+                "pan": self.pan, "auto": self.auto, "peak_s": round(self.start_s + self.peak_s, 4)}
+
+
+BODY_DB = 12.0
+
+
+def body_span(x: np.ndarray) -> tuple[float, float]:
+    """Where the sound's 10 ms envelope is within BODY_DB of its peak (a decaying tail isn't its body)."""
+    env = np.abs(x).max(axis=0)
+    w = max(1, sfx.SR // 100)
+    env = np.convolve(env, np.ones(w) / w, mode="same")
+    loud = np.nonzero(env >= env.max() * 10 ** (-BODY_DB / 20))[0]
+    return (round(loud[0] / sfx.SR, 4), round((loud[-1] + 1) / sfx.SR, 4)) if len(loud) else (0.0, x.shape[-1] / sfx.SR)
 
 
 def offset_s(align: str, seconds: float, peak_s: float) -> float:
@@ -66,7 +86,7 @@ def render_cues(placed: list[PlacedCue], assets: dict, cache_dir: Path, bpm: flo
         x = sfx.read_wav(wav)
         start = p.t - offset_s(p.cue.align, facts["seconds"], facts["peak_s"])
         out.append(BusCue(p.index, use.ref, p.t, p.cue.align, start, facts["seconds"], p.cue.gain_db, p.cue.pan,
-                          p.cue.auto, stereo(x, p.cue.pan, p.cue.gain_db)))
+                          p.cue.auto, stereo(x, p.cue.pan, p.cue.gain_db), facts["peak_s"], body_span(x)))
     return out
 
 

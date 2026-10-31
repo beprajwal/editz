@@ -572,7 +572,7 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
         if got != frames:
             raise ComposeError(f"compose video has {got} frames, the timeline {frames}")
         bed = gen / "music.m4a"
-        bus_cues = []
+        bus_cues, sfx_qa = [], None
         try:
             if p.sfx:  # v0.9: the sfx bus, mixed with the ducked bed through the same master
                 from editz import sfxbus
@@ -581,6 +581,11 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
                 audio = render_mix(track, plan.music, duration, gen / "sfx.wav", bed, cfg.compose.loudness_lufs,
                                    cfg.compose.true_peak_db, cfg.compose.audio_kbps, cfg.sfx, lift, run)
                 audio["sfx_lift_db"] = lift
+                from editz import sfxqa
+                from editz.audio import decode_bed
+                bus_np = sfxbus.mix_bus(bus_cues, duration) * 10 ** (cfg.sfx.level_db / 20)
+                sfx_qa = sfxqa.check(bus_cues, bus_np, decode_bed(track, plan.music, duration, audio["bed_gain_db"],
+                                                                  run), duration)
             else:
                 audio = render_bed(track, plan.music, duration, bed, cfg.compose.loudness_lufs,
                                    cfg.compose.true_peak_db, cfg.compose.audio_kbps, run)
@@ -655,7 +660,7 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
                       "draft_true_peak": measured["true_peak"],
                       "short_by_s": round(max(0.0, plan.music.start_s + duration - info.duration_s), 3)},
             **({"sfx": {"bus": "sfx.wav", "config": cfg.sfx.model_dump(mode="json"),
-                        "cues": [c.report() for c in bus_cues]}} if bus_cues else {}),
+                        "cues": [c.report() for c in bus_cues], "qa": sfx_qa}} if bus_cues else {}),
             "platforms": names, "safe_rect": [rect.x0, rect.y0, rect.x1, rect.y1],
             "fits": {n: duration <= cfg.platforms[n].max_duration_s for n in names},
             "captions": captions.items if captions else [],

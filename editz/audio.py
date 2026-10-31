@@ -198,6 +198,19 @@ def render_mix(track: Path, music: MusicCue, duration_s: float, bus: Path, out: 
     return {**report, "bed_lufs_in": round(bed_in, 2), "bed_gain_db": round(bed_gain, 3)}
 
 
+def decode_bed(track: Path, music: MusicCue, duration_s: float, gain_db: float,
+               run: BytesRunner = run_bytes) -> "np.ndarray":
+    """The bed as it enters the mix (48 kHz stereo float, at its mix gain, before ducking): what the sfx QA
+    compares the cues against."""
+    import numpy as np
+    cmd = _ff("-i", str(track), "-vn", "-af", f"{bed_filter(music, duration_s)},aresample={SAMPLE_RATE},"
+              f"aformat=sample_fmts=flt:channel_layouts=stereo,volume={gain_db:.3f}dB", "-f", "f32le", "-")
+    code, out, err = run(cmd, TIMEOUT, None)
+    if code != 0:
+        raise AudioError(f"ffmpeg failed (exit {code}): {err.strip()[-600:]}")
+    return np.frombuffer(out, dtype="<f4").reshape(-1, 2).T.astype(np.float64)
+
+
 def render_stem(bus: Path, out: Path, gain_db: float, true_peak_db: float, kbps: int, cfg, lift_db: float = 0.0,
                 run: BytesRunner = run_bytes, duration_s: float | None = None) -> dict:
     """The sfx bus alone, at the level it has in the mix (the master's gain), under the same true-peak limiter:

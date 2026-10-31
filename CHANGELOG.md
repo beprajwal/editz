@@ -21,6 +21,9 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
 - **Auto-sfx (#93).** `[sfx] auto = "subtle" | "bold" | "off"` (default subtle) adds whooshes on non-cut
   transitions, risers into speed-ramp ends and impacts on flashes and drops to `plan.expanded.json`; authored
   cues replace them.
+- **Audio QA (#95).** compose.json reports each cue's short-term loudness against the music (BS.1770, 3 s) and
+  the bus's loudest moment; a cue more than 6 LU over the music or two cues overlapping by more than half become
+  automatic QA issues. The checkpoint-2 page plays the sfx stem with its cue table.
 
 ## [0.7.0] - 2026-10-20
 
