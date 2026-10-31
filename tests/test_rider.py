@@ -96,12 +96,12 @@ def test_a_vehicle_mount_counts_the_bikes_own_bars_as_ego():
 
 
 def test_fit_formats_turns_a_wide_diagonal_back_towards_forward():
-    """The acceptance run's c06: a 28-degree right diagonal passes in 9:16 but its 16:9 sees the arm at any fov."""
+    """The acceptance run's c06: a right diagonal passes in 9:16 but its 16:9 sees the arm at any fov."""
     from editz.rider import fit_formats
     cfg = Config()
     h = turning(rate=0.0, start=-40.0)
-    diag = path([Keyframe(t=0.0, yaw=-12, pitch=6, fov=60), Keyframe(t=2.3, yaw=-12, pitch=2, fov=60)])
+    diag = path([Keyframe(t=0.0, yaw=-18, pitch=8, fov=55), Keyframe(t=2.3, yaw=-18, pitch=8, fov=55)])
     assert rider_problems("c06", diag, 0.0, 2.3, h, ["9:16"], cfg) == []
     fitted = fit_formats("c06", diag, 0.0, 2.3, h, ["9:16", "16:9"], cfg)
     assert rider_problems("c06", fitted, 0.0, 2.3, h, ["9:16", "16:9"], cfg) == []
-    assert fitted.keyframes == diag.keyframes and -40 < fitted.overrides["16:9"][0].yaw < -12
+    assert fitted.keyframes == diag.keyframes and -40 < fitted.overrides["16:9"][0].yaw < -18

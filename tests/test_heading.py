@@ -86,12 +86,13 @@ def test_yaw_from_imu_integrates_about_gravity():
 
 def test_rider_share_forward_clear_back_full():
     w, h = 1080, 1920
-    assert hd.rider_share(30, -20, 62, w, h, forward=30) == 0
+    assert hd.rider_share(30, -10, 62, w, h, forward=30) == 0
+    assert 0 < hd.rider_share(30, -40, 62, w, h, forward=30) < 0.3  # looking down over the tank: the knees
     assert hd.rider_share(210, -10, 62, w, h, forward=30) == 1
     assert hd.rider_share(30 + 90, 0, 62, w, h, forward=30) > 0.5  # the arm
     # uncertainty: the worst of forward +- u
-    assert hd.rider_share(30 + 20, -20, 62, w, h, forward=30, uncertainty=25) > hd.rider_share(
-        30 + 20, -20, 62, w, h, forward=30)
+    assert hd.rider_share(30 + 20, -5, 62, w, h, forward=30, uncertainty=25) > hd.rider_share(
+        30 + 20, -5, 62, w, h, forward=30)
 
 
 def test_uncertainty_grows_in_fast_turns():
