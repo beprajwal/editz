@@ -8,8 +8,15 @@ graph, so the clip's own chain is rendered in steps instead, in stack order:
                   → Tier 1 entries up to the next Tier 2 entry (ffmpeg) → ...
 
 and compose then takes the result as an already timed input (identity timing) with the Tier 1 entries after the
-last Tier 2 entry in its graph as usual. Intermediates are lossless (x264 qp 0). Tier 2 transitions and whole-reel
-filters are not rendered in reels yet; the Crafter never places one there, and compose refuses a plan that does.
+last Tier 2 entry in its graph as usual. Intermediates are lossless (x264 qp 0).
+
+Transitions (#114): compose's join graph splits each transition span into [xa<i>] (the outgoing tail) and [xb<i>]
+(the incoming head), `d` frames each, and expects [xf<i>] back. For a Tier 2 transition a first pass renders the
+same graph with those two spans as extra lossless outputs; the sandbox turns them into the `d`-frame span, which
+the final pass reads as one more input in place of [xf<i>]. Whole-reel filters: compose renders the video with
+the Tier 1 filters before the first Tier 2 one, then each later step (sandbox, or ffmpeg for Tier 1 filters in
+between) runs over the whole video, and the result is re-encoded with compose's own settings. Every step keeps the
+frame count and rate, so the audio built afterwards stays in sync.
 """
 from __future__ import annotations
 
@@ -119,3 +126,121 @@ def tier2_cost(asset):
     cost = asset.manifest.cost
     return CostEstimate(cost_class=4, est_ms_per_frame_1080=cost.est_ms_per_frame_1080,
                         measured_ms_per_frame_1080=max(measured) if measured else cost.measured_ms_per_frame_1080)
+
+
+def pending_transition(i: int) -> tuple[str, ...]:
+    """A frame-exact stand-in for a Tier 2 transition's [xf<i>] (replaced before the final pass)."""
+    return (f"[xa{i}][xb{i}]blend=all_expr=A[xf{i}]",)
+
+
+def _span_lines(i: int) -> tuple[str, ...]:
+    return (f"[xa{i}]split[xa{i}s][xa{i}p]", f"[xb{i}]split[xb{i}s][xb{i}p]",
+            f"[xa{i}p][xb{i}p]blend=all_expr=A[xf{i}]")
+
+
+def _input_lines(i: int, index: int, fps: Fraction) -> tuple[str, ...]:
+    rate = f"{fps.numerator}/{fps.denominator}"
+    return (f"[{index}:v]settb={fps.denominator}/{fps.numerator},setpts=N/({rate}*TB)[xf{i}]",
+            f"[xa{i}]nullsink", f"[xb{i}]nullsink")
+
+
+def render_transitions(trs, jobs: dict, graph_for, clip_files: list[Path], *, fps: Fraction, width: int,
+                       height: int, assets, work: Path, cache_dir: Path, fx_cfg, cli: str, beats_reel, starts,
+                       run=run_bytes, sandbox_run=None):
+    """Render every Tier 2 transition span in the sandbox. graph_for(trs) builds compose's video graph.
+    Returns (inputs, trs) for the final pass: the clip files plus one rendered span per Tier 2 transition."""
+    from editz.tier2.runner import FxJob, render_video
+    from editz.tier2.sandbox import default_run
+    work.mkdir(parents=True, exist_ok=True)
+    probe = [replace(r, graph=_span_lines(r.clip)) if r.clip in jobs else r for r in trs]
+    outputs = []
+    for i in sorted(jobs):
+        outputs += [(f"[xa{i}s]", work / f"xa{i}.mp4"), (f"[xb{i}s]", work / f"xb{i}.mp4")]
+    rate = f"{fps.numerator}/{fps.denominator}"
+    cmd = ["ffmpeg", "-hide_banner", "-nostdin", "-loglevel", "error", "-y",
+           *[a for c in clip_files for a in ("-i", str(c))], "-filter_complex_threads", "1",
+           "-filter_complex", graph_for(probe), "-map", "[v]", "-f", "null", "-"]
+    for label, path in outputs:
+        cmd += ["-map", label, "-an", "-r", rate, "-c:v", "libx264", "-preset", "ultrafast", "-qp", "0",
+                "-pix_fmt", "yuv420p", str(path)]
+    code, _, err = run(cmd, STEP_TIMEOUT, None)
+    if code != 0:
+        raise ValueError(f"Tier 2 transition span pass failed ({code}): {err.strip()[-300:]}")
+    inputs, final = list(clip_files), []
+    for r in trs:
+        if r.clip not in jobs:
+            final.append(r)
+            continue
+        job = jobs[r.clip]
+        asset = assets[job["use"].ref]
+        span = work / f"xf{r.clip}.mp4"
+        spec = FxJob(kind="transition", code=asset.payload()["processor.py"],
+                     params=resolve_params(asset.manifest.params, job["use"].params), fps=fps,
+                     seed=job["context"].seed, beats=tuple(beats_reel),
+                     clip_start_s=float(Fraction(starts[r.clip] - r.half) / fps))
+        render_video(spec, [work / f"xa{r.clip}.mp4", work / f"xb{r.clip}.mp4"], span, width=width, height=height,
+                     frames=r.frames, fx=fx_cfg, cli=cli, asset_sha256=asset.manifest.content_sha256,
+                     cache_dir=cache_dir, repeat=False, timeout=fx_cfg.reel_timeout_s,
+                     run=sandbox_run or default_run)
+        final.append(replace(r, graph=_input_lines(r.clip, len(inputs), fps)))
+        inputs.append(span)
+    return inputs, final
+
+
+def split_filters(filters, assets):
+    """(Tier 1 filters compose renders in its graph, the steps after them) for the reel-level filter list."""
+    marks = [j for j, use in enumerate(filters) if is_tier2(assets[use.ref])]
+    if not marks:
+        return list(filters), []
+    for j in marks:
+        if filters[j].keyframes:
+            raise ValueError(f"{filters[j].ref}: Tier 2 parameters cannot be keyframed")
+    steps, run_ = [], []
+    for use in filters[marks[0]:]:
+        if is_tier2(assets[use.ref]):
+            if run_:
+                steps.append(("tier1", run_))
+                run_ = []
+            steps.append(("tier2", use))
+        else:
+            run_.append(use)
+    if run_:
+        steps.append(("tier1", run_))
+    return list(filters[:marks[0]]), steps
+
+
+def post_filters(video: Path, steps, context, *, frames: int, fps: Fraction, assets, work: Path, cache_dir: Path,
+                 fx_cfg, cli: str, beats_reel, encode: list[str], caps=None, coefficients=None, run=run_bytes,
+                 sandbox_run=None) -> None:
+    """Run the reel-level steps after the first Tier 2 filter over the whole composed video, then put the result
+    back in place of `video`, re-encoded with compose's settings (`encode`), at the same frame count and rate."""
+    from editz.assetlib.rendering import compile_program
+    from editz.tier2.runner import FxJob, render_video
+    from editz.tier2.sandbox import default_run
+    work.mkdir(parents=True, exist_ok=True)
+    current = video
+    rate = f"{fps.numerator}/{fps.denominator}"
+    for n, (step, item) in enumerate(steps, 1):
+        out = work / f"reel-{n}.mp4"
+        if step == "tier2":
+            asset = assets[item.ref]
+            spec = FxJob(kind="filter", code=asset.payload()["processor.py"],
+                         params=resolve_params(asset.manifest.params, item.params), fps=fps, seed=context.seed,
+                         beats=tuple(beats_reel))
+            render_video(spec, [current], out, width=context.width, height=context.height, frames=frames, fx=fx_cfg,
+                         cli=cli, asset_sha256=asset.manifest.content_sha256, cache_dir=cache_dir, repeat=False,
+                         timeout=fx_cfg.reel_timeout_s, run=sandbox_run or default_run)
+        else:
+            lines = [f"[0:v]settb={fps.denominator}/{fps.numerator},setpts=N/({rate}*TB)[pf0]"]
+            for k, use in enumerate(item):
+                lines += compile_program(assets[use.ref], use, context, [f"pf{k}"],
+                                         f"pf{k + 1}" if k + 1 < len(item) else "pv", f"prf{n}_{k}", caps=caps,
+                                         whole_reel=True, coefficients=coefficients)
+            _ffmpeg_pass(current, ";".join(lines), "pv", fps, frames, out, run)
+        current = out
+    final = work / "reel-final.mp4"
+    cmd = ffmpeg_argv("-i", str(current), "-an", "-frames:v", str(frames), "-r", rate, *encode, str(final))
+    code, _, err = run(cmd, STEP_TIMEOUT, None)
+    if code != 0 or not final.is_file():
+        raise ValueError(f"re-encoding the Tier 2 filtered reel failed ({code}): {err.strip()[-300:]}")
+    final.replace(video)

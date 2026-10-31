@@ -123,16 +123,23 @@ def process(frames, ctx):  # effect / filter; a transition defines transition(a,
 
 ## Tier 2 in a reel
 
-A Tier 2 **effect or filter in a clip's effect stack** is rendered at the output size before compose (in
-`editz/tier2/reel.py`):
+Every placement renders at the output size, keeps the frame count and rate exact (so the music, sfx and captions
+built afterwards stay in sync) and is cached in `projects/<p>/cache/tier2/`. The cache key is the asset hash, the
+params, the input clip's stamp and the geometry. The code is in `editz/tier2/reel.py`.
 
-1. The clip's timing, its native effects and any Tier 1 stack entries before the Tier 2 entry go through ffmpeg.
-2. The Tier 2 entry goes through the sandbox, streamed in 48-frame chunks.
-3. Any Tier 1 entries after it stay in compose's graph.
+- **A clip effect or filter (in `effects.stack`).** The clip goes through three steps:
+  1. Its timing, its native effects and any Tier 1 stack entries before the Tier 2 entry go through ffmpeg.
+  2. The Tier 2 entry runs in the sandbox, streamed in 48-frame chunks.
+  3. Any Tier 1 entries after it stay in compose's graph.
+- **A transition.** Compose's join graph cuts the outgoing tail and the incoming head, `d` frames each. A first pass
+  renders those two spans as extra outputs. The sandbox's `transition(a, b, ctx)` turns them into the `d`-frame
+  span, which the final pass reads in place of the xfade. `ctx.clip_start_s` is the span's start in reel time.
+- **A whole-reel filter.** Compose renders the video with the Tier 1 filters that come before the first Tier 2
+  filter. The remaining filters then run in order over the whole video: the sandbox for Tier 2 ones, ffmpeg for
+  Tier 1 ones. The result is re-encoded with compose's settings. A 30 s 1080×1920 reel needs about 6 GB of
+  temporary chunks under `~/.cache/editz/fx`.
 
-Renders are cached in `projects/<p>/cache/tier2/`, keyed by the asset hash, params, the input clip's stamp and the
-geometry. Tier 2 **transitions and whole-reel filters** are not rendered in reels yet. They work in previews and in
-the library, the Crafter never places one in a reel, and compose refuses a plan that does.
+Tier 2 parameters cannot be keyframed in a plan.
 
 **Cost at full size (#115).** G9 measures cost at 540×960 and scales the result to 1080×1920. That scaling underestimates processors whose kernels grow with the frame, such as a blur radius in `px@1080`, so validation also runs the costliest sample on 12 frames at 1080×1920. Every G9 sample is then held to whichever measurement is larger. The v0.10 demo effect measured 20–25 ms scaled but 49.7 ms at full size, so it now fails against the 40 ms effect cap.
 

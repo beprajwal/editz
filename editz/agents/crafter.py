@@ -348,9 +348,8 @@ def _compatible(plan, request, asset):
         if use.ref != f"new:{request.id}":
             continue
         resolve_params(asset.manifest.params, use.params)
-        if asset.manifest.tier == 2 and (not location.startswith("clip:") or ":effect:" not in location
-                                         or use.keyframes):
-            raise LibraryError(f"{location}: a reel takes Tier 2 assets only as unkeyframed clip effects/filters")
+        if asset.manifest.tier == 2 and use.keyframes:
+            raise LibraryError(f"{location}: Tier 2 parameters cannot be keyframed")
         for keyframe in use.keyframes:
             resolve_params(asset.manifest.params, keyframe.params)
             if any(not asset.manifest.params[name].animatable for name in keyframe.params):
