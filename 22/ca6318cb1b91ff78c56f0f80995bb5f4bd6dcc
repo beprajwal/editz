@@ -1,0 +1,31 @@
+config.toml
+  s_e84bd860941f2b::t_4ae26852e37ed8 232
+editz/compose.py
+  s_e84bd860941f2b::t_102fd77222d1c5 24,614-620,627-628
+editz/config.py
+  s_e84bd860941f2b::t_42b7531ec2e926 478
+editz/tier2/runner.py
+  s_e84bd860941f2b::t_f3e87a40c3dbaa 449,471,476-507
+editz/tier2/sandbox.py
+  s_e84bd860941f2b::t_7d823cf7673c1b 165,186-203
+tests/tier2/test_tier2_reel.py
+  s_e84bd860941f2b::t_482321ceb6301f 178-196
+tests/tier2/test_tier2_runner.py
+  s_e84bd860941f2b::t_d3560cdfe204f7 209-246
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "22ca6318cb1b91ff78c56f0f80995bb5f4bd6dcc",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
