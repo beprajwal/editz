@@ -1,0 +1,69 @@
+editz/heading.py
+  s_e84bd860941f2b::t_f3c71d8fa0cf75 196-201
+  s_e84bd860941f2b::t_82058ba8d7e0cc 211-212,214-218
+  s_e84bd860941f2b::t_6f4ef9e28f98c2 1-51,53-195,202-210,213,219-320
+  s_e84bd860941f2b::t_45ebd182f2c3e9 52,321-345
+editz/rider.py
+  s_e84bd860941f2b::t_d25b4bb1bd05a8 1-87
+  s_e84bd860941f2b::t_f30328ede9da69 88-91
+tests/test_heading.py
+  s_e84bd860941f2b::t_cf0499a2d82ef3 1-109
+tests/test_rider.py
+  s_e84bd860941f2b::t_9a654506282459 1-63
+.claude/agents/editz-cameraman.md
+  s_e84bd860941f2b::t_fc80bef8a12a1c 64-67,75-80
+.claude/agents/editz-qa.md
+  s_e84bd860941f2b::t_b23e6190cb9f81 76-77
+.codex/agents/editz-cameraman.toml
+  s_e84bd860941f2b::t_811d0cd67e7410 62-65,73-78
+.codex/agents/editz-qa.toml
+  s_e84bd860941f2b::t_4c23bf003dff23 74-75
+CHANGELOG.md
+  s_e84bd860941f2b::t_8e7e997d70afd4 7,87-95,97-99
+README.md
+  s_e84bd860941f2b::t_554040a24ec50f 223-241
+config.toml
+  s_e84bd860941f2b::t_b2460c88603adf 108-113
+editz/agents/cameraman.py
+  s_e84bd860941f2b::t_0cec7a5bc82aa9 11-17,34,36,56-58,62,65,79-85,87,97-98,116-124,131-138,162-165,179-181,191
+editz/agents/orchestrator.py
+  s_e84bd860941f2b::t_b58627b72925ad 49,87-90,126,660-670,674,764-765,810-826
+editz/agents/prompts/cameraman.md
+  s_e84bd860941f2b::t_46aa332767374f 17-20,28-33
+editz/agents/prompts/qa.md
+  s_e84bd860941f2b::t_9179ce37a847ed 19-20
+editz/agents/qa.py
+  s_e84bd860941f2b::t_1566c35072464a 22,24-26,92-112,180
+editz/agents/schemas.py
+  s_e84bd860941f2b::t_07dcf27fce12b4 116-118,143-145
+editz/agents/variety.py
+  s_e84bd860941f2b::t_928edc196775e4 24,50-52,77,79-81,109-112,126-129,131,135-136,138-141
+editz/cli.py
+  s_e84bd860941f2b::t_f5d1977e4b1a10 509-530
+editz/config.py
+  s_e84bd860941f2b::t_d056497dee9da1 286-296,518
+tests/snapshots/agents/cameraman.txt
+  s_e84bd860941f2b::t_ea255af70b224a 44-47,55-60
+tests/snapshots/agents/qa.txt
+  s_e84bd860941f2b::t_d65bf4c1170165 46-47
+tests/test_agents_cameraman.py
+  s_e84bd860941f2b::t_16614843afb002 67-134
+tests/test_agents_e2e.py
+  s_e84bd860941f2b::t_40dcb9f0fcd816 332-348
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "13e4ff09211c529f7f0ab0a19677af2b4e0f681e",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
