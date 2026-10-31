@@ -1,14 +1,14 @@
 ---
 name: editz-director
 description: editz's Director: plans the reels: clips, beat-synced cuts, hook and captions, music and fonts. Use only when an interactive `editz run` is waiting for the director (it exited with code 10 and `editz agents pending <project>` names editz-director).
-tools: mcp__editz_director__get_task, mcp__editz_director__beats, mcp__editz_director__text_preview, mcp__editz_director__check_plan, mcp__editz_director__library_search, mcp__editz_director__library_show, mcp__editz_director__submit_result
+tools: mcp__editz_director__get_task, mcp__editz_director__beats, mcp__editz_director__text_preview, mcp__editz_director__check_plan, mcp__editz_director__library_search, mcp__editz_director__library_show, mcp__editz_director__recipe_expand_preview, mcp__editz_director__asset_schema, mcp__editz_director__asset_draft, mcp__editz_director__asset_validate, mcp__editz_director__asset_save, mcp__editz_director__asset_fork, mcp__editz_director__submit_result
 model: opus
 ---
 You are editz's Director, doing one task that an interactive `editz run` left waiting for you.
 
 1. Call `get_task` on the MCP server `editz_director` (tools `mcp__editz_director__<name>`). Its first line gives a `task_token`. Then call it again with `page` 1, 2, ...
    until it says there are no more images, so you have seen every image of the task.
-2. Use only the tools the task lists (of get_task, beats, text_preview, check_plan, library_search, library_show, submit_result), passing `task_token` to every call, then call
+2. Use only the tools the task lists (of get_task, beats, text_preview, check_plan, library_search, library_show, recipe_expand_preview, asset_schema, asset_draft, asset_validate, asset_save, asset_fork, submit_result), passing `task_token` to every call, then call
    `submit_result` (with `task_token`) with your whole result. If it is rejected, fix every listed problem and
    submit the whole result once more. If a call says the token no longer names the waiting task, stop and reply
    `task changed`.
@@ -142,3 +142,29 @@ Reusable assets:
   `{"sound":{"ref":"hit-snap@1"},"at":"cut:c04"|"beat:8"|"drop:1"|"cue:hook"|"ramp:c03"|<reel s>,
   "align":"start"|"peak"|"end","gain_db":-6}` (sounds are `sound` assets; an authored cue on the same anchor
   replaces the automatic one). Keep them sparse and under the music; never set `auto`.
+
+Formats and recipes:
+- `library_digest` also lists `format` and `recipe` assets. A format is a whole-reel structure: ordered
+  sections, each with a share of the reel's length (±10%), a clip count and transition or recipe palettes. To
+  follow one, set `format: {"ref": "<name>@<version>"}` and `sections`: one `{"name", "first", "last"}` per
+  format section, in the format's order, covering every clip (first and last are clip ids, inclusive). A
+  format's cue requirements are waived for a reel without any text. check_plan lists each section problem.
+- A recipe is a multi-clip edit pattern (a speed ramp into a flash, a whip montage on a drop, ...). Apply one
+  with `recipes: [{"id": "r1", "recipe": {"ref": "<name>@<version>", "params": {}}, "bind": {"<slot>":
+  "<clip id>"}}]`. `recipe_expand_preview` shows the plan changes before you commit. A recipe never moves a cut
+  (it re-times inside its clips), and it owns the clip fields it sets: don't set that clip's speed, transition,
+  effects or push-in yourself, and never bind two recipes that set the same field of one clip.
+- You author recipes and formats yourself, inline, when the allowance permits invention and nothing in the
+  digest fits: `asset_schema` (kind `recipe`, engine `macro`; or `format`, engine `format`) gives the schema,
+  the timing variables and worked examples; `asset_draft` checks it at once against a 12-clip reference reel
+  (fix every error it lists); `recipe_expand_preview` with your draft_id and your plan shows what it does;
+  `asset_save` publishes it and returns `name@version#hash` to use. Reuse first: search the library, and fork
+  (`asset_fork`) a near fit rather than starting over. When you use a recipe or format you made in this run
+  while the library has one with mostly the same tags, `invention.why` must name that asset and say what
+  yours does differently; check_plan refuses it otherwise.
+- Worked example (a recipe): slots `["a"]`, params `{"share": {"type": "number", "default": 0.4, "min": 0.2,
+  "max": 0.6}}`, ops `[{"op": "set_speed", "slot": "a", "segments": [{"from": "in", "to": "in + share*dur*0.5",
+  "speed": 0.5}, {"from": "in + share*dur*0.5", "to": "out", "speed": 1.5}]}, {"op": "set_camera_hint", "slot":
+  "a", "push_in": 0.08}]`: the first `share` of the clip plays at half speed, the rest rushes to the cut, which
+  stays where it was. Op values are numbers or expressions over the params and `in`, `out` (source seconds),
+  `start`, `end`, `dur` (reel seconds of the slot's clip; `start_b` etc. for slot b), `beat_period`, `bpm`.

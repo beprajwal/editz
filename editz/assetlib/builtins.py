@@ -23,10 +23,10 @@ def _sound_specs() -> dict[str, dict]:
 
 
 SOUNDS = tuple(_sound_specs())
-NATIVE_NAMES = frozenset((*TRANSITIONS, *EFFECTS, *SOUNDS))  # package seeds without dependencies
-MACRO_NAMES = frozenset((*RECIPES, *FORMATS))
 TEXT_STYLES = tuple(f"text-{name}" for name in ("pop", "slide", "fade", "typewriter", "words", "bounce", "mask"))
-BUILTIN_NAMES = NATIVE_NAMES | MACRO_NAMES | frozenset(TEXT_STYLES)
+NATIVE_NAMES = frozenset((*TRANSITIONS, *EFFECTS, *SOUNDS, *TEXT_STYLES))  # package seeds without dependencies
+MACRO_NAMES = frozenset((*RECIPES, *FORMATS))
+BUILTIN_NAMES = NATIVE_NAMES | MACRO_NAMES
 
 
 def _sound_asset(name: str) -> tuple[Manifest, dict[str, bytes]]:
