@@ -72,5 +72,8 @@ def test_fit_formats_narrows_only_the_format_that_shows_the_rider():
     assert fitted.keyframes == shared.keyframes and set(fitted.overrides) == {"16:9"}
     assert fitted.overrides["16:9"][0].fov < 62
     assert rider_problems("c1", fitted, 0.0, 3.0, h, ["9:16", "16:9"], cfg) == []
-    own = path(shared.keyframes, {"16:9": [Keyframe(t=0.0, yaw=0, pitch=-15, fov=62)]})
-    assert fit_formats("c1", own, 0.0, 3.0, h, ["9:16", "16:9"], cfg).overrides == own.overrides  # theirs stays
+    own = path(shared.keyframes, {"16:9": [Keyframe(t=0.0, yaw=0, pitch=-25, fov=62)]})
+    narrowed = fit_formats("c1", own, 0.0, 3.0, h, ["9:16", "16:9"], cfg).overrides["16:9"]
+    assert narrowed[0].pitch == -25 and narrowed[0].fov < 62  # its own override, narrowed
+    fine = path(shared.keyframes, {"16:9": [Keyframe(t=0.0, yaw=0, pitch=-15, fov=30)]})
+    assert fit_formats("c1", fine, 0.0, 3.0, h, ["9:16", "16:9"], cfg).overrides == fine.overrides

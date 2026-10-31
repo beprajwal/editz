@@ -24,7 +24,7 @@ from editz.views import wrap_yaw
 BAKE_STEP_S = 0.25  # baked keyframes every quarter second (plus the agent's own times)
 FORWARD_TAU_S = 0.6  # the measured forward is smoothed this much before a view follows it
 SAMPLES = 8  # moments sampled per clip and format for the rider share
-NARROWING = (0.9, 0.8, 0.7, 0.6, 0.5)  # fov factors fit_formats tries for a format that shows the rider
+NARROWING = (0.9, 0.8, 0.7, 0.6, 0.5, 0.4)  # fov factors fit_formats tries for a format that shows the rider
 
 
 def rider_mode(cfg: Config, headings: dict[str, Heading | None]) -> bool:
@@ -101,14 +101,15 @@ def rider_problems(clip: str, path: CameraPath, t0: float, t1: float, heading: H
 
 def fit_formats(clip: str, path: CameraPath, t0: float, t1: float, heading: Heading, formats: list[str],
                 cfg: Config) -> CameraPath:
-    """Give each other format that shows the rider (and has no overrides of its own) the shared keyframes with
+    """Narrow each other format that shows the rider: its keyframes (its own overrides, else the shared ones) with
     the widest narrower fov that keeps the rider out. A format no narrowing fixes is left for the check to report."""
     overrides = dict(path.overrides)
     for aspect in formats[1:]:
-        if aspect in overrides or not rider_problems(clip, path, t0, t1, heading, [aspect], cfg):
+        if not rider_problems(clip, path, t0, t1, heading, [aspect], cfg):
             continue
+        base = overrides.get(aspect, path.keyframes)
         for k in NARROWING:
-            kfs = [kf.model_copy(update={"fov": round(max(20.0, kf.fov * k), 2)}) for kf in path.keyframes]
+            kfs = [kf.model_copy(update={"fov": round(max(20.0, kf.fov * k), 2)}) for kf in base]
             trial = path.model_copy(update={"overrides": {**overrides, aspect: kfs}})
             if not rider_problems(clip, trial, t0, t1, heading, [aspect], cfg):
                 overrides[aspect] = kfs
