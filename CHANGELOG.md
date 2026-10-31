@@ -51,12 +51,21 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
   renders such clips through a second (stereographic) v360 mixed by sendcmd; the stereographic view converges
   on the flat view's direction and centre scale before a short crossfade. Clips without a planet keep their
   reframe fingerprints and render exactly as before.
+- **Seeded recipes (#85).** `speed-ramp-reveal`, `match-cut-on-lean` (a whip with horizon-roll hints for the
+  Cameraman), `tiny-planet-intro` (the little-planet primitive) and `beat-drop-whip-montage`, each validated
+  on the reference reel with a golden expansion (`tests/golden/recipes/`). `set_camera_hint` gains `roll` and
+  `planet`. Stitching, tracking and the Cameraman work on the expanded plan, so a re-timed clip is stitched in full.
 - **Text styles (#88).** `CueStyle.animation` accepts a `text-style` asset ref. A text style is a whitelisted
   ASS override-tag program (≤ 12 keyframes of `\fscx \fscy \frz \frx \fry \alpha \1a-\4a \blur \bord
   \shad \fsp`, plus `move`, `clip` and `org` relative to the text block, per line or per word with a
   stagger) with numeric bounds; editz compiles it to `\t()` tags and never accepts free ASS text. The native
   presets are seeded as `text-pop`, `text-slide`, `text-fade`, `text-typewriter`, `text-words`,
   `text-bounce` and `text-mask`, which lower to the existing animations unchanged.
+- **Graphic templates v2 (#87).** A template's number params may be `animatable`, and its manifest may carry
+  `keyframes` (seconds after the graphic starts) that animate them; a plan graphic's own keyframes replace the
+  template's. Keyframed graphic assets render a frame sequence in previews and validation, so the contact sheet
+  shows the motion at nine fixed progress points. Templates are still sanitised raw and after every fill; SVG
+  animation elements stay forbidden.
 
 ## [0.7.0] - 2026-10-20
 

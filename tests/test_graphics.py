@@ -193,3 +193,62 @@ def test_cli_list_and_preview(tmp_path: Path, monkeypatch):
     assert png_size(out.read_bytes()) == (1920, 1080) and "location-tag" in r.output
     r = CliRunner().invoke(app, ["graphics", "preview", "location-tag", "-o", str(out)])
     assert r.exit_code == 1 and "label is required" in r.output
+
+
+GAUGE = {"version": 1, "name": "gauge", "width": 200, "height": 200,
+         "params": {"level": {"type": "number", "default": 0, "minimum": 0, "maximum": 100, "animatable": True},
+                    "colour": {"type": "colour", "default": "accent"}},
+         "keyframes": [{"t": 0.0, "params": {"level": 0}}, {"t": 0.4, "params": {"level": 100}}]}
+GAUGE_SVG = ('<svg xmlns="http://www.w3.org/2000/svg"><rect x="0" y="{{200 - level * 2}}" width="200" '
+             'height="{{max(1, level * 2)}}" fill="{{colour}}"/></svg>')
+
+
+def test_template_keyframes_animate_only_animatable_numbers(tmp_path: Path):
+    user = tmp_path / "graphics"
+    user.mkdir()
+    (user / "gauge.json").write_text(json.dumps(GAUGE))
+    (user / "gauge.svg").write_text(GAUGE_SVG)
+    for bad, why in ((dict(GAUGE, name="g2", params={**GAUGE["params"], "level": {**GAUGE["params"]["level"],
+                                                                                  "animatable": False}}), "animatable"),
+                     (dict(GAUGE, name="g3", keyframes=[{"t": 0.0, "params": {"level": 500}}]), "bounds"),
+                     (dict(GAUGE, name="g4", keyframes=[{"t": 0.5, "params": {"level": 1}},
+                                                        {"t": 0.1, "params": {"level": 2}}]), "increase"),
+                     (dict(GAUGE, name="g5", params={"c": {"type": "colour", "default": "accent",
+                                                           "animatable": True}}, keyframes=[]), "number")):
+        (user / f"{bad['name']}.json").write_text(json.dumps(bad))
+        (user / f"{bad['name']}.svg").write_text(GAUGE_SVG)
+    lib = load_library(user)
+    assert "gauge" in lib.templates
+    assert all(any(name in b and why in b for b in lib.broken)
+               for name, why in (("g2", "animatable"), ("g3", "bounds"), ("g4", "increase"), ("g5", "number")))
+
+
+def test_template_keyframes_render_a_sequence_unless_the_plan_overrides(tmp_path: Path, fonts):
+    user = tmp_path / "graphics"
+    user.mkdir()
+    (user / "gauge.json").write_text(json.dumps(GAUGE))
+    (user / "gauge.svg").write_text(GAUGE_SVG)
+    lib = load_library(user)
+    ov = render_graphic(0, graphic(template="gauge"), lib, fonts, FRAME, RECT, 10.0, tmp_path / "a", None)
+    assert len(ov.files) == 5 and ov.files[0].read_bytes() != ov.files[-1].read_bytes()
+    held = render_graphic(1, graphic(template="gauge", keyframes=[{"t": 0.0, "params": {"level": 50}}]), lib,
+                          fonts, FRAME, RECT, 10.0, tmp_path / "b", None)
+    assert len(held.files) == 1
+
+
+def test_keyframed_graphic_asset_preview_moves(tmp_path: Path):
+    from datetime import UTC, datetime
+    from editz.assetlib.canonical import canonical_json, content_sha256
+    from editz.assetlib.models import CostEstimate, Manifest, Provenance
+    from editz.fx.render import decode_video, render_asset
+    payload = {"template.json": canonical_json(GAUGE), "template.svg": GAUGE_SVG.encode()}
+    manifest = Manifest(schema_version=1, kind="graphic", name="gauge", version=1, tier=1, engine="svg",
+                        title="Gauge", description="A filling gauge", cost=CostEstimate(cost_class=1,
+                                                                                          est_ms_per_frame_1080=1.),
+                        content_sha256="0" * 64, created=datetime(2026, 10, 31, tzinfo=UTC),
+                        provenance=Provenance(origin="user"))
+    manifest = manifest.model_copy(update={"content_sha256": content_sha256(manifest, payload)})
+    rendered = render_asset(manifest, payload, tmp_path / "r")
+    from editz.fx.render import settings
+    frames = decode_video(rendered.video, settings())[0]
+    assert np.abs(frames[0].astype(int) - frames[-1].astype(int)).mean() > 1
