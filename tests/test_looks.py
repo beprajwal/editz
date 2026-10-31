@@ -54,7 +54,7 @@ def test_colour_filter_canonical_order():
     )
     assert colour_filter(colour) == (
         "format=yuv444p,eq=brightness=0:contrast=1.15:saturation=1.25:gamma=1,hue=h=8:s=1,"
-        "format=gbrp16le,colorbalance=rs=0.08:bh=-0.05:pl=1,curves=preset=vintage")
+        "format=gbrp16le,colorbalance=rs=0.08:bh=-0.05,curves=preset=vintage")
     rgb_only = Colour(curves=Curves(master=[(0, 0.05), (0.5, 0.55), (1, 1)]))
     assert colour_filter(rgb_only) == "format=gbrp16le,curves=master='0/0.05 0.5/0.55 1/1'"
 

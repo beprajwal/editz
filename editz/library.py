@@ -158,9 +158,17 @@ def load_entry(root: Path, name: str) -> Entry:
         return _read_entry(root, json_path)[0]
 
 
-def cube_path(root: Path, name: str) -> Path:
-    """The verified .cube of a library look."""
-    load_entry(root, name)
+def cube_path(root: Path, name: str, run: BytesRunner = run_bytes) -> Path:
+    """The verified .cube of a library look, re-baked first when it was baked from another colour chain than the
+    look's own today (e.g. with colorbalance's pl=1, which turned saturated skies grey)."""
+    entry = load_entry(root, name)
+    want = colour_filter(entry.look.colour) or "null"
+    if (entry.filter or "null") != want:
+        table = bake_table(want, run=run)
+        with _locked(root):
+            # _read_entry, not load_entry: its shared lock would wait for this exclusive one
+            if (_read_entry(root, entry_paths(root, name)[1])[0].filter or "null") != want:  # another process may have done it
+                _publish_locked(root, entry.look, table, want, replace=True)
     return entry_paths(root, name)[0]
 
 

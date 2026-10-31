@@ -168,3 +168,22 @@ def test_list_and_load_recover_other_names(tmp_path: Path):
     (tmp_path / "warm.cube").write_text("half-swapped")
     publish(tmp_path, Look(name="other"), _table(0.3), "null")
     assert load_entry(tmp_path, "warm") == old
+
+
+@needs_ffmpeg
+def test_a_look_baked_with_pl1_is_rebaked_on_use(tmp_path: Path):
+    """ffmpeg's colorbalance pl=1 turned saturated skies grey; such a cube is re-baked from the look's colour."""
+    from editz.looks import ColorBalance, Rgb, colour_filter
+    from editz.lut import parse_cube
+
+    colour = Colour(eq=Eq(contrast=1.12, saturation=1.15),
+                    colorbalance=ColorBalance(highlights=Rgb(r=0.02), preserve_lightness=True))
+    look = Look(name="punchy", colour=colour, created_at=NOW)
+    old = colour_filter(colour) + ":pl=1"
+    publish(tmp_path, look, _table(), old)
+    path = cube_path(tmp_path, "punchy")
+    entry = load_entry(tmp_path, "punchy")
+    assert entry.filter == colour_filter(colour) and "pl=1" not in entry.filter
+    table = parse_cube(path.read_text())
+    sky = table[-1, table.shape[0] * 2 // 3, table.shape[0] // 3]  # blue at full scale, some green, little red
+    assert sky[2] - sky[0] > 0.3  # still blue, not grey
