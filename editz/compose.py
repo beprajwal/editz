@@ -177,11 +177,12 @@ def _sha(obj) -> str:
 
 
 def plan_digest(plan: ReelPlan) -> str:
-    """What the draft's video and music were cut from (not the text or the look): export refuses a draft whose
-    clips or music no longer match plan.json."""
+    """What the draft's video and audio were cut from (not the text or the look): export refuses a draft whose
+    clips, music or sound effects no longer match plan.json."""
     from editz.assetlib.plan import render_plan_data
     return _sha({"clips": render_plan_data(plan)["clips"], "music": plan.music.model_dump(mode="json"),
-                 **({"filters": [f.model_dump(mode="json") for f in plan.filters]} if plan.filters else {})})
+                 **({"filters": [f.model_dump(mode="json") for f in plan.filters]} if plan.filters else {}),
+                 **({"sfx": [c.model_dump(mode="json") for c in plan.sfx]} if plan.sfx else {})})
 
 
 def _file_sha(path: Path) -> str | None:

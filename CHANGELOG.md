@@ -4,6 +4,12 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
 
 ## [Unreleased]
 
+### Added
+
+- **Plan `sfx` cues and anchors (#92).** `plan.sfx` places `sound` assets at reel seconds or at anchors
+  (`cut:`, `beat:`, `downbeat:`, `drop:`, `cue:`, `ramp:`) with `align` start/peak/end, gain and pan. Anchors
+  resolve on the composed timeline (`editz.sfxcue`); authored cues replace automatic ones on the same moment.
+
 ## [0.7.0] - 2026-10-20
 
 This milestone release contains source and release notes only. The v0.5.0 standalone binaries remain the

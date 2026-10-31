@@ -62,6 +62,8 @@ def asset_uses(plan) -> Iterator[tuple[str, AssetUse, str]]:
                 yield "effect", use, f"clip:{clip.id}:effect:{i}"
     for i, use in enumerate(plan.filters):
         yield "filter", use, f"reel:filter:{i}"
+    for i, cue in enumerate(getattr(plan, "sfx", ())):
+        yield "sound", cue.sound, f"sfx:{i}"
 
 
 def check_requests(plan) -> None:
@@ -81,7 +83,7 @@ def check_requests(plan) -> None:
 def render_plan_data(plan) -> dict:
     """Keep pre-library cache identities when the new optional fields are unused."""
     data = plan.model_dump(mode="json")
-    for key in ("filters", "asset_requests", "invention"):
+    for key in ("filters", "asset_requests", "invention", "sfx"):
         if not data.get(key):
             data.pop(key, None)
     for clip in data["clips"]:
