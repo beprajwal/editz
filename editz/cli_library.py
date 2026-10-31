@@ -284,6 +284,56 @@ def migrate(project: ProjectOpt = None,
         raise _fail(str(exc)) from exc
 
 
+@library_app.command("export")
+def export_pack_cmd(out: Annotated[str, typer.Option("-o", "--out", help="The .editzpack file to write.")],
+                    kind: Annotated[list[str] | None, typer.Option("--kind", help="Only this kind (repeatable).")] = None,
+                    status: Annotated[str, typer.Option("--status", help="Comma list of statuses to export.")] =
+                    "favourite,kept",
+                    with_reviews: Annotated[bool, typer.Option("--with-reviews", help="Ship the review states.")] = False,
+                    project: ProjectOpt = None, as_json: JsonOpt = False):
+    """Write library assets into a .editzpack (no previews or validation: the importer re-renders)."""
+    from editz.assetlib.packs import export_pack
+    try:
+        _, lib = _library(project)
+        statuses = tuple(s.strip().replace("new", "unreviewed") for s in status.split(",") if s.strip())
+        result = export_pack(lib, Path(out), kinds=kind, statuses=statuses, with_reviews=with_reviews)
+        _echo(result) if as_json else typer.echo(f"wrote {result['path']}: {result['objects']} asset(s), "
+                                                 f"sha256 {result['sha256']}")
+    except (ValueError, OSError) as exc:
+        raise _fail(str(exc)) from exc
+
+
+@library_app.command("import")
+def import_pack_cmd(pack: str,
+                    dry_run: Annotated[bool, typer.Option("--dry-run", help="Check and validate; publish nothing.")] = False,
+                    allow_tier2: Annotated[bool, typer.Option("--allow-tier2", help="Also import Tier 2 assets.")] = False,
+                    allow_roles: Annotated[bool, typer.Option("--allow-roles", help="Also import dynamic roles.")] = False,
+                    with_reviews: Annotated[bool, typer.Option("--with-reviews", help="Apply the pack's review states "
+                                                               "(never favourite/kept to Tier 2 or roles).")] = False,
+                    project: ProjectOpt = None, as_json: JsonOpt = False):
+    """Import a .editzpack: guarded unzip, re-hash, re-validate and re-render locally; everything is new."""
+    from editz.assetlib.packs import default_validator, import_pack
+    try:
+        cfg, lib = _library(project)
+        result = import_pack(lib, Path(pack), validator=default_validator(cfg), allow_tier2=allow_tier2,
+                             allow_roles=allow_roles, with_reviews=with_reviews, dry_run=dry_run)
+    except (ValueError, OSError) as exc:
+        raise _fail(str(exc)) from exc
+    if as_json:
+        _echo(result)
+    else:
+        for row in result["imported"]:
+            typer.echo(f"{'would import' if dry_run else 'imported'} {row['kind']} {row['ref'] or row['name']}")
+        for line in result["skipped"]:
+            typer.echo(f"skipped {line}")
+        for line in result["failed"]:
+            typer.echo(f"failed {line}")
+        for line in result.get("reviews", []):
+            typer.echo(f"review {line}")
+    if result["failed"]:
+        raise typer.Exit(1)
+
+
 @app.command("expand")
 def expand(project_name: str, reel: Annotated[int, typer.Option("--reel", min=1)] = 1):
     """Resolve the authored plan and save immutable asset pins and provenance."""
