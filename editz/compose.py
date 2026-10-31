@@ -72,6 +72,30 @@ class PlanProblem(ComposeError):
     target loudness, text that doesn't fit): the fix is a different plan, not a re-run."""
 
 
+def _tier2_clips(project: Project, p, cfg: Config, clip_files: list[Path], work: Path, run) -> tuple[list, list]:
+    """Pre-render the clips whose effect stacks hold Tier 2 entries (editz.tier2.reel); the others are untouched."""
+    from editz.config import library_root
+    from editz.fx.cost import coefficients_for
+    from editz.tier2 import sandbox
+    from editz.tier2.reel import identity_timing, prerender_clip
+    status = sandbox.tier2_status(cfg.fx)
+    if not status.available:
+        raise ComposeError(f"asset rendering: {status.line()}")
+    files, timings = list(clip_files), list(p.timings)
+    coefficients = coefficients_for(library_root(cfg), project.root / "library")
+    for i, job in sorted(p.tier2["clips"].items()):
+        try:
+            files[i] = prerender_clip(i, clip_files[i], p.timings[i], job["split"], p.assets, job["context"],
+                                      work=work, cache_dir=project.root / "cache" / "tier2", fx_cfg=cfg.fx,
+                                      cli=status.cli, start_s=job["start_s"], beats_reel=p.tier2["beats"],
+                                      bpm=p.tier2["bpm"], salt=job["salt"], caps=cfg.library.cost,
+                                      coefficients=coefficients, run=run)
+        except (ValueError, OSError) as e:
+            raise ComposeError(f"asset rendering: clip {p.plan.clips[i].id}: {e}") from e
+        timings[i] = identity_timing(p.timings[i])
+    return files, timings
+
+
 def reel_fps(plan: ReelPlan, inputs) -> Fraction:
     """The draft's frame rate: the plan's, else the footage's own, exactly (30000/1001 stays 30000/1001);
     every clip must share it."""
@@ -338,6 +362,7 @@ class Prepared:
     filters: list = None
     assets: dict = None
     asset_cost: dict = None
+    tier2: dict = None  # clip index -> what to pre-render in the sandbox (editz.tier2.reel), plus the beat grid
 
 
 def prepare(project: Project, reel: int, cfg: Config, mode: str | Point | None = None, no_text: bool = False,
@@ -391,6 +416,7 @@ def prepare(project: Project, reel: int, cfg: Config, mode: str | Point | None =
           for i, (c, t) in enumerate(zip(plan.clips, timings))]
     filters = []
     asset_cost = None
+    tier2 = None
     if assets:
         from editz.assetlib.rendering import check_plan_cost, compile_program, effect_stack, transition_program
         from editz.fx.cost import coefficients_for
@@ -405,6 +431,12 @@ def prepare(project: Project, reel: int, cfg: Config, mode: str | Point | None =
                     for c, t in zip(plan.clips, timings)]
         try:
             coefficients = coefficients_for(library_root(cfg), project.root / "library")
+            from editz.assetlib.plan import asset_uses
+            from editz.tier2.reel import is_tier2, split_stack
+            for kind, use, where in asset_uses(plan):
+                if is_tier2(assets[use.ref]) and kind != "effect":
+                    raise ValueError(f"{where}: Tier 2 {assets[use.ref].manifest.kind}s render in previews and the "
+                                     "library only; a reel takes Tier 2 effects and filters on clips")
             for asset in assets.values():
                 if asset.manifest.constraints.needs_beats and not info.beats:
                     raise ValueError(f"{asset.ref} requires a beat grid")
@@ -418,8 +450,15 @@ def prepare(project: Project, reel: int, cfg: Config, mode: str | Point | None =
                                       contexts[r.clip].model_copy(update={"kind": "transition"}), caps=cfg.library.cost,
                                       coefficients=coefficients)
                    if r.type == "asset" else r for r in trs]
-            fx = [effect_stack(c.effects, assets, i, context, t.start_s, beats_reel, info.bpm,
-                               f"{project.name}/reel-{reel}/{c.id}", caps=cfg.library.cost, coefficients=coefficients)
+            splits = {i: split for i, c in enumerate(plan.clips) if (split := split_stack(c.effects, assets))}
+            if splits:
+                tier2 = {"clips": {i: {"split": split, "context": contexts[i], "start_s": timings[i].start_s,
+                                       "salt": f"{project.name}/reel-{reel}/{plan.clips[i].id}"}
+                                   for i, split in splits.items()},
+                         "beats": beats_reel, "bpm": info.bpm}
+            fx = [effect_stack(splits[i].suffix if i in splits else c.effects, assets, i, context, t.start_s,
+                               beats_reel, info.bpm, f"{project.name}/reel-{reel}/{c.id}", caps=cfg.library.cost,
+                               coefficients=coefficients)
                   for i, (c, t, context) in enumerate(zip(plan.clips, timings, contexts))]
             for i, use in enumerate(plan.filters):
                 context = contexts[0].model_copy(update={"kind": "filter", "frames": frames, "duration": duration,
@@ -464,7 +503,7 @@ def prepare(project: Project, reel: int, cfg: Config, mode: str | Point | None =
                "fonts": _file_sha(catalog_path(fonts_root(cfg))), "mode": mode.model_dump() if isinstance(mode, Point)
                else mode, "text": text, "platforms": names, "rect": [rect.x0, rect.y0, rect.x1, rect.y1],
                "placement": cfg.placement.model_dump(mode="json"), "tracks": track_shas, "min_contrast": cfg.text.min_contrast})
-    return Prepared(plan, camera, aspect, inputs, rgen, rmeta, size, fps, timings, frames, duration, track, info, names, beats_ok, cuts, rect, applied, look, text, video_fp, track_shas, fp, trs, fx, filters, assets, asset_cost)
+    return Prepared(plan, camera, aspect, inputs, rgen, rmeta, size, fps, timings, frames, duration, track, info, names, beats_ok, cuts, rect, applied, look, text, video_fp, track_shas, fp, trs, fx, filters, assets, asset_cost, tier2)
 
 
 def compose_current(project: Project, reel: int, cfg: Config, aspect: str, mode: str | Point | None = None) -> bool:
@@ -506,7 +545,10 @@ def run_compose(project: Project, reel: int, cfg: Config, mode: str | Point | No
     try:
         video = gen / "video.mp4"
         clip_files = [rgen / rmeta["clips"][i.clip.id]["file"] for i in inputs]
-        graph = video_graph(timings, look, p.transitions, size[0], p.effects, p.filters)
+        graph_timings = timings
+        if p.tier2:
+            clip_files, graph_timings = _tier2_clips(project, p, cfg, clip_files, gen / "tier2", run)
+        graph = video_graph(graph_timings, look, p.transitions, size[0], p.effects, p.filters)
         try:
             render_to(video, lambda t: video_cmd(clip_files, graph, t, fps, cfg), run, timeout=TIMEOUT)
             got = count_frames(video, run)

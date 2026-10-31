@@ -28,12 +28,13 @@ from editz.assetlib.store import (LibraryError, _directory, _json, _mkdir, _payl
 
 STRICT = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
 AuthorKind = Literal["transition", "effect", "filter", "look", "graphic"]
-AuthorEngine = Literal["graph", "xfade-expr", "look", "svg"]
+AuthorEngine = Literal["graph", "xfade-expr", "look", "svg", "python"]
 DraftId = Annotated[str, StringConstraints(pattern=r"^d-[0-9a-f]{32}$", strict=True)]
 RequestId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9-]{0,23}$", strict=True)]
 LEVELS = ("off", "low", "normal", "bold")
-ENGINES = {"transition": {"graph", "xfade-expr"}, "effect": {"graph"}, "filter": {"graph"},
-           "look": {"graph", "look"}, "graphic": {"svg"}}
+ENGINES = {"transition": {"graph", "xfade-expr", "python"}, "effect": {"graph", "python"},
+           "filter": {"graph", "python"}, "look": {"graph", "look"}, "graphic": {"svg"}}
+TIER2_REASON_MAX = 300
 MAX_INPUT = 2 * 1024 * 1024
 MAX_AUDIT = 16 * 1024 * 1024
 
@@ -54,6 +55,7 @@ class DraftArgs(SchemaArgs):
     title: str = Field(default="", max_length=80)
     requires: list[AssetRef] = Field(default_factory=list, max_length=32)
     constraints: Constraints = Field(default_factory=Constraints)
+    tier2_reason: str | None = Field(default=None, max_length=TIER2_REASON_MAX)
 
     @field_validator("payload")
     @classmethod
@@ -61,6 +63,13 @@ class DraftArgs(SchemaArgs):
         if len(canonical_json(value)) > MAX_INPUT:
             raise ValueError("authoring payload size cap exceeded")
         return value
+
+    @model_validator(mode="after")
+    def _tier2_reason(self):
+        if (self.engine == "python") != bool(self.tier2_reason and self.tier2_reason.strip()):
+            raise ValueError("engine python requires tier2_reason (why Tier 1 cannot express this); "
+                             "other engines must not set it")
+        return self
 
 
 class PreviewArgs(BaseModel):
@@ -140,11 +149,42 @@ class _SVG(BaseModel):
     svg: str = Field(min_length=1, max_length=1024 * 1024)
 
 
-def _source(engine, source):
+class _Python(BaseModel):
+    """A Tier 2 processor: Python source run only in the editz-fx sandbox (spec §11)."""
+    model_config = STRICT
+    code: str = Field(min_length=1, max_length=32 * 1024,
+                      description="processor.py: `API = 1` and process(frames, ctx) for effects/filters or "
+                                  "transition(a, b, ctx) for transitions")
+
+
+TIER2_GUIDE = {
+    "api": "processor.py sets API = 1 and defines process(frames, ctx) -> frames (effect/filter) or "
+           "transition(a, b, ctx) -> frames (transition). Frames are uint8 [N<=48, H, W, 3] RGB chunks, in order; "
+           "return the same shape (uint8, or finite floats that are rounded and clipped to 0..255).",
+    "ctx": {"params": "the validated params", "rng": "numpy Generator seeded per chunk: the only randomness",
+            "fps": "float", "t": "seconds per frame (array)", "progress": "0..1 over the whole clip (array)",
+            "beat_phase": "0..1 since the last beat (array)", "size": "(width, height)",
+            "state": "dict carried between chunks, <= 64 MB of numpy arrays and scalars",
+            "frame_index": "absolute frame numbers (array)", "frames": "total frames", "chunk": "chunk number"},
+    "imports": ["numpy", "cv2", "math", "functools", "itertools"],
+    "denied": "files, network, processes, introspection, dunders, eval/exec/open/getattr, np.load/save, "
+              "cv2.imread/imwrite/VideoCapture/dnn; at most 400 lines and 32 KB",
+    "determinism": "every preview runs twice in fresh sandboxes and must match bit for bit; filters must not "
+                   "depend on time or state",
+    "cost": "the measured per-frame time is scaled to 1080x1920 and held to the same caps as Tier 1; "
+            "vectorise with numpy/cv2 instead of per-pixel Python loops",
+}
+
+
+def _source(engine, source, tier2_reason=None):
     """Only runtime-selected filenames are possible, including invalid G0 drafts."""
     if engine == "svg":
         value = _SVG.model_validate(source)
         return {"template.json": canonical_json(value.template), "template.svg": value.svg.encode()}
+    if engine == "python":
+        value = _Python.model_validate(source)
+        return {"processor.py": value.code.encode(),
+                "tier2.json": canonical_json({"api": 1, "reason": tier2_reason or ""})}
     name = {"graph": "graph.json", "xfade-expr": "expr.json", "look": "look.json"}[engine]
     return {name: canonical_json(source)}
 
@@ -204,6 +244,18 @@ def _worked_examples(kind, engine):
         }.get(kind, [])
         return [example(name, description, graph(filter_name, options))
                 for name, description, filter_name, options in rows]
+    if engine == "python":
+        body = {"transition": "    p = ctx.progress[:, None, None, None]\n    return a * (1 - p) + b * p\n",
+                "effect": "    out = frames.astype(np.float32)\n    gain = 1 + 0.1 * np.sin(np.pi * ctx.progress)\n"
+                          "    return out * gain[:, None, None, None]\n",
+                "filter": "    gray = np.stack([cv2.cvtColor(f, cv2.COLOR_RGB2GRAY) for f in frames])\n"
+                          "    edges = np.stack([cv2.Canny(g, 60, 140) for g in gray])\n"
+                          "    return np.maximum(frames, edges[..., None])\n"}[kind]
+        signature = "transition(a, b, ctx)" if kind == "transition" else "process(frames, ctx)"
+        code = f"import numpy as np\nimport cv2\n\nAPI = 1\n\n\ndef {signature}:\n{body}"
+        return [{"description": "A minimal processor to copy (still needs a tier2_reason).",
+                 "draft": {"kind": kind, "engine": "python", "name": f"tier2-{kind}-example",
+                           "payload": {"code": code}, "tier2_reason": "example only"}}]
     if kind == "look" and engine == "look":
         return [example(name, description, {"name": name, "colour": colour}) for name, description, colour in [
             ("clean-look", "A restrained contrast lift baked into a static LUT.", {"eq": {"contrast": 1.05}}),
@@ -235,6 +287,10 @@ class AuthoringSession:
         self.limits = {"invention": self.invention, "assets": count, "per_kind": per_kind,
                        "drafts": min(6, self.library_config.authoring.max_drafts_per_asset),
                        "previews": min(12, self.library_config.authoring.max_previews_per_call)}
+        fx = getattr(config, "fx", None)
+        self.tier2 = bool(fx is not None and fx.enabled)
+        if self.tier2:  # only Tier 2 scopes carry the key, so sessions saved before v0.10 resume unchanged
+            self.limits["tier2"] = True
         self.provenance = provenance if isinstance(provenance, Provenance) else Provenance.model_validate(provenance or {"origin": "agent"})
         if self.provenance.origin == "builtin":
             raise LibraryError("authoring cannot claim builtin provenance")
@@ -329,6 +385,12 @@ class AuthoringSession:
             raise LibraryError(f"authoring kind {kind} is not allowed for this role")
         if engine is not None and engine not in ENGINES[kind]:
             raise LibraryError(f"unsupported {kind}/{engine} authoring engine")
+        if engine == "python" and not self.tier2:
+            raise LibraryError("Tier 2 (engine python) is off for this run; use a Tier 1 engine")
+
+    def _charge(self, records):
+        """Assets counted against the invention budget; a Tier 2 asset counts double (spec §11.1)."""
+        return sum(2 if r.get("tier") == 2 else 1 for r in records)
 
     def _cfg(self):
         from editz.fx.render import settings
@@ -346,7 +408,7 @@ class AuthoringSession:
         from editz.fx.whitelist import WHITELIST
         from editz.graphics import TemplateSpec
         from editz.looks import Look
-        model = {"graph": Graph, "xfade-expr": _Xfade, "look": Look, "svg": _SVG}[engine]
+        model = {"graph": Graph, "xfade-expr": _Xfade, "look": Look, "svg": _SVG, "python": _Python}[engine]
         result = {"kind": kind, "engine": engine, "schema": model.model_json_schema(),
                   "functions": {k: list(v) for k, v in ARITIES.items()},
                   "variables": {k: sorted(v) for k, v in VARIABLES.items()},
@@ -355,6 +417,10 @@ class AuthoringSession:
             result["filters"] = {name: asdict(rule) for name, rule in WHITELIST.items()}
         if engine == "svg":
             result["template_schema"] = TemplateSpec.model_json_schema()
+        if engine == "python":
+            result = {"kind": kind, "engine": engine, "schema": model.model_json_schema(), "tier2": TIER2_GUIDE,
+                      "rule": "Use Tier 2 only when no Tier 1 graph or expression can express the idea; state why "
+                              "in tier2_reason (at most 300 characters). It counts double against the budget."}
         examples = _worked_examples(kind, engine)
         if examples:
             result["examples"] = examples
@@ -378,11 +444,12 @@ class AuthoringSession:
                 raise LibraryError("per-asset draft budget exhausted")
             if self.invention == "off":
                 raise LibraryError("invention is off; reuse library assets")
-            payload = _source(args.engine, args.payload)
+            payload = _source(args.engine, args.payload, args.tier2_reason)
             provenance = self.provenance.model_copy(update={"parent": parent}) if parent else self.provenance
             if not provenance.request:
                 provenance = provenance.model_copy(update={"request": (args.description or args.title or args.name)[:500]})
-            manifest = Manifest(schema_version=1, kind=args.kind, name=args.name, version=1, tier=1,
+            tier = 2 if args.engine == "python" else 1
+            manifest = Manifest(schema_version=1, kind=args.kind, name=args.name, version=1, tier=tier,
                                 engine=args.engine, title=args.title or args.name, description=args.description,
                                 params=args.params, tags=args.tags, moods=args.moods, requires=args.requires,
                                 constraints=args.constraints, provenance=provenance, created=datetime.now(UTC),
@@ -405,6 +472,8 @@ class AuthoringSession:
             result = {"draft_id": draft_id, "content_sha256": manifest.content_sha256, "errors": errors}
             record = {"kind": args.kind, "name": args.name, "status": "draft", "draft_result": result,
                       "request_id": None, "qa": None, "result": None}
+            if tier == 2:
+                record["tier"] = 2
             staging = Path(tempfile.mkdtemp(prefix=".draft-", dir=self.session_dir))
             for name, raw in payload.items():
                 _write(staging / "payload" / name, raw)
@@ -608,8 +677,10 @@ class AuthoringSession:
                     self._persist(state, "reuse", draft_id, ref=existing.ref)
                     return result
                 used = [r for r in state["drafts"].values() if r["status"] in {"pending_qa", "publishing", "published", "rejected"}]
-                if len(used) >= self.limits["assets"] or sum(r["kind"] == record["kind"] for r in used) >= self.limits["per_kind"]:
-                    raise LibraryError("new-asset invention budget exhausted")
+                if (self._charge(used) + self._charge([record]) > self.limits["assets"]
+                        or sum(r["kind"] == record["kind"] for r in used) >= self.limits["per_kind"]):
+                    raise LibraryError("new-asset invention budget exhausted" +
+                                       (" (a Tier 2 asset counts double)" if record.get("tier") == 2 else ""))
             report = self._validate(state, draft_id)
             info = self._info(state, draft_id)
             if not _successful_numeric(report, info["manifest"].content_sha256):
@@ -621,8 +692,10 @@ class AuthoringSession:
                 self._persist(state, "reuse", draft_id, ref=existing.ref)
                 return result
             used = [r for r in state["drafts"].values() if r["status"] in {"pending_qa", "publishing", "published", "rejected"}]
-            if len(used) >= self.limits["assets"] or sum(r["kind"] == record["kind"] for r in used) >= self.limits["per_kind"]:
-                raise LibraryError("new-asset invention budget exhausted")
+            if (self._charge(used) + self._charge([record]) > self.limits["assets"]
+                    or sum(r["kind"] == record["kind"] for r in used) >= self.limits["per_kind"]):
+                raise LibraryError("new-asset invention budget exhausted" +
+                                   (" (a Tier 2 asset counts double)" if record.get("tier") == 2 else ""))
             result = {"draft_id": draft_id, "status": "pending_qa", "ref": None}
             record.update(status="pending_qa", result=result, request_id=request_id)
             self._persist(state, "save-queued", draft_id, request_id=request_id, content_sha256=info["manifest"].content_sha256)
@@ -677,8 +750,12 @@ class AuthoringSession:
         asset = self.library.get(args.ref)
         manifest, payload = asset.manifest, asset.payload()
         self._permit(manifest.kind, manifest.engine)
+        reason = None
         if manifest.engine == "svg":
             source = {"template": json.loads(payload["template.json"]), "svg": payload["template.svg"].decode()}
+        elif manifest.engine == "python":
+            source = {"code": payload["processor.py"].decode()}
+            reason = json.loads(payload["tier2.json"])["reason"]
         else:
             file = {"graph": "graph.json", "xfade-expr": "expr.json", "look": "look.json"}[manifest.engine]
             source = json.loads(payload[file])
@@ -690,7 +767,8 @@ class AuthoringSession:
         return self._draft(DraftArgs(kind=manifest.kind, engine=manifest.engine, name=new_name, payload=source,
                                     params=manifest.params, tags=manifest.tags, moods=manifest.moods,
                                     description=manifest.description, title=manifest.title,
-                                    requires=manifest.requires, constraints=manifest.constraints), parent=asset.ref)
+                                    requires=manifest.requires, constraints=manifest.constraints,
+                                    tier2_reason=reason), parent=asset.ref)
 
     def show(self, ref, with_preview=False):
         args = ShowArgs(ref=ref, with_preview=with_preview)

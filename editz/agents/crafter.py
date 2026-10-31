@@ -348,6 +348,9 @@ def _compatible(plan, request, asset):
         if use.ref != f"new:{request.id}":
             continue
         resolve_params(asset.manifest.params, use.params)
+        if asset.manifest.tier == 2 and (not location.startswith("clip:") or ":effect:" not in location
+                                         or use.keyframes):
+            raise LibraryError(f"{location}: a reel takes Tier 2 assets only as unkeyframed clip effects/filters")
         for keyframe in use.keyframes:
             resolve_params(asset.manifest.params, keyframe.params)
             if any(not asset.manifest.params[name].animatable for name in keyframe.params):
@@ -515,6 +518,11 @@ def _run_crafter(ctx, plans):
                         "Return pending draft IDs for controller visual QA, or an explicit failure. Never claim to publish or review an asset."),
                    untrusted("asset_requests", params["requests"]), untrusted("library_digest", digest),
                    untrusted("authoring_limits", session.limits)]
+        if session.tier2:
+            content.append(task("Tier 2 is enabled for this run: engine python runs a NumPy/OpenCV processor in a "
+                                "network-less sandbox. Use it only when no Tier 1 graph or expression can express a "
+                                "request (pixel sorting, datamosh-style smears, particles), give tier2_reason, and read "
+                                "asset_schema with engine python first. It counts double against the budget."))
         req, bound = ctx.bound("crafter", "crafter", "crafter", None, content, Binding("crafter", params), SUBMIT_HELP)
         req.max_sessions = 1  # a second paid session cannot spend beyond the reserved operation cap
         accepted = folder / "accepted.json"

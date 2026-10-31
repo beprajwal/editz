@@ -67,9 +67,11 @@ if [ "${EDIT_DURING_TEST:-0}" = 1 ]; then
   fi
 fi
 cat source-identity >> "$LIVE/build/ci-local/actual-tested-source"
+if [ "${EDITZ_SANDBOX_TESTS:-}" = 1 ]; then echo "$EDITZ_CONTAINER $*" >> "$LIVE/build/ci-local/sandbox-runs"; fi
 printf '3 passed in 0.01s\\n'
 ''')
     write_exe(fakebin / "container", '''
+if [ "$1" = build ]; then echo "$*" >> "$LIVE/build/ci-local/sandbox-builds"; exit "${BUILD_EXIT:-0}"; fi
 out=""; src=""; label=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -87,7 +89,7 @@ exit "${CONTAINER_EXIT:-0}"
                FAKE_OS="Linux", FAKE_ARCH="arm64", LIVE=str(repo), EDITZ_UV=str(fakebin / "uv"),
                EDITZ_CONTAINER="container", EDITZ_SHELLCHECK=str(fakebin / "shellcheck"))
     # Prevent caller overrides from changing the meaning of a fixture.
-    for name in ("SWITCH_TO", "EDIT_DURING_TEST", "CONTAINER_EXIT"):
+    for name in ("SWITCH_TO", "EDIT_DURING_TEST", "CONTAINER_EXIT", "EDITZ_SANDBOX_RUNTIMES", "BUILD_EXIT"):
         env.pop(name, None)
     return repo, env, sha_a, sha_b
 
@@ -146,3 +148,21 @@ def test_container_failure_is_not_lost_after_success_rows(ci):
     assert proc.returncode != 0 and not result["ok"], (
         f"container exited 17 but orchestrator exited {proc.returncode}: {proc.stdout}"
     )
+
+
+def test_sandbox_suite_builds_editz_fx_and_runs_the_sandbox_marker_per_runtime(ci):
+    repo = ci[0]
+    proc, result = run_ci(ci, "--linux", "--sandbox", EDITZ_SANDBOX_RUNTIMES="container")
+    assert proc.returncode == 0, proc.stdout + proc.stderr
+    suites = {s["name"]: s for s in result["steps"] if s["kind"] == "suite"}
+    assert suites["sandbox-container-linux-arm64"]["status"] == "ok"
+    builds = (repo / "build/ci-local/sandbox-builds").read_text()
+    assert "build --tag editz-fx:1 --file container/fx/Containerfile container/fx" in builds
+    runs = (repo / "build/ci-local/sandbox-runs").read_text()
+    assert runs.startswith("container run pytest") and "-m sandbox" in runs
+
+
+def test_sandbox_suite_fails_when_the_image_does_not_build(ci):
+    proc, result = run_ci(ci, "--linux", "--sandbox", EDITZ_SANDBOX_RUNTIMES="container", BUILD_EXIT="1")
+    assert proc.returncode != 0 and not result["ok"]
+    assert any(s["name"] == "sandbox-container-linux-arm64" and s["status"] == "fail" for s in result["steps"])

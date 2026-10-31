@@ -99,6 +99,7 @@ class RunOptions:
     since: str | None = None  # --since / --until: footage capture-time range, as typed (#59)
     until: str | None = None
     invent: str | None = None
+    tier2: bool = False  # --tier2: sandboxed Python assets for this run (spec §11; [fx] enabled for the run)
 
     def to_json(self) -> dict:
         """Plain JSON (call files, run.json); from_json() reads it back."""
@@ -109,7 +110,7 @@ class RunOptions:
                 "captions": self.captions.model_dump() if isinstance(self.captions, Point) else self.captions,
                 "music": self.music, "platforms": self.platforms, "platform": self.platform,
                 "aspects": list(self.aspects), "brief": self.brief, "since": self.since, "until": self.until,
-                "invent": self.invent}
+                "invent": self.invent, **({"tier2": True} if self.tier2 else {})}
 
     @classmethod
     def from_json(cls, data: dict) -> "RunOptions":
@@ -142,6 +143,8 @@ class RunContext:
         stamp = (now or datetime.now(UTC)).strftime("%Y%m%dT%H%M%S%fZ")
         run_dir = project.root / "runs" / stamp
         run_dir.mkdir(parents=True)
+        if opts.tier2 and not cfg.fx.enabled:  # --tier2: [fx] enabled for every stage of this run
+            cfg = cfg.model_copy(update={"fx": cfg.fx.model_copy(update={"enabled": True})})
         ledger = Ledger(run_dir / "usage.json", cfg.agents.max_usd_per_run, cfg.agents.max_tokens_per_run)
         ctx = cls(project, cfg, opts, runner, ledger, run_dir)
         try:

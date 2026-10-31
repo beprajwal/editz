@@ -150,6 +150,12 @@ def black_gate(output, references):
             "new_black_edges": edges, "edge_hits": output["edge_hits"]}
 
 
+def _failure(exc):
+    """A Tier 2 failure keeps its structured form (gate, error_class, message, traceback_tail) in the report."""
+    result = getattr(exc, "result", None)
+    return {"failure": result()} if callable(result) and getattr(exc, "error_class", None) else {}
+
+
 def validate_asset(manifest, payload, workdir: Path, *, config=None, params=None, qa=None):
     cfg = settings(config)
     workdir = Path(workdir)
@@ -165,8 +171,13 @@ def validate_asset(manifest, payload, workdir: Path, *, config=None, params=None
         prepared = [prepare_asset(manifest, payload, cfg, values) for values in samples]
         trusted = all(item[-1] for item in prepared)
         gates["G0"] = {"passed": True, "samples": samples}
+        if manifest.engine == "python":
+            report["tier2"] = {"reason": prepared[0][3]["reason"]}  # G10 sees why Tier 1 was not enough
     except Exception as exc:
         gates["G0"] = {"passed": False, "reason": str(exc)[:2000]}
+        if manifest.engine == "python":
+            gates["G0"]["failure"] = {"gate": "G0", "error_class": "ast", "message": str(exc)[:600],
+                                      "traceback_tail": []}
         (workdir / "validation.json").write_text(json.dumps(report, indent=2))
         return report
     gates["G8"] = {"passed": True, "skipped": "not-applicable", "reason": "visual assets have no audio or timeline macro"}
@@ -184,7 +195,7 @@ def validate_asset(manifest, payload, workdir: Path, *, config=None, params=None
                 preview = make_preview(rendered, cfg)
             results["G1"].append({"passed": True, "elapsed_s": rendered.stats["elapsed_s"], "bytes": rendered.stats["bytes"]})
         except Exception as exc:
-            results["G1"].append({"passed": False, "reason": str(exc)[:2000]})
+            results["G1"].append({"passed": False, "reason": str(exc)[:2000], **_failure(exc)})
             for key in results:
                 if key != "G1":
                     results[key].append({"passed": False, "status": "not-run", "reason": "render/decode failed"})
@@ -230,7 +241,11 @@ def validate_asset(manifest, payload, workdir: Path, *, config=None, params=None
             results["G6"].append(endpoint)
             repeat = render_asset(manifest, payload, sample_dir / "repeat", config=cfg, params=values)
             repeat_digest = decode_video(repeat.video, cfg)[2]
-            results["G7"].append({"passed": digest == repeat_digest, "first_sha256": digest, "second_sha256": repeat_digest})
+            g7 = {"passed": digest == repeat_digest, "first_sha256": digest, "second_sha256": repeat_digest}
+            if not g7["passed"] and manifest.engine == "python":
+                g7["failure"] = {"gate": "G7", "error_class": "nondeterministic", "traceback_tail": [],
+                                 "message": "two sandbox runs on the same input differ; seed randomness with ctx.rng"}
+            results["G7"].append(g7)
             baseline = render_asset(manifest, payload, sample_dir / "baseline", config=cfg, params=values, baseline=True)
             extra_s = max(0., rendered.stats["processing_s"] - baseline.stats["processing_s"])
             measured = extra_s * 1000 / rendered.context.frames * (1080 * 1920 / (cfg.width * cfg.height))
@@ -263,7 +278,7 @@ def validate_asset(manifest, payload, workdir: Path, *, config=None, params=None
         except Exception as exc:
             for key in results:
                 if key != "G1" and len(results[key]) <= index:
-                    results[key].append({"passed": False, "reason": str(exc)[:2000]})
+                    results[key].append({"passed": False, "reason": str(exc)[:2000], **_failure(exc)})
     for key, values in results.items():
         gates[key] = {"passed": len(values) == len(samples) and all(value["passed"] for value in values), "samples": values}
     if preview is not None:

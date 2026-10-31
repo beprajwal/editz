@@ -270,7 +270,7 @@ class Library:
         self.overlay = _root(overlay) if overlay is not None else None
         self.builtin_root = _root(builtin_root) if builtin_root is not None else None
         self.max_bytes = max_bytes
-        self.tier2_available = False  # Tier 2 is not part of v0.7.
+        self.tier2_available = False  # set by callers when [fx] is enabled and the sandbox selftest passes
         for path in self._writable_roots():
             _mkdir(path)
 
@@ -391,6 +391,9 @@ class Library:
             parsed = parse_ref(ref)
             if not (allow_deleted and result.status == "deleted" and parsed.hash_prefix and
                     result.manifest.content_sha256.startswith(parsed.hash_prefix)):
+                if result.status == "unavailable" and result.manifest.tier == 2:
+                    raise LibraryError(f"Tier 2 asset {ref} needs `editz build-image --fx` and Tier 2 enabled "
+                                       "([fx] enabled = true or `editz run --tier2`); see `editz doctor`")
                 raise LibraryError(f"asset {ref} is {result.status}")
         return result
 

@@ -40,7 +40,7 @@ def _font(text: str | None) -> tuple[str, str] | None:
 
 
 def _options(cfg, project, from_stage, auto, length, reels, use, must, look, font, captions, music, platforms,
-             platform, brief=None, since=None, until=None, invent=None) -> RunOptions:
+             platform, brief=None, since=None, until=None, invent=None, tier2=False) -> RunOptions:
     if from_stage is not None and from_stage not in STAGES:
         raise typer.BadParameter(f"--from must be one of: {', '.join(STAGES)}")
     if invent is not None and invent not in ("off", "low", "normal", "bold"):
@@ -63,7 +63,7 @@ def _options(cfg, project, from_stage, auto, length, reels, use, must, look, fon
     return RunOptions(length_s=length or cfg.run.length_s, reels=reels or cfg.run.reels, auto=auto,
                       from_stage=from_stage, use=list(use or []), must=musts, look=look, font=_font(font),
                       captions=parse_captions(captions), music=music, platforms=platforms, platform=platform,
-                      brief=brief, since=since, until=until, invent=invent or cfg.library.invent)
+                      brief=brief, since=since, until=until, invent=invent or cfg.library.invent, tier2=bool(tier2))
 
 
 OPTIONS_FILE = "options.json"  # runs/<ts>/options.json: what `editz run --resume` carries on with
@@ -102,7 +102,7 @@ def saved_flags(saved: dict) -> dict:
             "platforms": o["platforms"], "platform": o["platform"], "auto": True if o["auto"] else None,
             "aspects": ",".join(o.get("aspects") or []) or None,
             "brief": o.get("brief"), "since": o.get("since"), "until": o.get("until"),
-            "invent": o.get("invent"),
+            "invent": o.get("invent"), "tier2": True if o.get("tier2") else None,
             "runner": saved.get("runner"), "budget_usd": saved.get("budget_usd")}
 
 
@@ -211,6 +211,8 @@ def run_cmd(
     until: Annotated[str | None, typer.Option("--until", help="Only footage shot at or before this; a date covers "
                                               "that whole day.")] = None,
     invent: Annotated[str | None, typer.Option("--invent", help="New asset budget: off, low, normal or bold.")] = None,
+    tier2: Annotated[bool, typer.Option("--tier2", help="Allow sandboxed Python (Tier 2) assets this run: needs "
+                                        "`editz build-image --fx`; counts double against --invent.")] = False,
 ) -> None:
     """Run the whole pipeline with the agents, from footage to per-platform exports."""
     cfg, project = _project(project_name)
@@ -221,14 +223,14 @@ def run_cmd(
         given = {"length": length, "reels": reels, "use": use or None, "must": must or None, "look": look,
                  "font": font, "captions": captions, "music": music, "platforms": platforms, "platform": platform,
                  "auto": True if auto else None, "runner": runner, "budget_usd": budget_usd, "aspects": aspects,
-                 "brief": brief, "since": since, "until": until, "invent": invent}
+                 "brief": brief, "since": since, "until": until, "invent": invent, "tier2": True if tier2 else None}
         r = resumed(project, given, override_options)
         length, reels, use, must, look, font, captions = (r["length"], r["reels"], r["use"], r["must"], r["look"],
                                                           r["font"], r["captions"])
         music, platforms, platform, auto = r["music"], r["platforms"], r["platform"], bool(r["auto"])
         runner, budget_usd, aspects = r["runner"], r["budget_usd"], r["aspects"]
         brief, since, until = r["brief"], r["since"], r["until"]
-        invent = r["invent"]
+        invent, tier2 = r["invent"], bool(r.get("tier2"))
     elif wants_intake(cfg, brief, auto, from_stage is not None, runner):
         from editz.intake import questionnaire
 
@@ -244,7 +246,7 @@ def run_cmd(
     if budget_usd is not None:
         cfg = cfg.model_copy(update={"agents": cfg.agents.model_copy(update={"max_usd_per_run": budget_usd})})
     opts = _options(cfg, project, from_stage, auto, length, reels, use, must, look, font, captions, music,
-                    platforms, platform, brief, since, until, invent)
+                    platforms, platform, brief, since, until, invent, tier2)
     resume_cmd = resume_command(project.name)
     opts.aspects = parse_formats(aspects, None) or []  # Plan 5
     try:
@@ -262,6 +264,10 @@ def run_cmd(
         write_text_atomic(ctx.run_dir / "brief.md", opts.brief + "\n")
     if opts.since or opts.until:
         typer.echo(f"footage: {len(ctx.sources)} source(s) shot in the range: {', '.join(ctx.sources)}")
+    if opts.tier2 or cfg.fx.enabled:
+        from editz.tier2 import sandbox
+
+        typer.echo(sandbox.tier2_status(cfg.fx.model_copy(update={"enabled": True})).line())
     interactive = "interactive" in names.values()
     decider = InteractiveDecider(project, cfg, resume_cmd) if interactive else None
     console = decider or TerminalConsole()

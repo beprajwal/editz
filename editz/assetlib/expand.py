@@ -188,6 +188,9 @@ def expand_project(project, reel: int, cfg, *, plan: ReelPlan | None = None,
             for ref in outcomes.values():
                 parse_ref(ref)
     lib = Library(library_root(cfg), overlay=project.root / "library", max_bytes=cfg.library.max_bytes)
+    if cfg.fx.enabled:
+        from editz.tier2 import sandbox
+        lib.tier2_available = sandbox.tier2_status(cfg.fx).available
     expanded = expand_plan(plan, lib, lock, outcomes, use_fallbacks=use_fallbacks)
     if save:
         write_json(lock_path, expanded.lock.model_dump(mode="json"))
