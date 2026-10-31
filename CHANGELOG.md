@@ -46,6 +46,11 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
   at once: no picture, no visual QA) and `asset_fork`. A recipe or format authored in the run while the library
   has one with mostly the same tags must be justified in `invention.why` by name. `reuse_rate` and an opt-in
   live eval measure how often the Director reuses fitting library structures.
+- **Little planet (#89).** A camera keyframe's `projection: "planet"` and a clip's `planet: {hold_s, unroll_s}`
+  intro open a shot as a stereographic little planet and unroll it smoothly into the flat camera path. Reframe
+  renders such clips through a second (stereographic) v360 mixed by sendcmd; the stereographic view converges
+  on the flat view's direction and centre scale before a short crossfade. Clips without a planet keep their
+  reframe fingerprints and render exactly as before.
 
 ## [0.7.0] - 2026-10-20
 

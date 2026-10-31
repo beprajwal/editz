@@ -152,4 +152,6 @@ def render_plan_data(plan) -> dict:
             clip["transition"].pop("asset", None)
         if clip.get("transition") is not None and clip["transition"].get("base") is None:
             clip["transition"].pop("base", None)
+        if clip.get("planet") is None:
+            clip.pop("planet", None)
     return data

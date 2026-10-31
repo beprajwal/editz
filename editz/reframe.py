@@ -25,7 +25,8 @@ from pathlib import Path
 
 from editz import generations
 from editz.aspects import DEFAULT_ASPECT, slug
-from editz.camera import capped_frames, path_for, poses_for, sendcmd_script, v360_filter
+from editz.camera import (apply_planet, capped_frames, has_planet, path_for, planet_filter, poses_for,
+                          sendcmd_script, v360_filter)
 from editz.config import Config, ReframeConfig
 from editz.edit import CameraPath, EditError, load_plan
 from editz.fsutil import read_json, write_json
@@ -66,9 +67,14 @@ def frame_times(inp: ClipInput) -> list[float]:
 def fingerprint(inp: ClipInput, path: CameraPath, cfg: ReframeConfig, size: tuple[int, int],
                 sweep: Sweep | None = None, push: float = 0.0) -> str:
     """`path` is the format's own (camera.path_for): other formats' overrides are not part of its identity."""
+    dumped = path.model_dump(mode="json", exclude={"overrides"})
+    for k in dumped["keyframes"]:  # flat keyframes keep the fingerprints they had before projections (#89)
+        if k.get("projection") == "flat":
+            del k["projection"]
     payload = {"v": REFRAME_VERSION, "key": inp.key, "stamp": inp.stamp, "frames": [inp.f0, inp.f1], "rate": fps_str(inp.rate),
-               "path": path.model_dump(mode="json", exclude={"overrides"}), "cfg": cfg.model_dump(mode="json"),
-               "size": list(size)}
+               "path": dumped, "cfg": cfg.model_dump(mode="json"), "size": list(size)}
+    if getattr(inp.clip, "planet", None) is not None:  # a little-planet intro (#89)
+        payload["planet"] = inp.clip.planet.model_dump(mode="json")
     if sweep is not None:  # a whip transition (#37) at its head or tail
         payload["sweep"] = sweep.as_dict()
     if push:  # a push-in effect (#38)
@@ -77,7 +83,7 @@ def fingerprint(inp: ClipInput, path: CameraPath, cfg: ReframeConfig, size: tupl
 
 
 def reframe_cmd(inp: ClipInput, first_pose, cfg: ReframeConfig, size: tuple[int, int], out: Path,
-                script: Path | None, links: Path | None) -> list[str]:
+                script: Path | None, links: Path | None, planet: bool = False) -> list[str]:
     if inp.kind == "video":
         source = ["-i", str(inp.video)]
         pre = [f"trim=start_frame={inp.video_offset}:end_frame={inp.video_offset + inp.frames}",
@@ -86,8 +92,9 @@ def reframe_cmd(inp: ClipInput, first_pose, cfg: ReframeConfig, size: tuple[int,
         ext = inp.files[0].suffix.lower()
         source = ["-framerate", fps_str(inp.rate), "-i", str(links / f"%06d{ext}")]
         pre = []
+    view = planet_filter if planet else v360_filter
     vf = chain(*pre, f"sendcmd=f={filter_path(script)}" if script else "",
-               v360_filter(first_pose, *size, cfg.interp), "scale=out_range=tv", "format=yuv420p")
+               view(first_pose, *size, cfg.interp), "scale=out_range=tv", "format=yuv420p")
     return ffmpeg_argv(*source, "-vf", vf, "-frames:v", str(inp.frames), "-an", "-c:v", "libx264",
                        "-preset", cfg.preset, "-crf", str(cfg.crf), "-pix_fmt", "yuv420p", "-color_range", "tv",
                        "-f", "mp4", str(out))
@@ -126,11 +133,23 @@ def clip_sweeps(project: Project, plan, camera, inputs: list[ClipInput], aspect:
     return sweeps(plan, first_last, {i.clip.id: float(i.rate) for i in inputs}, trs, fps)
 
 
+def clip_poses(inp: ClipInput, path: CameraPath, cfg: ReframeConfig, push: float = 0.0,
+               sweep: Sweep | None = None) -> list:
+    """One pose per source frame: the camera path, the push-in, a planet intro (#89), then a whip's sweep."""
+    times = frame_times(inp)
+    poses = apply_push(poses_for(path, times, float(inp.rate), cfg.angle_step), push)
+    intro = getattr(inp.clip, "planet", None)
+    if intro is not None:
+        poses = apply_planet(poses, times, intro.hold_s, intro.unroll_s)
+    return apply_sweep(poses, sweep)
+
+
 def render_clip(inp: ClipInput, path: CameraPath, cfg: ReframeConfig, size: tuple[int, int], out: Path,
                 run: BytesRunner = run_bytes, count: Callable[[Path], int] | None = None,
                 sweep: Sweep | None = None, push: float = 0.0) -> tuple[int, int]:
     """Render one clip at `size` to `out` (atomically); returns (sendcmd lines, frames capped by the lens)."""
-    poses = apply_sweep(apply_push(poses_for(path, frame_times(inp), float(inp.rate), cfg.angle_step), push), sweep)
+    poses = clip_poses(inp, path, cfg, push, sweep)
+    planet = has_planet(poses)
     script_text = sendcmd_script(poses, float(inp.rate), *size)
     with tempfile.TemporaryDirectory(prefix="editz-reframe-") as tmp:
         script = None
@@ -148,7 +167,8 @@ def render_clip(inp: ClipInput, path: CameraPath, cfg: ReframeConfig, size: tupl
             for k, f in enumerate(inp.files):  # numbered links: image2 reads them at exactly the source rate
                 os.symlink(f.resolve(), links / f"{k:06d}{ext}")
         try:
-            render_to(out, lambda t: reframe_cmd(inp, poses[0], cfg, size, t, script, links), run, timeout=TIMEOUT)
+            render_to(out, lambda t: reframe_cmd(inp, poses[0], cfg, size, t, script, links, planet), run,
+                      timeout=TIMEOUT)
         except RasterError as e:
             raise ReframeError(f"reframe of clip {inp.clip.id} failed: {e}") from e
     out.with_suffix(".cmd").write_text(script_text)

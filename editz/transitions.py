@@ -13,7 +13,7 @@ The length is `frames`, else `beats` x the track's beat period (DEFAULT_BEATS), 
 shorter neighbouring clip (and MAX_FRAMES).
 """
 import math
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from fractions import Fraction
 
 from editz.camera import Pose
@@ -197,8 +197,8 @@ def apply_sweep(poses: list[Pose], sw: Sweep | None) -> list[Pose]:
     for j in range(min(sw.tail, n)):  # j = 0 at the last frame
         u = (min(sw.tail, n) - j) / min(sw.tail, n)  # 1 at the last frame
         k = n - 1 - j
-        out[k] = Pose(round(wrap_yaw(out[k].yaw + sw.tail_deg * u * u), 4), out[k].pitch, out[k].fov, out[k].roll)
+        out[k] = replace(out[k], yaw=round(wrap_yaw(out[k].yaw + sw.tail_deg * u * u), 4))
     for j in range(min(sw.head, n)):
         u = 1 - j / min(sw.head, n)  # 1 at the first frame
-        out[j] = Pose(round(wrap_yaw(out[j].yaw + sw.head_deg * u * u), 4), out[j].pitch, out[j].fov, out[j].roll)
+        out[j] = replace(out[j], yaw=round(wrap_yaw(out[j].yaw + sw.head_deg * u * u), 4))
     return out
