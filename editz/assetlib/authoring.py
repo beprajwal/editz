@@ -21,7 +21,7 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue, StringConstraints,
 
 from editz.assetlib.canonical import canonical_json, content_sha256, verify_content
 from editz.graphics import GraphicsError
-from editz.assetlib.models import (AssetName, AssetRef, Constraints, CostEstimate, Manifest, ParamName,
+from editz.assetlib.models import (AssetName, AssetRef, Constraints, CostEstimate, Kind, Manifest, ParamName,
                                    ParamSpec, ParamValue, Provenance, Tag, resolve_params)
 from editz.assetlib.store import (LibraryError, _directory, _json, _mkdir, _payload, _read,
                                  _regular, _rename, _root, _walk, _write, _write_json)
@@ -113,7 +113,7 @@ class ShowArgs(BaseModel):
 
 class SearchArgs(BaseModel):
     model_config = STRICT
-    kind: AuthorKind | None = None
+    kind: Kind | None = None
     tags: list[Tag] = Field(default_factory=list, max_length=16)
     moods: list[Tag] = Field(default_factory=list, max_length=8)
     text: str | None = Field(default=None, max_length=600)

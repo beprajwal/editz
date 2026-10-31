@@ -24,7 +24,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, Validation
 
 from editz.aspects import DEFAULT_ASPECT, Aspect
 from editz.assetlib.models import AssetRef
-from editz.assetlib.plan import AssetRequest, AssetUse, Invention, check_requests
+from editz.assetlib.plan import AssetRequest, AssetUse, Invention, RecipeUse, SectionMark, check_requests
 from editz.fsutil import write_json
 
 STRICT = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
@@ -472,6 +472,11 @@ class ReelPlan(BaseModel):
     asset_requests: Annotated[list[AssetRequest], Field(max_length=8)] = []
     invention: Invention | None = None
     sfx: Annotated[list[SfxCue], Field(max_length=MAX_SFX)] = []  # sound effects (v0.9; editz.sfxcue)
+    # v0.8 (spec §8): the reel structure the Director followed, its clip ranges per section, and edit recipes.
+    # editz expand turns recipes into the primitives above (plan.expanded.json); the format is checked there.
+    format: AssetUse | None = None
+    sections: Annotated[list[SectionMark], Field(max_length=12)] = []
+    recipes: Annotated[list[RecipeUse], Field(max_length=12)] = []
 
     @model_validator(mode="after")
     def _check(self) -> "ReelPlan":

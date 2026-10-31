@@ -5,6 +5,7 @@ import re
 from editz.assetlib.expand import AssetLock, expand_plan, has_assets
 from editz.assetlib.plan import asset_uses
 from editz.assetlib.rendering import check_plan_cost
+from editz.assetlib.recipes import ExpansionError
 from editz.fx.graph import RenderContext
 
 
@@ -57,10 +58,17 @@ def check_assets(ctx, plan, info, *, library=None):
         from editz.reel import reel_dir
         path = reel_dir(ctx.project, plan.reel) / "assets.lock.json"
         lock = AssetLock.model_validate(_json(path)) if path.exists() else None
-        expanded = expand_plan(plan, library, lock=lock, use_fallbacks=True, auto_sfx=ctx.cfg.sfx.auto,
-                               drops=getattr(info, "drops", ()))
-        resolved = expanded.plan
         sources = ctx.source_info()
+        env = None
+        if plan.recipes or plan.format is not None:
+            from editz.assetlib.recipes import TimingEnv
+            env = TimingEnv.from_beats(info, sources, ctx.cfg.compose)
+        try:
+            expanded = expand_plan(plan, library, lock=lock, use_fallbacks=True, auto_sfx=ctx.cfg.sfx.auto,
+                                   drops=getattr(info, "drops", ()), env=env)
+        except ExpansionError as exc:
+            return errors + [f"assets: {problem}" for problem in exc.problems]
+        resolved = expanded.plan
         spans = timings(resolved, sources, ctx.cfg)
         fps = float(reel_rate(resolved, sources))
         width, height = ctx.cfg.output.size(resolved.aspect)

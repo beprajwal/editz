@@ -9,6 +9,8 @@ from editz.assetlib.canonical import canonical_json, content_sha256
 from editz.assetlib.models import Constraints, CostEstimate, Manifest, ParamSpec, Provenance, parse_ref, resolve_params
 from editz.assetlib.plan import AssetUse
 
+from editz.assetlib.seeds import FORMATS, RECIPES
+
 TRANSITIONS = ("cut", "dissolve", "slide", "zoom", "blur", "whip")
 EFFECTS = ("push-in", "vignette-pulse", "flash", "glow", "grain")
 
@@ -21,7 +23,9 @@ def _sound_specs() -> dict[str, dict]:
 
 
 SOUNDS = tuple(_sound_specs())
-BUILTIN_NAMES = frozenset((*TRANSITIONS, *EFFECTS, *SOUNDS))
+NATIVE_NAMES = frozenset((*TRANSITIONS, *EFFECTS, *SOUNDS))  # package seeds without dependencies
+MACRO_NAMES = frozenset((*RECIPES, *FORMATS))
+BUILTIN_NAMES = NATIVE_NAMES | MACRO_NAMES
 
 
 def _sound_asset(name: str) -> tuple[Manifest, dict[str, bytes]]:
@@ -36,11 +40,34 @@ def _sound_asset(name: str) -> tuple[Manifest, dict[str, bytes]]:
     return manifest.model_copy(update={"content_sha256": content_sha256(manifest, payload)}), payload
 
 
+def _macro_asset(name: str) -> tuple[Manifest, dict[str, bytes]]:
+    """A seeded recipe or format; its requires are pinned to the packaged built-ins' hashes."""
+    kind = "recipe" if name in RECIPES else "format"
+    seed = (RECIPES if kind == "recipe" else FORMATS)[name]
+    requires = []
+    for ref in seed.get("requires", []):
+        parsed = parse_ref(ref)
+        requires.append(f"{parsed.name}@{parsed.version}#{builtin_asset(parsed.name)[0].content_sha256}")
+    payload = {"macro.json" if kind == "recipe" else "format.json":
+               canonical_json(seed["macro"] if kind == "recipe" else seed["format"])}
+    manifest = Manifest(
+        schema_version=1, kind=kind, name=name, version=1, tier=1, engine="macro" if kind == "recipe" else "format",
+        title=seed["title"], description=seed["description"], tags=seed.get("tags", []),
+        moods=seed.get("moods", []), params={k: ParamSpec.model_validate(v) for k, v in seed.get("params", {}).items()},
+        requires=requires, constraints=Constraints(needs_beats=kind == "recipe"),
+        cost=CostEstimate(cost_class=1, est_ms_per_frame_1080=0.), content_sha256="0" * 64,
+        created=datetime(2026, 10, 31, tzinfo=UTC), provenance=Provenance(origin="builtin"),
+    )
+    return manifest.model_copy(update={"content_sha256": content_sha256(manifest, payload)}), payload
+
+
 def builtin_asset(name: str) -> tuple[Manifest, dict[str, bytes]]:
     if name not in BUILTIN_NAMES:
         raise ValueError(f"unknown built-in asset {name!r}")
     if name in SOUNDS:
         return _sound_asset(name)
+    if name in MACRO_NAMES:
+        return _macro_asset(name)
     kind = "transition" if name in TRANSITIONS else "effect"
     params = {}
     if name in ("slide", "whip"):
@@ -111,5 +138,20 @@ def get_or_seed(library, ref: str, **kwargs):
         # Never reinterpret rejection, deletion, corruption or a bad pin as absence.
         if any(a.manifest.name == parsed.name for a in library.list(status="all")):
             raise
+        for dependency in manifest.requires:
+            get_or_seed(library, dependency)
         library.seed_builtin(parsed.name)
         return library.get(ref, **kwargs)
+
+
+def seed_macros(library) -> list[str]:
+    """Seed packaged recipes and formats (and the built-ins they use) so discovery offers them; idempotent.
+    A seed whose dependencies cannot be verified on this machine is skipped, never half-published."""
+    from editz.assetlib.store import LibraryError
+    seeded = []
+    for name in sorted(MACRO_NAMES):
+        try:
+            seeded.append(get_or_seed(library, f"{name}@1").ref)
+        except (LibraryError, ValueError, OSError):
+            continue
+    return seeded

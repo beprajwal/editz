@@ -113,7 +113,7 @@ def test_get_task_pages_the_images_and_lists_the_agents_tools(tmp_path: Path, bu
     assert all(sum(b.type == "image" for b in p.content) <= 6 for p in out["pages"])
     assert not out["results"][0].is_error and "accepted" in out["results"][0].content[0].text
     director = anyio.run(subagent, project.root.parent, "director", [])
-    assert director["names"] == ["get_task", "beats", "text_preview", "check_plan", *DISCOVERY, "submit_result"]
+    assert director["names"] == ["get_task", "beats", "text_preview", "check_plan", *DISCOVERY, "recipe_expand_preview", "submit_result"]
     assert "no editz task is waiting for the director" in director["pages"][0].content[0].text
 
 

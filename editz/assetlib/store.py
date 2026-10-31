@@ -529,7 +529,10 @@ class Library:
                 if asset.manifest.content_sha256 == manifest.content_sha256:
                     return asset  # Includes unavailable objects; seeding never revives an owner decision.
             workdir = (self.overlay or self.root) / ".validation" / name
-            if validation is None:
+            if validation is None and manifest.kind in ("recipe", "format"):
+                from editz.assetlib.macro_validation import validate_macro_asset
+                validation = validate_macro_asset(manifest, payload)
+            elif validation is None:
                 from editz.fx.validation import validate_asset
                 validation = validate_asset(manifest, payload, workdir)
             _validation(validation, manifest.content_sha256)

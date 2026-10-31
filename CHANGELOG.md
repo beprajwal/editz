@@ -28,6 +28,18 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
   Crafter drafts synth patches (`asset_schema` lists the nodes, bounds and three worked examples), previews them as
   a waveform image plus stats (peak time, per-tenth envelope, true peak) and saves them through the numeric gates;
   sounds skip the visual G10 review. Seeded sounds can be forked.
+- **Recipes (#83).** A plan's `recipes` bind a recipe's slots to clips; `editz expand` turns its closed ops
+  (`set_speed`, `set_transition`, `add_effect`, `trim`, `add_cue`, `add_graphic`, `add_sfx`, `duck`,
+  `set_camera_hint`) into today's primitives. Op values are bounded expressions over the recipe's params and
+  the slots' timing (`in`, `out`, `start`, `end`, `dur`, `beat_period`, ...). Expansion is deterministic and
+  keeps every clip's frame count and cut; `set_speed` re-solves the clip's out point. At most one recipe may set
+  a clip field. `expansion.json` records which op changed which clip field. The Director has
+  `recipe_expand_preview` (plan diff and affected span).
+- **Formats (#84).** `plan.format` + `sections` follow a library format: section order and coverage, duration
+  shares (±10%), clip counts, required cues (waived for a text-free reel), transition and recipe palettes, the
+  drop and the closing phrase. check_plan lists each section problem. Four seeded formats:
+  `hook-build-peak-outro`, `pov-story`, `before-after`, `countdown`. Recipes and formats are validated against
+  a 12-clip, 120 BPM reference reel (G8) and offered in the Director's library digest.
 
 ## [0.7.0] - 2026-10-20
 

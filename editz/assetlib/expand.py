@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, Field
 
 from editz.assetlib.models import AssetRef, Sha256, STRICT, parse_ref, resolve_params
-from editz.assetlib.plan import AssetUse, asset_uses
+from editz.assetlib.plan import AssetUse, asset_uses, macro_uses
 from editz.edit import ReelPlan
 
 
@@ -24,10 +24,23 @@ class Expansion:
     assets: dict[str, object] = field(default_factory=dict)
     uses: dict[str, AssetUse] = field(default_factory=dict)
     provenance: list[dict] = field(default_factory=list)
+    ops: list[dict] = field(default_factory=list)  # recipe ops, in order (editz.assetlib.recipes.Applied)
+    deferred: list[dict] = field(default_factory=list)  # ops this editz cannot place yet (e.g. sfx)
+    format: dict | None = None  # {"ref", "sections": [...]} when the plan follows a format
+
+    def record(self) -> dict:
+        """expansion.json: which use resolved to what, and which recipe op changed which clip field."""
+        out = {"version": 1, "uses": self.provenance}
+        if self.ops or self.deferred:
+            out["ops"] = self.ops
+            out["deferred"] = self.deferred
+        if self.format is not None:
+            out["format"] = self.format
+        return out
 
 
 def has_assets(plan: ReelPlan) -> bool:
-    return bool(list(asset_uses(plan)) or plan.asset_requests or
+    return bool(list(asset_uses(plan)) or list(macro_uses(plan)) or plan.asset_requests or
                 (plan.look and "@" in plan.look) or any("@" in g.template for g in plan.graphics))
 
 
@@ -40,24 +53,20 @@ def with_auto_sfx(plan: ReelPlan, auto_sfx: str = "off", drops=()) -> ReelPlan:
 
 def expand_plan(plan: ReelPlan, library, lock: AssetLock | None = None,
                 outcomes: dict[str, str] | None = None, *, use_fallbacks: bool = False,
-                auto_sfx: str = "off", drops=()) -> Expansion:
+                auto_sfx: str = "off", drops=(), env=None) -> Expansion:
     """Pin an edit without changing it. Existing locks may read pinned tombstones. `auto_sfx` ([sfx] auto) adds the
-    automatic sound cues to the expanded plan; `drops` are the music's drops (track seconds) for its impacts."""
+    automatic sound cues to the expanded plan; `drops` are the music's drops (track seconds) for its impacts.
+
+    Recipes are expanded into primitives first (in plan order), then every use is pinned, then the format is
+    checked on the result. `env` (recipes.TimingEnv: probe + beat grid) is needed by timing ops and checks;
+    without it, set_speed is refused and duration checks are skipped. Raises recipes.ExpansionError (a
+    ValueError) listing every recipe-timing and format problem."""
     from editz.assetlib.builtins import get_or_seed, native_effect, native_transition
+    from editz.assetlib.recipes import (Applied, ExpansionError, check_format, check_macro, check_timing,
+                                        expand_recipe, load_format, load_macro, recipe_bindings)
 
     previous = lock or AssetLock()
-    automatic = with_auto_sfx(plan, auto_sfx, drops)
-    if len(automatic.sfx) > len(plan.sfx):  # an automatic sound the owner rejected is left out, never an error
-        from editz.assetlib.store import LibraryError
-        usable = []
-        for cue in automatic.sfx[len(plan.sfx):]:
-            try:
-                get_or_seed(library, cue.sound.ref)
-                usable.append(cue)
-            except LibraryError:
-                pass
-        automatic = plan.model_copy(update={"sfx": [*plan.sfx, *usable]})
-    result = Expansion(automatic.model_copy(deep=True), AssetLock())
+    result = Expansion(plan.model_copy(deep=True), AssetLock())
     requests = {r.id: r for r in plan.asset_requests}
     outcomes = outcomes or {}
     deps_seen: set[str] = set()
@@ -126,6 +135,30 @@ def expand_plan(plan: ReelPlan, library, lock: AssetLock | None = None,
         result.uses[where] = use.model_copy(deep=True)
         return asset
 
+    authored = plan.model_copy(deep=True)
+    macros = {where: resolve(kind, use, where) for kind, use, where in macro_uses(result.plan)}
+    applied = Applied()
+    for recipe in result.plan.recipes:
+        asset = macros[f"recipe:{recipe.id}"]
+        macro = load_macro(asset.payload())
+        check_macro(macro, asset.manifest)
+        pinned = {ref.partition("#")[0]: ref for ref in asset.manifest.requires}
+        result.plan = expand_recipe(result.plan, macro, recipe.bind, recipe.recipe.params, pinned, env, applied,
+                                    f"recipe {recipe.id}")
+    result.ops, result.deferred = applied.ops, applied.deferred
+    # auto-sfx runs on the recipe-expanded edit, so a recipe's ramps and transitions get their sounds too
+    expanded = result.plan
+    automatic = with_auto_sfx(expanded, auto_sfx, drops)
+    if len(automatic.sfx) > len(expanded.sfx):  # an automatic sound the owner rejected is left out, never an error
+        from editz.assetlib.store import LibraryError
+        usable = []
+        for cue in automatic.sfx[len(expanded.sfx):]:
+            try:
+                get_or_seed(library, cue.sound.ref)
+                usable.append(cue)
+            except LibraryError:
+                pass
+        result.plan = expanded.model_copy(update={"sfx": [*expanded.sfx, *usable]})
     for kind, use, where in asset_uses(result.plan):
         resolve(kind, use, where)
     if result.plan.look and "@" in result.plan.look:
@@ -166,6 +199,18 @@ def expand_plan(plan: ReelPlan, library, lock: AssetLock | None = None,
                     stack.append(use)
             clip.effects.stack = stack
     result.plan.asset_requests = []
+    problems = []
+    if env is not None and authored.recipes:
+        problems += check_timing(authored, result.plan, env)
+    if result.plan.format is not None:
+        spec = load_format(macros["format"].payload())
+        found, report = check_format(result.plan, spec, env, recipe_bindings(authored), authored.sections)
+        problems += found
+        result.format = {"ref": result.plan.format.ref, "sections": report}
+    # The expanded plan holds only primitives; what recipes and the format did is in expansion.json.
+    result.plan.recipes, result.plan.format, result.plan.sections = [], None, []
+    if problems:
+        raise ExpansionError(problems)
     # Re-run existing invariants after lowering (e.g. a whip may only join one source).
     result.plan = ReelPlan.model_validate_json(result.plan.model_dump_json())
     return result
@@ -182,6 +227,22 @@ def music_drops(plan: ReelPlan, cfg) -> list[float]:
         return list(beats_for(track, cache_dir(music_root(cfg)), backend=cfg.music.beat_backend).drops)
     except (MusicError, BeatsError, OSError, ValueError):
         return []
+def timing_env(project, cfg, plan: ReelPlan):
+    """The probe and beat grid expansion reads, or None when the plan has no recipe or format."""
+    if not plan.recipes and plan.format is None:
+        return None
+    from editz.agents.cuts import SourceInfo
+    from editz.assetlib.recipes import TimingEnv
+    from editz.beats import beats_for
+    from editz.config import music_root
+    from editz.music import cache_dir, resolve_plan_track
+    from editz.probe import load_probe
+
+    probe = load_probe(project)
+    sources = {sid: SourceInfo(p.fps, p.frame_count) for sid, p in probe.sources.items() if p.ok and p.fps > 0}
+    info = beats_for(resolve_plan_track(music_root(cfg), plan.music.track), cache_dir(music_root(cfg)),
+                     backend=cfg.music.beat_backend)
+    return TimingEnv.from_beats(info, sources, cfg.compose)
 
 
 def expand_project(project, reel: int, cfg, *, plan: ReelPlan | None = None,
@@ -203,7 +264,7 @@ def expand_project(project, reel: int, cfg, *, plan: ReelPlan | None = None,
                 "assets.lock.json", "plan.expanded.json", "expansion.json")):
             write_json(folder / "assets.lock.json", result.lock.model_dump(mode="json"))
             write_json(folder / "plan.expanded.json", plan.model_dump(mode="json"))
-            write_json(folder / "expansion.json", {"version": 1, "uses": []})
+            write_json(folder / "expansion.json", Expansion(plan, AssetLock()).record())
         return result
     lock_path = folder / "assets.lock.json"
     if lock_path.is_symlink() or (lock_path.exists() and lock_path.stat().st_size > 1024 * 1024):
@@ -226,9 +287,10 @@ def expand_project(project, reel: int, cfg, *, plan: ReelPlan | None = None,
     if cfg.fx.enabled:
         from editz.tier2 import sandbox
         lib.tier2_available = sandbox.tier2_status(cfg.fx).available
-    expanded = expand_plan(plan, lib, lock, outcomes, use_fallbacks=use_fallbacks, auto_sfx=auto_sfx, drops=drops)
+    expanded = expand_plan(plan, lib, lock, outcomes, use_fallbacks=use_fallbacks, auto_sfx=auto_sfx, drops=drops,
+                           env=timing_env(project, cfg, plan))
     if save:
         write_json(lock_path, expanded.lock.model_dump(mode="json"))
         write_json(folder / "plan.expanded.json", expanded.plan.model_dump(mode="json"))
-        write_json(folder / "expansion.json", {"version": 1, "uses": expanded.provenance})
+        write_json(folder / "expansion.json", expanded.record())
     return expanded

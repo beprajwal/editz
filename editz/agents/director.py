@@ -20,7 +20,7 @@ from editz.agents.schemas import DirectorOutput, ScoutFile
 from editz.agents.scout import ranked
 from editz.agents.stills import proxy_still
 from editz.agents.tools import DOCS, beats_tool, check_tool, text_preview_tool
-from editz.agents.library_tools import DISCOVERY, authoring_tools, session_for
+from editz.agents.library_tools import DISCOVERY, RECIPE_PREVIEW, authoring_tools, recipe_preview_tool, session_for
 from editz.agents.asset_plan import check_assets, invention_caps
 from editz.beats import BeatInfo, BeatsError, beats_for
 from editz.candidates import load_candidates
@@ -233,6 +233,15 @@ class PlanChecker:
             self.snapped = snapped
         return errors
 
+    def env_for(self, plan: ReelPlan):
+        """Timing for recipe previews on a draft plan: the probe and its track's beat grid (if known)."""
+        from editz.assetlib.recipes import TimingEnv
+        try:
+            info = self.beats(plan.music.track) if plan.music.track in self.tracks else None
+        except (BeatsError, MusicError):
+            info = None
+        return TimingEnv.from_beats(info, self.sources, self.ctx.cfg.compose)
+
     def dry_run(self, plan: ReelPlan) -> dict:
         reel = plan.reel if plan.reel in self.reels else self.reels[0]
         snapped, errors = self.one(plan, reel)
@@ -294,8 +303,10 @@ def run_director(ctx: RunContext, scout: ScoutFile, reels: list[int], existing: 
     session = session_for(ctx, ctx.authoring_scope_id, agent="director", call_id=digest_key,
                           kinds=("transition", "effect", "filter"))
     tags = sorted({tag for _, score in pairs for tag in score.tags})
+    from editz.assetlib.builtins import seed_macros
+    seed_macros(session.library)  # packaged recipes and formats are offered like any library asset
     # FTS supplies relevance; unfiltered ranked rows keep reuse available when the brief is sparse.
-    digest = session.snapshot_digest(digest_key, kinds=("transition", "effect", "filter", "look"),
+    digest = session.snapshot_digest(digest_key, kinds=("transition", "effect", "filter", "look", "recipe", "format"),
                                      text=" ".join(tags) or None)
     content.append(untrusted("library_digest", digest))
     content.append(task(f"Invention allowance: {ctx.authoring_invention}. Built-in fallback refs are "
@@ -330,7 +341,7 @@ def run_director(ctx: RunContext, scout: ScoutFile, reels: list[int], existing: 
     return dict(zip(reels, bound.state.snapped))
 
 
-@binder("director", "director", DirectorOutput, ("beats", "text_preview", "check_plan", *DISCOVERY))
+@binder("director", "director", DirectorOutput, ("beats", "text_preview", "check_plan", *DISCOVERY, RECIPE_PREVIEW))
 def bind_director(ctx: RunContext, tctx, params: dict) -> Bound:
     tracks = {k: Path(v) for k, v in params["tracks"].items()}
     stills = {k: Path(v) for k, v in params["stills"].items()}
@@ -342,6 +353,7 @@ def bind_director(ctx: RunContext, tctx, params: dict) -> Bound:
     session = session_for(ctx, ctx.authoring_scope_id, agent="director",
                           call_id=params.get("library_call", "director"), kinds=("transition", "effect", "filter"))
     tools += authoring_tools(session, tctx, DISCOVERY)
+    tools.append(recipe_preview_tool(session, tctx, checker.env_for))
     return Bound(DirectorOutput, tools, checker.all, checker)
 
 

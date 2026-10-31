@@ -1,14 +1,14 @@
 import pytest
 
 from editz import effects
-from editz.assetlib.builtins import BUILTIN_NAMES, builtin_asset, native_effect, native_transition
+from editz.assetlib.builtins import BUILTIN_NAMES, NATIVE_NAMES, builtin_asset, native_effect, native_transition
 from editz.assetlib.canonical import verify_content
 from editz.assetlib.plan import AssetUse
 from editz.edit import Effects
 
 
 def test_all_builtins_are_stable_and_verified():
-    assert len(BUILTIN_NAMES) == 21  # 6 transitions, 5 effects, 10 sounds
+    assert len(NATIVE_NAMES) == 21 and NATIVE_NAMES <= BUILTIN_NAMES  # 6 transitions, 5 effects, 10 sounds
     for name in BUILTIN_NAMES:
         manifest, payload = builtin_asset(name)
         verify_content(manifest, payload)

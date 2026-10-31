@@ -32,6 +32,32 @@ class AssetUse(BaseModel):
         return self
 
 
+SlotName = Annotated[str, StringConstraints(strict=True, pattern=r"^[a-z][a-z0-9_]{0,15}$")]
+UseId = Annotated[str, StringConstraints(strict=True, pattern=r"^[a-z0-9-]{1,24}$")]
+SectionName = Annotated[str, StringConstraints(strict=True, pattern=r"^[a-z][a-z0-9-]{0,23}$")]
+PlanClipId = Annotated[str, StringConstraints(pattern=r"^[a-z0-9][a-z0-9_-]{0,31}$")]
+
+
+class RecipeUse(BaseModel):
+    """One recipe applied to plan clips: each recipe slot is bound to a clip id (v0.8, spec §8)."""
+
+    model_config = STRICT
+
+    recipe: AssetUse
+    bind: Annotated[dict[SlotName, PlanClipId], Field(min_length=1, max_length=8)]
+    id: UseId
+
+
+class SectionMark(BaseModel):
+    """The clips [first..last] (inclusive, plan order) the Director put in one section of `format`."""
+
+    model_config = STRICT
+
+    name: SectionName
+    first: PlanClipId
+    last: PlanClipId
+
+
 class AssetRequest(BaseModel):
     model_config = STRICT
 
@@ -66,10 +92,43 @@ def asset_uses(plan) -> Iterator[tuple[str, AssetUse, str]]:
         yield "sound", cue.sound, f"sfx:{i}"
 
 
+def macro_uses(plan) -> Iterator[tuple[str, AssetUse, str]]:
+    """Recipes and the format: expanded into primitives, never rendered themselves."""
+    if plan.format is not None:
+        yield "format", plan.format, "format"
+    for use in plan.recipes:
+        yield "recipe", use.recipe, f"recipe:{use.id}"
+
+
+def check_macros(plan) -> None:
+    ids = [c.id for c in plan.clips]
+    for kind, use, where in macro_uses(plan):
+        if use.ref.startswith("new:"):
+            raise ValueError(f"{where}: a {kind} is authored inline (asset_draft/asset_save), never a placeholder")
+        if use.keyframes:
+            raise ValueError(f"{where}: a {kind} has no keyframed parameters")
+    recipe_ids = [r.id for r in plan.recipes]
+    if len(set(recipe_ids)) != len(recipe_ids):
+        raise ValueError("recipe use ids must be unique")
+    for use in plan.recipes:
+        for slot, clip in use.bind.items():
+            if clip not in ids:
+                raise ValueError(f"recipe {use.id}: slot {slot} is bound to unknown clip {clip}")
+    if plan.sections and plan.format is None:
+        raise ValueError("sections need a format")
+    for mark in plan.sections:
+        for clip in (mark.first, mark.last):
+            if clip not in ids:
+                raise ValueError(f"section {mark.name}: unknown clip {clip}")
+        if ids.index(mark.first) > ids.index(mark.last):
+            raise ValueError(f"section {mark.name}: first clip comes after its last clip")
+
+
 def check_requests(plan) -> None:
     requests = {r.id: r for r in plan.asset_requests}
     if len(requests) != len(plan.asset_requests):
         raise ValueError("duplicate asset request id")
+    check_macros(plan)
     for kind, use, where in asset_uses(plan):
         if not use.ref.startswith("new:"):
             continue
@@ -83,7 +142,7 @@ def check_requests(plan) -> None:
 def render_plan_data(plan) -> dict:
     """Keep pre-library cache identities when the new optional fields are unused."""
     data = plan.model_dump(mode="json")
-    for key in ("filters", "asset_requests", "invention", "sfx"):
+    for key in ("filters", "asset_requests", "invention", "sfx", "format", "sections", "recipes"):
         if not data.get(key):
             data.pop(key, None)
     for clip in data["clips"]:
