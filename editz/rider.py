@@ -75,7 +75,7 @@ class RiderProblem:
         return (f"clip {self.clip}: the rider (arms, knees, torso: the camera sits on the tank, centimetres away) "
                 f"fills {self.mean:.0%} of the {self.aspect} frame on average and {self.peak:.0%} at "
                 f"{self.peak_t:.2f}s (bike forward there: stitched yaw {self.forward:.0f}{unsure}). Keep the view "
-                "within about 25 degrees of bike forward and no steeper than about 20 degrees down (the knees flank "
+                "within about 15 degrees of bike forward and no steeper than about 20 degrees down (the knees flank "
                 "the tank), look higher to the sides, or narrow the fov" + (f"; give overrides[\"{self.aspect}\"] with a narrower fov if only this format shows the "
                          "rider" if self.aspect != "9:16" else ""))
 

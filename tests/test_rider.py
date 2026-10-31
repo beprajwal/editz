@@ -51,7 +51,7 @@ def test_wide_format_needs_its_own_narrower_view():
     shared = [Keyframe(t=0.0, yaw=0, pitch=-15, fov=62)]
     probs = rider_problems("c1", path(shared), 0.0, 3.0, h, ["9:16", "16:9"], cfg)
     assert [p.aspect for p in probs] == ["16:9"] and 'overrides["16:9"]' in probs[0].message()
-    narrow = path(shared, {"16:9": [Keyframe(t=0.0, yaw=0, pitch=-15, fov=36)]})
+    narrow = path(shared, {"16:9": [Keyframe(t=0.0, yaw=0, pitch=-15, fov=30)]})
     assert rider_problems("c1", narrow, 0.0, 3.0, h, ["9:16", "16:9"], cfg) == []
 
 
@@ -100,8 +100,8 @@ def test_fit_formats_turns_a_wide_diagonal_back_towards_forward():
     from editz.rider import fit_formats
     cfg = Config()
     h = turning(rate=0.0, start=-40.0)
-    diag = path([Keyframe(t=0.0, yaw=-18, pitch=8, fov=55), Keyframe(t=2.3, yaw=-18, pitch=8, fov=55)])
+    diag = path([Keyframe(t=0.0, yaw=-22, pitch=0, fov=50), Keyframe(t=2.3, yaw=-22, pitch=0, fov=50)])
     assert rider_problems("c06", diag, 0.0, 2.3, h, ["9:16"], cfg) == []
     fitted = fit_formats("c06", diag, 0.0, 2.3, h, ["9:16", "16:9"], cfg)
     assert rider_problems("c06", fitted, 0.0, 2.3, h, ["9:16", "16:9"], cfg) == []
-    assert fitted.keyframes == diag.keyframes and -40 < fitted.overrides["16:9"][0].yaw < -18
+    assert fitted.keyframes == diag.keyframes and -40 < fitted.overrides["16:9"][0].yaw < -22
