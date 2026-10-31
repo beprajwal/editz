@@ -233,7 +233,7 @@ equirect sampled from the file. The Cameraman sees each clip's bike forward and 
 With the camera on the tank, the rider is centimetres away and any view to the side or back is a close-up of an
 arm or a jacket. `[camera] rider` (`auto` by default: on whenever a heading was measured; `avoid` or `allow` to
 force it) keeps the rider out: the Cameraman's submit is refused, naming the clip, the format and the moment,
-while more than `rider_mean` (10%) of a clip's frames or `rider_peak` (35%) of any moment looks into the rider
+while more than `rider_mean` (6%) of a clip's frames or `rider_peak` (40%) of any moment looks into the rider
 zone in any format, and QA reports the same check on the saved `camera.json`. With `--auto`, a major QA issue
 against the brief (or this rule) that the send-backs did not fix stops the run before export instead of being
 approved. Raw dual-fisheye sources have no stitched space to sample, so they get no estimate (the Cameraman states

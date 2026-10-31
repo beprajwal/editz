@@ -25,8 +25,9 @@ with ffmpeg v360. A raw dual-fisheye source has no stitched space until MediaSDK
 estimate and the Cameraman states forward per clip, as before.
 
 The rider zone (bike coordinates): with the camera on the tank, any view more than RIDER_SIDE_DEG off forward at or
-below RIDER_SIDE_PITCH, or more than RIDER_BACK_DEG off forward at any pitch below RIDER_BACK_PITCH, is the rider's
-arms, legs, torso or helmet. rider_share() measures how much of a frame looks into it.
+below RIDER_SIDE_PITCH, more than RIDER_BACK_DEG off forward below RIDER_BACK_PITCH, or more than RIDER_KNEE_DEG off
+forward below RIDER_KNEE_PITCH is the rider's arms, torso, helmet or knees (measured on the owner's ride: the knees
+showed at the edges of every look down over the tank). rider_share() measures how much of a frame looks into it.
 """
 import math
 from dataclasses import dataclass
@@ -58,10 +59,12 @@ BASE_UNCERTAINTY = 5.0  # degrees: a steady stretch of road
 TURN_LAG_S = 0.4  # in a turn the estimate can trail the bike by about this long: uncertainty += turn rate x lag
 MAX_UNCERTAINTY = 25.0
 MIN_CONFIDENCE = 0.35  # median template correlation below this: the estimate is not trusted (`ok` false)
-RIDER_SIDE_DEG = 55.0
+RIDER_SIDE_DEG = 50.0  # the arms: from the grips (about 50-55 degrees off forward) back, up to the shoulders
 RIDER_SIDE_PITCH = 40.0
-RIDER_BACK_DEG = 100.0
+RIDER_BACK_DEG = 100.0  # the torso and helmet
 RIDER_BACK_PITCH = 75.0
+RIDER_KNEE_DEG = 35.0  # the knees and thighs either side of the tank, below the horizon
+RIDER_KNEE_PITCH = -35.0
 GRID = (9, 16)  # rays per frame for rider_share (columns, rows), for a 9:16 frame; others scale
 
 
@@ -99,7 +102,8 @@ class Heading:
 def in_rider_zone(rel_yaw: np.ndarray, pitch: np.ndarray) -> np.ndarray:
     """Directions (bike coordinates: yaw relative to forward) that look at the rider of a tank-mounted camera."""
     a = np.abs(rel_yaw)
-    return ((a >= RIDER_SIDE_DEG) & (pitch <= RIDER_SIDE_PITCH)) | ((a >= RIDER_BACK_DEG) & (pitch <= RIDER_BACK_PITCH))
+    return (((a >= RIDER_SIDE_DEG) & (pitch <= RIDER_SIDE_PITCH)) | ((a >= RIDER_BACK_DEG) & (pitch <= RIDER_BACK_PITCH))
+            | ((a >= RIDER_KNEE_DEG) & (pitch <= RIDER_KNEE_PITCH)))
 
 
 def _rays(width: int, height: int) -> list[tuple[float, float]]:

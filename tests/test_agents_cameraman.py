@@ -84,7 +84,7 @@ def test_rider_rule_and_bike_relative_yaws(tmp_path: Path, built: Path):
                 for c, r in zip(plan.clips, results)}
     _bike_heading(project, SID, 90.0)
     back = {"clips": [{"clip": c.id, "keyframes": [{"t": c.in_s, "yaw": -90, "pitch": 0}]} for c in plan.clips]}
-    road = {"clips": [{"clip": c.id, "yaw_ref": "bike", "keyframes": [{"t": c.in_s, "yaw": 10, "pitch": -20}]}
+    road = {"clips": [{"clip": c.id, "yaw_ref": "bike", "keyframes": [{"t": c.in_s, "yaw": 10, "pitch": -10}]}
                       for c in plan.clips]}
     runner = FakeRunner({"cameraman": [lambda call: [FakeStep("submit_result", back), FakeStep("submit_result", road)]]})
     camera = run_cameraman(context(project, cfg, runner), 1, plan, stitched, {}, {}, [])
@@ -124,7 +124,7 @@ def test_qa_reports_a_saved_path_that_shows_the_rider(tmp_path: Path, built: Pat
     stitched = {c.id: StitchedClip(r["key"], 10.0, round(c.in_s * 10), round(c.out_s * 10))
                 for c, r in zip(plan.clips, results)}
     _bike_heading(project, SID, 0.0)
-    road = {"clips": [{"clip": c.id, "keyframes": [{"t": c.in_s, "yaw": 0, "pitch": -20}]} for c in plan.clips]}
+    road = {"clips": [{"clip": c.id, "keyframes": [{"t": c.in_s, "yaw": 0, "pitch": -10}]} for c in plan.clips]}
     ctx = context(project, cfg, FakeRunner({"cameraman": [lambda call: [FakeStep("submit_result", road)]]}))
     save_model(camera_path(project, 1), run_cameraman(ctx, 1, plan, stitched, {}, {}, []))
     assert rider_issues(ctx, 1, plan) == []
@@ -143,7 +143,7 @@ def test_check_camera_dry_runs_without_using_an_attempt(tmp_path: Path, built: P
                 for c, r in zip(plan.clips, results)}
     _bike_heading(project, SID, 90.0)
     back = {"clips": [{"clip": c.id, "keyframes": [{"t": c.in_s, "yaw": -90, "pitch": 0}]} for c in plan.clips]}
-    road = {"clips": [{"clip": c.id, "yaw_ref": "bike", "keyframes": [{"t": c.in_s, "yaw": 0, "pitch": -20}]}
+    road = {"clips": [{"clip": c.id, "yaw_ref": "bike", "keyframes": [{"t": c.in_s, "yaw": 0, "pitch": -10}]}
                       for c in plan.clips]}
     runner = FakeRunner({"cameraman": [lambda call: [FakeStep("check_camera", back), FakeStep("check_camera", road),
                                                      FakeStep("submit_result", road)]]})

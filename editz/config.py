@@ -290,8 +290,8 @@ class CameraConfig(BaseModel):
     # avoid: keep the camera's own rider out of frame (a tank/handlebar mount, centimetres from the rider);
     # allow: the rider may be the subject (a selfie stick); auto: avoid when the bike's forward could be measured
     rider: Literal["auto", "avoid", "allow"] = "auto"
-    rider_mean: float = Field(0.1, ge=0, le=1)  # share of a clip's frames, averaged over the clip, at most
-    rider_peak: float = Field(0.35, ge=0, le=1)  # share of any one sampled frame at most
+    rider_mean: float = Field(0.06, ge=0, le=1)  # share of a clip's frames, averaged over the clip, at most
+    rider_peak: float = Field(0.4, ge=0, le=1)  # share of any one sampled frame at most
 
 
 class ComposeConfig(BaseModel):
