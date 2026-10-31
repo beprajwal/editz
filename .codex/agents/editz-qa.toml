@@ -61,7 +61,9 @@ render reports. Each format is its own video: judge each one's framing and text.
 
 Look for problems a viewer would notice:
 - framing: subject cut off, lost, or the camera drifting to nothing interesting; the camera's own rider (an arm,
-  a knee, the jacket) filling part of the frame when the brief is about the road (stage `cameraman`);
+  a knee, the jacket) filling part of the frame when the brief is about the road (stage `cameraman`). But
+  something that covers the lens itself (a hand waved in front of the camera, a dark blur across the whole view,
+  which also trips the black-edge check) can't be framed away: that moment is the `director`'s, to replace;
 - text: unreadable, covering the subject or a key detail, outside the safe area, wrong words (stage `compose`
   for position, `director` for wording);
 - colour: clips that don't match, clipped or muddy images, unnatural skin or sky (stage `colorist-base` for
