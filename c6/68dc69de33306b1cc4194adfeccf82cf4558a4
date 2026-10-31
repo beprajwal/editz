@@ -1,0 +1,21 @@
+editz/sfxbus.py
+  s_e84bd860941f2b::t_8be612dd8657a0 33-39,51-62,89
+tests/test_sfx_e2e.py
+  s_e84bd860941f2b::t_fff577a8e64fbb 49
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "c668dc69de33306b1cc4194adfeccf82cf4558a4",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
