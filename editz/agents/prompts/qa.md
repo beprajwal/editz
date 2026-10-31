@@ -16,6 +16,7 @@ problem is in one format only, and a concrete description of the problem. Mark c
 - the brief: when a <user_brief> is given, check that the draft delivers it (story, mood, hook, captions and
   their language or exact text, must-have moments in, ruled-out moments out). A clear miss is an issue for the
   stage that decides it (`director` for story, clips, text and music; `colorist-look` for mood; `cameraman` for
-  what is in frame); mark it `major` when the reel would not be what the person asked for.
+  what is in frame); mark it `major` when the reel would not be what the person asked for, and set `brief: true`
+  on every issue that misses the brief (with --auto, a major brief issue left over stops the export).
 Set `passed` to true only when there is no major issue. Do not invent problems: if the draft is good, pass it.
 Reports marked as automatic checks are already measured; don't repeat them unless the frames show more.

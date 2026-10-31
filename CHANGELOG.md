@@ -84,6 +84,19 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
   1920x1920; it now prints the 3264x2176 stream with the SDK size in brackets. Nothing downstream used the SDK
   size for these files (stitching, footage listing and import already read the stream).
 
+- **Bike forward per moment (#65).** `editz heading` measures, every half second, where the bike points in a
+  pre-stitched (world-stabilised) source: gyro heading change corrected by an ego-template match on a small sampled
+  equirect. The Cameraman sees each clip's bike forward and may give bike-relative yaws (`yaw_ref: "bike"`), which
+  editz bakes into stitched keyframes that follow the drifting heading; shot variety is judged against it.
+- **The rider rule (#65).** `[camera] rider` (`auto` | `avoid` | `allow`): for a tank/handlebar mount the
+  Cameraman's submit is refused while a clip's frames look into the rider zone in any format (`rider_mean`,
+  `rider_peak`), and QA re-checks the saved camera paths as major brief issues.
+
+### Changed
+
+- **`--auto` does not export over a major brief issue (#65).** QA marks issues that miss the brief (`brief: true`);
+  one that is still major after the send-backs stops the run at checkpoint 2 with the issues listed.
+
 ## [0.7.0] - 2026-10-20
 
 This milestone release contains source and release notes only. The v0.5.0 standalone binaries remain the

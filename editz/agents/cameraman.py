@@ -8,7 +8,13 @@ measured_on, stabilization and track fields from the stitched entry and its trac
 Output formats (Plan 5): one path frames every format of the reel (editz.camera.lens adapts it). The binder's
 check refuses a path that loses a tracked subject in another format for more than framing.LOST_LIMIT of a clip
 (editz.framing) until the clip gives that format `overrides` keyframes. The reel's own format and its other
-formats travel in the binding params, so `editz mcp-serve` rebuilds the same tools and checks."""
+formats travel in the binding params, so `editz mcp-serve` rebuilds the same tools and checks.
+
+Bike forward and the rider (issue #65): for a source with a measured heading (editz.heading: pre-stitched,
+vehicle-mounted footage), each clip's task data has its bike forward over time, the agent may give yaws relative to
+it (`yaw_ref: "bike"`, baked into stitched keyframes by editz.rider) and shot variety is judged against it. With
+[camera] rider avoiding the rider (the default for such footage), the check refuses a path whose frames show the
+rider (editz.rider.rider_problems) in any format."""
 from dataclasses import dataclass
 
 from pydantic import ValidationError
@@ -25,7 +31,9 @@ from editz.agents.variety import VARIETY_MIN_CLIPS, min_classes, variety_problem
 from editz.edit import CameraFile, CameraPath, ReelPlan
 from editz.framing import LOST_LIMIT, lost_subjects
 from editz.fsutil import read_json
+from editz.heading import Heading, load_heading
 from editz.reel import reel_dir
+from editz.rider import bake_keyframes, rider_mode, rider_problems
 from editz.track import TrackFile
 
 HELP = ("Submit one camera path per clip: {clips: [{clip, keyframes, smoothing_s, subjects, overrides, reason}], "
@@ -45,11 +53,16 @@ def run_cameraman(ctx: RunContext, reel: int, plan: ReelPlan, stitched: dict[str
 
     out_dir = reel_dir(ctx.project, reel) / "stills" / "camera"
     clips_data, images = [], []
+    headings = {s: load_heading(ctx.project, s) for s in {c.source for c in plan.clips}}
+    headings = {s: h for s, h in headings.items() if h is not None and h.ok}
+    avoid = rider_mode(ctx.cfg, headings)
     for c in plan.clips:
         yaw, pitch = hint_for(pairs, c.source, c.in_s, c.out_s)
         tr = tracks.get(c.id)
+        h = headings.get(c.source)
         clips_data.append({"id": c.id, "source": c.source, "in_s": round(c.in_s, 4), "out_s": round(c.out_s, 4),
                            "intent": c.intent, "scout_hint_PROXY_space": {"yaw": yaw, "pitch": pitch},
+                           "bike_forward_stitched": h.summary(c.in_s, c.out_s) if h else None,
                            "stitched_track": summarise_track(tr.file, c.in_s, c.out_s, per_track=12) if tr else None})
         mid = (c.in_s + c.out_s) / 2
         images.append(image(stitched_overview(ctx.project, stitched[c.id], mid, out_dir / f"{c.id}-overview.png"),
@@ -63,8 +76,15 @@ def run_cameraman(ctx: RunContext, reel: int, plan: ReelPlan, stitched: dict[str
                "angle, no more than half static forward views, at least one moving reveal, no two consecutive "
                f"near-identical views; the hook clip {plan.clips[0].id} must move in its first second."
                if n >= VARIETY_MIN_CLIPS else "")
+    bike = (" Clips with `bike_forward_stitched` have a measured direction of travel (it drifts within the clip): "
+            "give them `yaw_ref: \"bike\"` and yaws relative to it (0 = straight down the road), and editz keeps the "
+            "view on the road as the picture drifts." if headings else "")
+    rider = (" The camera sits on the bike, centimetres from the rider: submit_result refuses any clip whose frames "
+             "show the rider (arms, legs, torso) in any format. Stay within about 30 degrees of bike forward, look "
+             "up or down rather than to the side, and narrow the fov of wide formats with `overrides`."
+             if avoid else "")
     content = [task(f"Frame the {n} clips of reel {reel} (in reel order). Each clip has an equirect overview of its "
-                    "stitched frames at mid-clip." + others + variety), untrusted("clips", clips_data)]
+                    "stitched frames at mid-clip." + others + variety + bike + rider), untrusted("clips", clips_data)]
     if feedback:
         content.append(feedback_block(feedback))
     content += images
@@ -74,7 +94,8 @@ def run_cameraman(ctx: RunContext, reel: int, plan: ReelPlan, stitched: dict[str
               "tracks": {k: v.rel for k, v in tracks.items()},
               "stabilization": {k: {a: b for a, b in v.items() if isinstance(b, SCALARS)}
                                 for k, v in stabilization.items()},
-              "formats": formats}  # Plan 5: the reel's own format first
+              "formats": formats,  # Plan 5: the reel's own format first
+              "headings": sorted(headings), "rider_avoid": avoid}
     req, bound = ctx.bound("cameraman", "cameraman", "cameraman", reel, content, Binding("cameraman", params), HELP)
     out = ctx.call(req)
     make_path = bound.state
@@ -92,15 +113,29 @@ def bind_cameraman(ctx: RunContext, tctx, params: dict) -> Bound:
     stabilization = params["stabilization"]
     formats = params.get("formats") or [ctx.cfg.output.default_aspect]
     tctx.aspect = formats[0]  # stitched_view's default format: the one this reel is composed for
+    headings: dict[str, Heading] = {s: h for s in params.get("headings", [])
+                                    if (h := load_heading(ctx.project, s)) is not None}
+    avoid = bool(params.get("rider_avoid"))
+
+    def stitched_keys(x, kfs):
+        c = by_id[x.clip]
+        if x.yaw_ref != "bike":
+            return kfs
+        return bake_keyframes(kfs, headings[c["source"]], c["in_s"], c["out_s"], c["source"])
 
     def make_path(x) -> CameraPath:
         c, tr = by_id[x.clip], tracks.get(x.clip)
         stab = {k: v for k, v in (tr.file.stabilization if tr else stabilization.get(x.clip, {})).items()
                 if isinstance(v, SCALARS)}
         return CameraPath(space="stitched", source=c["source"], measured_on=stitched[x.clip].key,
-                          stabilization=stab or None, keyframes=x.keyframes, smoothing_s=x.smoothing_s,
-                          track=tr.rel if tr else None, subjects=x.subjects if tr else None,
-                          overrides=x.overrides)
+                          stabilization=stab or None, keyframes=stitched_keys(x, x.keyframes),
+                          smoothing_s=x.smoothing_s, track=tr.rel if tr else None,
+                          subjects=x.subjects if tr else None,
+                          overrides={a: stitched_keys(x, k) for a, k in x.overrides.items()})
+
+    def forward_of(x):
+        h = headings.get(by_id[x.clip]["source"])
+        return h.forward_at if h is not None else x.forward_yaw
 
     def check(out: CameramanOutput) -> list[str]:
         errors = []
@@ -124,6 +159,10 @@ def bind_cameraman(ctx: RunContext, tctx, params: dict) -> Bound:
                     errors.append(f"clip {x.clip}: subjects {unknown} are not track ids ({sorted(known)})")
             if extra := sorted(set(x.overrides) - set(formats[1:])):
                 errors.append(f"clip {x.clip}: overrides {extra} are not other formats of this reel ({formats[1:]})")
+            if x.yaw_ref == "bike" and c["source"] not in headings:
+                errors.append(f"clip {x.clip}: yaw_ref \"bike\" needs a measured bike forward, which source "
+                              f"{c['source']} has not; give stitched yaws")
+                continue
             try:  # the exact model that gets saved: its own rules (increasing t, ...) are the agent's to fix
                 path = make_path(x)
             except ValidationError as e:
@@ -137,6 +176,9 @@ def bind_cameraman(ctx: RunContext, tctx, params: dict) -> Bound:
                     errors += [lost.message() for lost in lost_subjects(
                         x.clip, path, chosen, tr.fps, times, sc.fps, formats[0], ctx.cfg.output.size(formats[0]), fmt,
                         ctx.cfg.output.size(fmt), ctx.cfg.reframe.angle_step) if lost.share > LOST_LIMIT]
+            if avoid and c["source"] in headings:  # issue #65: the camera's own rider stays out of every format
+                errors += [p.message() for p in rider_problems(x.clip, path, c["in_s"], c["out_s"],
+                                                               headings[c["source"]], formats, ctx.cfg)]
         if not errors:
             try:
                 CameraFile(version=1, reel=reel, clips={x.clip: make_path(x) for x in out.clips})
@@ -146,7 +188,7 @@ def bind_cameraman(ctx: RunContext, tctx, params: dict) -> Bound:
             by_clip = {x.clip: x for x in out.clips}
             order = [c["id"] for c in params["clips"]]
             errors += variety_problems([(cid, make_path(by_clip[cid]), by_id[cid]["in_s"], by_id[cid]["out_s"],
-                                         by_clip[cid].forward_yaw) for cid in order], formats[0])[0]
+                                         forward_of(by_clip[cid])) for cid in order], formats[0], not avoid)[0]
         return errors
 
     tools = [stitched_view_tool(tctx, stitched, formats),

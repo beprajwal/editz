@@ -19,8 +19,11 @@ from editz.agents.stills import sample_video
 from editz.aspects import slug
 from editz.compose import load_draft
 from editz.edit import ReelPlan
+from editz.edit import load_camera
 from editz.fsutil import read_json, write_json
-from editz.reel import reel_dir
+from editz.heading import load_heading
+from editz.reel import camera_path, reel_dir
+from editz.rider import rider_mode, rider_problems
 
 HELP = "Submit {passed, issues: [{stage, clip, time_s, issue, severity}], notes}."
 MAX_ISSUES = 30  # QAOutput.issues
@@ -83,6 +86,27 @@ def _caption_issues(report: dict) -> list[QAIssue]:
         if item.get("text_overlap", 0) > SUBJECT_OVERLAP:
             out.append(QAIssue(stage="director", time_s=t, severity="minor",
                                issue=f"the {name} graphic overlaps text on screen at the same time"))
+    return out
+
+
+def rider_issues(ctx: RunContext, reel: int, plan: ReelPlan) -> list[QAIssue]:
+    """The camera's own rider in frame (issue #65): the Cameraman's check, re-run on the saved camera.json (a path
+    edited by hand, or saved before the rule existed, gets caught here)."""
+    path = camera_path(ctx.project, reel)
+    if not path.is_file():
+        return []
+    camera = load_camera(path)
+    headings = {s: h for s in {c.source for c in plan.clips} if (h := load_heading(ctx.project, s)) and h.ok}
+    if not rider_mode(ctx.cfg, headings):
+        return []
+    out = []
+    for c in plan.clips:
+        cam = camera.clips.get(c.id)
+        if cam is None or c.source not in headings:
+            continue
+        for p in rider_problems(c.id, cam, c.in_s, c.out_s, headings[c.source], plan.outputs(), ctx.cfg):
+            out.append(QAIssue(stage="cameraman", clip=c.id, aspect=p.aspect, brief=True,
+                               issue=p.message()[len(f"clip {c.id}: "):][:300]))
     return out
 
 
@@ -153,7 +177,7 @@ def run_qa(ctx: RunContext, reel: int, plan: ReelPlan) -> QAOutput:
                            f"QA needs at least {minimum} per format ([agents] qa_min_frames_per_format)")
         frames += [(fmt, t, p) for t, p in got]
     auto_all = static_issues(report) + [i for fmt, (_, frep) in drafts.items() if fmt != plan.aspect
-                                        for i in static_issues(frep, fmt)]
+                                        for i in static_issues(frep, fmt)] + rider_issues(ctx, reel, plan)
     auto = sorted(auto_all, key=lambda i: i.severity != "major")[:MAX_ISSUES - AGENT_SLOTS]
     which = f" in {len(formats)} formats ({', '.join(formats)}; frames are labelled with the format too)" if many \
         else ""

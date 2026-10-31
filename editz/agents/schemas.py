@@ -113,6 +113,9 @@ class ClipCamera(BaseModel):
     # the stitched yaw of the direction of travel in this clip (FlowState turns with the camera, so it differs per
     # clip): shot variety is judged relative to it (editz.agents.variety, issue #54)
     forward_yaw: Yaw | None = None
+    # "bike": every yaw in keyframes/overrides is relative to the measured bike forward (0 = down the road) and
+    # editz makes the view follow the bike's heading (issue #65); "stitched": plain stitched yaws
+    yaw_ref: Literal["stitched", "bike"] = "stitched"
     smoothing_s: Annotated[float, Field(ge=0, le=5)] = 0.25
     subjects: list[int] | None = None  # track ids captions must keep clear of (default: all)
     # other keyframes for one of the reel's other output formats (Plan 5): only when the shared path can't frame it
@@ -137,6 +140,9 @@ class QAIssue(BaseModel):
     time_s: Annotated[float, Field(ge=0)] | None = None  # reel seconds
     issue: Annotated[str, Field(min_length=1, max_length=300)]
     severity: Literal["minor", "major"] = "major"
+    # the draft misses what the user's brief asked for (or breaks the [camera] rider rule): with --auto, a major
+    # one left after the send-backs stops the run before export (issue #65)
+    brief: bool = False
 
 
 class QAOutput(BaseModel):

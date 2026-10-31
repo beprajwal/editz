@@ -46,6 +46,7 @@ from editz.fonts import FontError, find_family
 from editz.fonts import load_catalog as load_font_catalog
 from editz.fsutil import read_json, write_json
 from editz.grade import GradeError
+from editz.heading import measure as measure_heading
 from editz.library import LibraryError, cube_path
 from editz.music import MusicError, load_catalog
 from editz.platforms import PlatformError, safe_zone_for, select_outputs
@@ -83,6 +84,10 @@ class StageFailed(Exception):
         self.stage, self.reel = stage, reel
 
 
+class QABlocked(Exception):
+    """--auto refused to approve a draft with major QA issues against the brief."""
+
+
 class Stopped(Exception):
     """The user quit at a checkpoint; everything so far is saved."""
 
@@ -118,6 +123,7 @@ class Engines:
     compose: Callable = lambda p, n, c, mode, replace: run_compose_all(p, n, c, mode=mode, replace_text=replace)
     export: Callable = lambda p, n, c, platforms, platform: run_export(p, n, c, platforms=platforms,
                                                                        platform=platform)
+    heading: Callable = lambda p, source: measure_heading(p, source)  # bike forward (issue #65), cached per source
 
 
 @dataclass
@@ -651,9 +657,21 @@ class Pipeline:
         return {cid: cameraman.ClipTrack(TrackFile.model_validate(read_json(self.project.root / rel)), rel)
                 for cid, rel in rels.items()}
 
+    def measure_headings(self, plan: ReelPlan) -> None:
+        """Measure each source's bike forward once (cached); a failure only costs the Cameraman that help."""
+        for source in sorted({c.source for c in plan.clips}):
+            try:
+                h = self.engines.heading(self.project, source)
+            except (FFmpegError, OSError, ValueError) as e:
+                self.console.say(f"  ! {source}: no bike-forward estimate ({scrub(str(e))[:200]})")
+                continue
+            if h is not None:
+                self.log(heading=source, ok=h.ok, method=h.method)
+
     def stage_cameraman(self, n: int, feedback: str | None):
         def go():
             plan = self.resolved_plan(n)  # recipe ranges and camera hints (intents, push-ins) included
+            self.measure_headings(plan)
             clips, stab = self.stitched(plan)
             camera = cameraman.run_cameraman(self.ctx, n, plan, clips, self.load_tracks(n), stab, self.pairs(),
                                              feedback)
@@ -743,6 +761,8 @@ class Pipeline:
         while True:
             page = self.guard("checkpoint-2", n, lambda: self.render_draft(n))
             looks = self.guard("checkpoint-2", n, lambda: colorist.load_grade(self.ctx, n)).looks
+            if self.opts.auto:
+                self.guard_auto_export(n)
             decision = Decision("approve") if self.opts.auto else self.decider.checkpoint2(page, n, looks)
             self.log(checkpoint=2, reel=n, decision=decision.action, text=decision.text, look=decision.look)
             if decision.action == "approve":
@@ -786,6 +806,23 @@ class Pipeline:
                 self.revisions.remember(f"{n}:{decision.stage}", decision.text)
             self.commit()  # the feedback is saved: the answer may be used up now
             return decision.stage, decision.text
+
+    def guard_auto_export(self, n: int) -> None:
+        """--auto never exports over a major QA issue against the brief (or the rider rule) that the send-backs
+        did not fix (issue #65): the person decides."""
+        qa_file = qa.qa_path(self.ctx, n)
+        issues = json.loads(qa_file.read_text())["issues"] if qa_file.is_file() else []
+        blocking = [i for i in issues if i.get("severity") == "major" and i.get("brief")]
+        if not blocking:
+            return
+        self.log(checkpoint=2, reel=n, decision="blocked", issues=len(blocking))
+        listed = "; ".join(f"[{i['stage']}{' ' + i['clip'] if i.get('clip') else ''}] {i['issue']}"
+                           for i in blocking[:5])
+        raise StageFailed("checkpoint-2", n, QABlocked(
+            f"--auto will not export reel {n}: {len(blocking)} major QA issue(s) against the brief remain after "
+            f"the send-backs: {scrub(listed)[:1200]}. Review {self.project.root / 'review' / f'reel-{n}.html'}; "
+            f"redo a stage with `editz run {self.project.name} --from <stage>` or approve it yourself at the "
+            "checkpoint (run without --auto)"))
 
     def stage_export(self, n: int, feedback: str | None):
         def go():
