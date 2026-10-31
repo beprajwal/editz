@@ -30,6 +30,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from editz import generations
 from editz.config import CandidatesConfig, Config
 from editz.ff import BytesRunner, ffmpeg, gray_frame, run_bytes, run_ffmpeg
+from editz.footage import from_filename
 from editz.fsutil import read_json, write_json
 from editz.proc import run_capture
 from editz.project import Project, Source, source_dir
@@ -77,7 +78,7 @@ class Candidate(BaseModel):
     content_type: Literal["travel", "action"]
     signals: dict[str, float]  # window means of the 0..1 signals used
     golden_hour: bool
-    golden_basis: Literal["sun", "frames"]
+    golden_basis: Literal["sun", "clock", "frames"]
     sun_elevation: float | None = None
     active_yaw: float
     keyframes: list[Keyframe]
@@ -177,8 +178,13 @@ def current_candidates(project: Project, cfg: Config) -> CandidatesFile | None:
     return result
 
 
-def golden_hour(tel: Telemetry, fs: FrameSeries, w: Window, cfg: CandidatesConfig) -> tuple[bool, str, float | None]:
-    """Sun elevation at the GPS fix when GPS gives UTC time, else warm light at moderate exposure.
+MIDDAY = (10.5, 14.5)  # local hours: the sun is well up (20+ degrees below ~55 degrees latitude); never golden
+
+
+def golden_hour(tel: Telemetry, fs: FrameSeries, w: Window, cfg: CandidatesConfig,
+                local_hour: float | None = None) -> tuple[bool, str, float | None]:
+    """Sun elevation at the GPS fix when GPS gives UTC time; else not golden when the camera's local clock says
+    midday (warm subjects in hard noon light are not golden hour, #46); else warm light at moderate exposure.
 
     UTC GPS timestamps can't be placed on the video timeline (see timebase.py), so the sun is taken at the
     clip's middle fix; it moves ~0.25 degrees a minute, so this is fine for clips up to tens of minutes.
@@ -186,6 +192,8 @@ def golden_hour(tel: Telemetry, fs: FrameSeries, w: Window, cfg: CandidatesConfi
     if tel.fix is not None and tel.utc_mid is not None:
         elev = sun_elevation(tel.fix[0], tel.fix[1], datetime.fromtimestamp(tel.utc_mid, UTC))
         return cfg.golden_sun_min <= elev <= cfg.golden_sun_max, "sun", round(elev, 2)
+    if local_hour is not None and MIDDAY[0] <= local_hour <= MIDDAY[1]:
+        return False, "clock", None
     means = window_means({"warmth": fs.warmth, "luma": fs.luma}, w)
     golden = means["warmth"] >= cfg.golden_warmth and 0.15 <= means["luma"] <= 0.65
     return golden, "frames", None
@@ -358,6 +366,7 @@ def run_candidates(
         pool += [(source.id, w, kind, window_means(signals, w), tel, fs) for w in windows]
 
     pool.sort(key=lambda p: (-p[1].score, p[0], p[1].in_s))
+    clock = {source.id: from_filename(source.files[0]) for source, _, _, _ in loaded}  # local capture time
     base = candidates_dir(project)
     gen = generations.new(base)
     try:
@@ -366,7 +375,9 @@ def run_candidates(
             cand_id = f"{sid}-{round(w.peak_s * 1000):07d}"  # one peak per second bin: unique per source
             proxy = proxy_path(project, sid)
             yaw = active_yaw(proxy, max(0.0, w.peak_s - 0.25), min(durations[sid] - 0.05, w.peak_s + 0.25), frames)
-            golden, basis, elev = golden_hour(tel, fs, w, c)
+            start = clock.get(sid)
+            hour = None if start is None else start.hour + start.minute / 60 + (start.second + w.peak_s) / 3600
+            golden, basis, elev = golden_hour(tel, fs, w, c, hour)
             candidates.append(Candidate(
                 id=cand_id, rank=rank, source=sid, in_s=w.in_s, out_s=w.out_s, peak_s=w.peak_s, score=w.score,
                 content_type=kind, signals=means, golden_hour=golden, golden_basis=basis, sun_elevation=elev,

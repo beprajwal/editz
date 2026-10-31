@@ -67,6 +67,16 @@ All notable changes to editz are documented here. The format follows [Keep a Cha
   shows the motion at nine fixed progress points. Templates are still sanitised raw and after every fill; SVG
   animation elements stay forbidden.
 
+### Fixed
+
+- **A vehicle-mounted ride is action footage (#46, #25).** Without GPS speed, gyro variance alone called the owner's
+  motorbike rides travel (0.20 / 0.08 vs 0.5). `[candidates] action_gyro_sustained` (0.2 rad/s) now also makes a
+  source action when even its calmest tenth of seconds keeps turning (0.30 / 0.26 on those rides); a handheld shot
+  with still moments stays travel.
+- **No golden hour at noon (#46).** Without GPS time, a candidate shot between 10:30 and 14:30 by the camera's
+  local clock (Insta360 file name) is never golden hour (`golden_basis: "clock"`); warm subjects in midday light
+  had flagged 38 of 40 candidates.
+
 ## [0.7.0] - 2026-10-20
 
 This milestone release contains source and release notes only. The v0.5.0 standalone binaries remain the
