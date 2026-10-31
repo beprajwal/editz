@@ -83,6 +83,9 @@ class Keyframe(BaseModel):
     fov: Annotated[float, Field(ge=20, le=120)] = 62.0  # 9:16 default: narrow enough not to look fisheye (#54)
     roll: Annotated[float, Field(ge=-45, le=45)] = 0.0  # degrees, v360's sign: + turns the picture anticlockwise
     ease: Ease = "smooth"
+    # v0.8 (#89): "planet" shows a little planet (stereographic, looking straight down) here; between a planet
+    # and a flat keyframe the view unrolls smoothly from one to the other (editz.camera.planet_pose)
+    projection: Literal["flat", "planet"] = "flat"
 
 
 class CameraPath(BaseModel):
@@ -217,6 +220,16 @@ class Effects(BaseModel):
         return bool(self.push_in or self.vignette_pulse or self.flash or self.glow or self.grain or self.stack)
 
 
+class PlanetIntro(BaseModel):
+    """Open the clip as a little planet (#89): hold it `hold_s` source seconds, then unroll to the clip's own
+    flat view over `unroll_s`. A plan primitive (the tiny-planet recipe sets it); reframe renders it."""
+
+    model_config = STRICT
+
+    hold_s: Annotated[float, Field(ge=0, le=10)] = 0.5
+    unroll_s: Annotated[float, Field(ge=0.2, le=10)] = 1.5
+
+
 class ClipPlan(BaseModel):
     model_config = STRICT
 
@@ -230,6 +243,7 @@ class ClipPlan(BaseModel):
     intent: Annotated[str, Field(max_length=300)] = ""
     transition: Transition | None = None  # into this clip, from the one before (None: a cut)
     effects: Effects | None = None  # light effects on this clip (#38)
+    planet: PlanetIntro | None = None  # open as a little planet, then unroll to the camera path (#89)
 
     @model_validator(mode="after")
     def _range(self) -> "ClipPlan":

@@ -7,6 +7,7 @@ real optical push on the sphere, not a crop); the rest are filters on the clip i
 Times inside a clip's filters start at 0 at its first frame.
 """
 import hashlib
+from dataclasses import replace
 
 from editz.camera import Pose
 from editz.edit import Effects
@@ -27,7 +28,7 @@ def apply_push(poses: list[Pose], push: float) -> list[Pose]:
     for k, p in enumerate(poses):
         u = k / n
         e = u * u * (3 - 2 * u)
-        out.append(Pose(p.yaw, p.pitch, round(max(20.0, p.fov * (1 - push * e)), 4), p.roll))
+        out.append(replace(p, fov=round(max(20.0, p.fov * (1 - push * e)), 4)))
     return out
 
 
