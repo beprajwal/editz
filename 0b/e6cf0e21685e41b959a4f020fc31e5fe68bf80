@@ -1,0 +1,23 @@
+editz/sfxcue.py
+  s_e84bd860941f2b::t_8118641154aa33 13-14,24-25,151,185-186
+tests/test_sfx_cues.py
+  s_e84bd860941f2b::t_a97ca59d300477 94-97
+tests/test_sfx_mix.py
+  s_e84bd860941f2b::t_578be8f3a52c33 37
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.5",
+  "base_commit_sha": "0be6cf0e21685e41b959a4f020fc31e5fe68bf80",
+  "prompts": {},
+  "sessions": {
+    "s_e84bd860941f2b": {
+      "agent_id": {
+        "tool": "claude",
+        "id": "e3575617-d0ff-492e-bcb7-40ea8d23e3e9",
+        "model": "claude-opus-5-5"
+      },
+      "human_author": "beprajwal <git@bprajwal.dev>"
+    }
+  }
+}
