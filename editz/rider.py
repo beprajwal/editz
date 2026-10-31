@@ -25,6 +25,7 @@ BAKE_STEP_S = 0.25  # baked keyframes every quarter second (plus the agent's own
 FORWARD_TAU_S = 0.6  # the measured forward is smoothed this much before a view follows it
 SAMPLES = 8  # moments sampled per clip and format for the rider share
 NARROWING = (0.9, 0.8, 0.7, 0.6, 0.5, 0.4)  # fov factors fit_formats tries for a format that shows the rider
+TURN_BACK = (0.0, 0.35, 0.7)  # ... and how far back towards bike forward it turns the view
 
 
 def rider_mode(cfg: Config, headings: dict[str, Heading | None]) -> bool:
@@ -101,17 +102,25 @@ def rider_problems(clip: str, path: CameraPath, t0: float, t1: float, heading: H
 
 def fit_formats(clip: str, path: CameraPath, t0: float, t1: float, heading: Heading, formats: list[str],
                 cfg: Config) -> CameraPath:
-    """Narrow each other format that shows the rider: its keyframes (its own overrides, else the shared ones) with
-    the widest narrower fov that keeps the rider out. A format no narrowing fixes is left for the check to report."""
+    """Fit each other format that shows the rider: its keyframes (its own overrides, else the shared ones) with the
+    smallest change that keeps the rider out: a narrower fov first, then also turned part of the way back towards
+    bike forward (a 16:9 diagonal sees past the 9:16 one, onto the arm). A format nothing fixes is left for the
+    check to report."""
     overrides = dict(path.overrides)
     for aspect in formats[1:]:
         if not rider_problems(clip, path, t0, t1, heading, [aspect], cfg):
             continue
         base = overrides.get(aspect, path.keyframes)
-        for k in NARROWING:
-            kfs = [kf.model_copy(update={"fov": round(max(20.0, kf.fov * k), 2)}) for kf in base]
-            trial = path.model_copy(update={"overrides": {**overrides, aspect: kfs}})
-            if not rider_problems(clip, trial, t0, t1, heading, [aspect], cfg):
-                overrides[aspect] = kfs
+        fwd = heading.forward_at(np.array([kf.t for kf in base]))
+        for pull in TURN_BACK:
+            for k in NARROWING:
+                kfs = [kf.model_copy(update={
+                    "fov": round(max(20.0, kf.fov * k), 2),
+                    "yaw": round(wrap_yaw(f + wrap_yaw(kf.yaw - f) * (1 - pull)), 3)}) for kf, f in zip(base, fwd)]
+                trial = path.model_copy(update={"overrides": {**overrides, aspect: kfs}})
+                if not rider_problems(clip, trial, t0, t1, heading, [aspect], cfg):
+                    overrides[aspect] = kfs
+                    break
+            if aspect in overrides and overrides[aspect] is not base:
                 break
     return path.model_copy(update={"overrides": overrides})
