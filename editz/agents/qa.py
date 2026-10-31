@@ -47,6 +47,8 @@ def static_issues(report: dict, aspect: str | None = None) -> list[QAIssue]:
     out += _cap_issues(report)
     if report["music"].get("short_by_s", 0) > 0:
         out.append(QAIssue(stage="director", issue=f"the track runs out {report['music']['short_by_s']}s early"))
+    for item in ((report.get("sfx") or {}).get("qa") or {}).get("issues", []):  # v0.9 #95: loud or muddy sfx
+        out.append(QAIssue(stage="director", severity="minor", time_s=item["time_s"], issue=item["issue"][:300]))
     return out + _caption_issues(report)
 
 

@@ -43,6 +43,13 @@ def test_sfx_through_compose_and_export(tmp_path: Path):
     assert cues[2]["ref"].startswith("hit-snap@1#") and cues[2]["at_s"] == pytest.approx(3.5, abs=0.02)  # 7th beat
     assert cues[2]["start_s"] == cues[2]["at_s"] and cues[0]["end_s"] == pytest.approx(2.0)  # whoosh into the flash
     gen = Path(report["draft"]).parent
+    qa = report["sfx"]["qa"]
+    assert [r["index"] for r in qa["loudness"]] == [c["index"] for c in cues]
+    assert all(r["music_short_term_lufs"] is not None for r in qa["loudness"])
+    assert qa["overlaps"] == []  # the whoosh's body ends where the impact's begins
+    from editz.agents.review import draft_page
+    page = draft_page(tmp_path / "review" / "reel-1.html", "p", 1, Path(report["draft"]), report, [], None, [])
+    assert "<h2>Sound effects</h2><audio controls src='" in page.read_text() and "sfx.wav" in page.read_text()
     bus = sfx.read_wav(gen / "sfx.wav")
     assert bus.shape == (2, round(report["duration_s"] * 48000))
     music = report["music"]

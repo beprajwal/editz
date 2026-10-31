@@ -98,6 +98,21 @@ def _formats(path: Path, others: list[tuple[str, Path, dict]]) -> str:
     return "<h2>Other formats</h2>" + "".join(parts)
 
 
+def _sfx(path: Path, draft: Path, report: dict) -> str:
+    """v0.9 #95: the sfx stem on its own, its cues and how loud each sits against the music."""
+    sfx = report.get("sfx")
+    if not sfx:
+        return ""
+    loud = {r["index"]: r for r in (sfx.get("qa") or {}).get("loudness", [])}
+    rows = "".join(
+        f"<tr><td>{esc(c['at_s'])}</td><td>{esc(c['ref'].split('#')[0])}</td><td>{esc(c['align'])}</td>"
+        f"<td>{esc(c['gain_db'])}</td><td>{'auto' if c.get('auto') else 'plan'}</td>"
+        f"<td>{esc(loud.get(c['index'], {}).get('over_music_lu'))}</td></tr>" for c in sfx.get("cues", []))
+    return (f"<h2>Sound effects</h2><audio controls src='{rel(path, draft.parent / sfx['bus'])}'></audio>"
+            "<table><tr><th>reel s</th><th>sound</th><th>align</th><th>gain dB</th><th>from</th>"
+            f"<th>LU over music</th></tr>{rows}</table>")
+
+
 def draft_page(path: Path, project: str, reel: int, draft: Path, report: dict, looks: list[dict],
                chosen: str | None, issues: list[dict], others: list[tuple[str, Path, dict]] = (),
                asset_summary=None) -> Path:
@@ -116,7 +131,7 @@ def draft_page(path: Path, project: str, reel: int, draft: Path, report: dict, l
             f"<p>{report.get('duration_s')}s, cuts on beats: "
             f"<span class='{'ok' if beats.get('ok') else 'bad'}'>{'yes' if beats.get('ok') else 'no'}</span>, "
             f"loudness {esc(report.get('music', {}).get('draft_lufs'))} LUFS, platforms: {fits}</p>"
-            + _formats(path, list(others)) +
+            + _sfx(path, draft, report) + _formats(path, list(others)) +
             f"<h2>Looks</h2><div class='looks'>{look_html or '<p class=muted>none</p>'}</div>"
             f"<h2>Open QA issues</h2>"
             + (f"<table><tr><th>stage</th><th>severity</th><th>clip</th><th>format</th><th>reel s</th><th>issue</th></tr>"
